@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Joy Bingo</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <!-- Splash Screen -->
+    <div id="landing-page" class="landing-page">
+      <div class="sunburst"></div>
+      <div class="landing-content">
+        <img src="/logo.png" alt="Joy Bingo Logo" class="landing-logo" onerror="this.src='https://via.placeholder.com/300x200?text=Your+Logo+Here'" />
+        
+        <button id="btn-landing-play" class="btn landing-play-btn">PLAY NOW</button>
+        
+        <div id="landing-progress-container" class="progress-container" style="display: none;">
+          <div class="progress-bar">
+            <div id="landing-progress-fill" class="progress-fill"></div>
+          </div>
+          <div id="landing-progress-text" class="progress-text">Loading... 0%</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main App (Hidden initially) -->
+    <div id="app" style="display: none;"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
