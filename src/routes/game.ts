@@ -93,11 +93,13 @@ router.post('/buy-card', async (req: any, res) => {
 
     // Generate unique card 
     const newCardData = generateUniqueCards(1)[0];
+    const cardCount = await prisma.card.count({ where: { gameId: game.id } });
 
     const newCard = await prisma.card.create({
       data: {
         gameId: game.id,
         userId: user.id,
+        cardNumber: cardCount + 1,
         gridData: newCardData as any,
       }
     });
