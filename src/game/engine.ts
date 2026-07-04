@@ -1,25 +1,30 @@
 import { prisma } from '../db';
 import { io } from '../server';
 
-const DRAW_INTERVAL_MS = 2000;
-let engineInterval: NodeJS.Timeout | null = null;
-let lastDrawTime = 0;
+const DRAW_INTERVAL_MS = 1000;
 
 let isEngineRunning = false;
+
+export const gameState = {
+  activeGameId: null as string | null,
+  waitingGameId: null as string | null,
+  waitingStartTime: null as Date | null,
+  lastDrawTime: 0,
+  finishingEndTime: 0, // 3-second grace period timer
+  pendingWinners: [] as { userId: string, cardId: string, username: string }[]
+};
 
 export async function startEngine() {
   if (isEngineRunning) return;
   isEngineRunning = true;
-  console.log('Starting Game Engine loop...');
+  console.log('Starting Game Engine loop (Grace Period Mode)...');
   runLoop();
 }
-
-let engineLoopDelay = 1000; // Dynamically adjusted: 1s during active game, 3s when idle
 
 async function runLoop() {
   if (!isEngineRunning) return;
   await engineLoop();
-  setTimeout(runLoop, engineLoopDelay);
+  setTimeout(runLoop, 1000); 
 }
 
 let cachedSettings: any = null;
@@ -34,125 +39,213 @@ export async function getSettings() {
   return cachedSettings;
 }
 
+async function syncCacheFromDB() {
+  const games = await prisma.game.findMany({
+    where: { status: { in: ['ACTIVE', 'WAITING'] } },
+    orderBy: { createdAt: 'desc' }
+  });
+  const active = games.find(g => g.status === 'ACTIVE');
+  const waiting = games.find(g => g.status === 'WAITING');
+  gameState.activeGameId = active ? active.id : null;
+  gameState.waitingGameId = waiting ? waiting.id : null;
+  gameState.waitingStartTime = waiting?.startTime || null;
+}
+
+export function invalidateGameCache() {
+   gameState.activeGameId = null;
+   gameState.waitingGameId = null;
+}
+
+export function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): boolean {
+   if (gameState.activeGameId !== gameId) return false;
+   
+   if (gameState.finishingEndTime === 0) {
+      gameState.finishingEndTime = Date.now() + 3000; // 3-second grace window
+      console.log(`Grace period started for game ${gameId}! 3 seconds remaining...`);
+   }
+   
+   if (Date.now() <= gameState.finishingEndTime) {
+      if (!gameState.pendingWinners.find(w => w.userId === userId)) {
+         gameState.pendingWinners.push({ userId, cardId, username });
+         console.log(`Registered Bingo for ${username} in grace period.`);
+      }
+      return true;
+   }
+   return false;
+}
+
+async function processGameFinish(gameId: string) {
+   const winners = [...gameState.pendingWinners];
+   gameState.finishingEndTime = 0;
+   gameState.pendingWinners = [];
+   gameState.activeGameId = null; 
+
+   if (winners.length === 0) return; 
+
+   try {
+     const game = await prisma.game.findUnique({ where: { id: gameId }});
+     if (!game || game.status !== 'ACTIVE') return;
+
+     const settings = await getSettings();
+     const feePct = settings?.platformFeePct || 10;
+     const platformFee = game.prizePool * (feePct / 100);
+     const netPrize = game.prizePool - platformFee;
+     const splitPrize = netPrize / winners.length;
+
+     const transactionOps: any[] = [];
+     
+     transactionOps.push(prisma.game.update({
+         where: { id: game.id, status: 'ACTIVE' },
+         data: { status: 'FINISHED', endTime: new Date(), winnerIds: winners.map(w => w.userId) }
+     }));
+
+     for (const winner of winners) {
+        transactionOps.push(prisma.card.update({
+           where: { id: winner.cardId },
+           data: { isWinner: true }
+        }));
+        transactionOps.push(prisma.user.update({
+           where: { id: winner.userId },
+           data: { winningBalance: { increment: splitPrize } }
+        }));
+        transactionOps.push(prisma.transaction.create({
+           data: {
+             userId: winner.userId,
+             amount: splitPrize,
+             type: 'WINNING',
+             status: 'COMPLETED',
+             reference: `WIN-${game.id.substring(0,8)}-${winner.userId.substring(0,4)}`
+           }
+        }));
+     }
+
+     await prisma.$transaction(transactionOps);
+
+     const winnerNames = winners.map(w => w.username).join(' & ');
+     const splitText = winners.length > 1 ? `(Split Pot! ${splitPrize.toFixed(2)} ETB each)` : `${splitPrize.toFixed(2)} ETB!`;
+     
+     io.emit('game_ended', {
+        gameId: game.id,
+        winners: winners.map(w => w.username),
+        prize: splitPrize,
+        message: `BINGO! ${winnerNames} won ${splitText}`
+     });
+
+   } catch (err: any) {
+     if (err.code === 'P2025') {
+       console.log(`Game ${gameId} already finished.`);
+     } else {
+       console.error('Failed to process game finish:', err);
+     }
+   }
+}
+
 async function engineLoop() {
   try {
-    // Fetch both ACTIVE and WAITING games in a single query to reduce remote DB round trips
-    const games = await prisma.game.findMany({
-      where: { status: { in: ['ACTIVE', 'WAITING'] } },
-      orderBy: { createdAt: 'desc' }
-    });
-
-    const activeGame = games.find(g => g.status === 'ACTIVE');
-    let waitingGame = games.find(g => g.status === 'WAITING');
-
-    if (activeGame) {
-      // Fast tick during active game for responsive number drawing
-      engineLoopDelay = 1000;
-      const now = Date.now();
-      if (now - lastDrawTime >= DRAW_INTERVAL_MS) {
-        lastDrawTime = now;
-        await drawNumber(activeGame);
-      }
-      return; // While game is active, don't handle WAITING countdowns
+    if (!gameState.activeGameId && !gameState.waitingGameId) {
+       await syncCacheFromDB();
     }
 
-    // Slow tick when just waiting — reduces DB pressure on Neon free tier
-    engineLoopDelay = 3000;
+    if (gameState.activeGameId) {
+      const now = Date.now();
+      
+      // GRACE PERIOD LOGIC
+      if (gameState.finishingEndTime > 0) {
+         if (now >= gameState.finishingEndTime) {
+            await processGameFinish(gameState.activeGameId);
+         }
+         return; // Stop here, no more drawing!
+      }
 
-    if (!waitingGame) {
-      waitingGame = await prisma.game.create({
-        data: {
-          status: 'WAITING',
-          prizePool: 0,
-          drawnNumbers: []
-        }
+      const settings = await getSettings();
+      const drawIntervalMs = (settings?.drawIntervalSec || 2) * 1000;
+
+      if (now - gameState.lastDrawTime >= drawIntervalMs) {
+        gameState.lastDrawTime = now;
+        await drawNumber(gameState.activeGameId);
+      }
+      return; 
+    }
+
+    if (!gameState.waitingGameId) {
+      const newGame = await prisma.game.create({
+        data: { status: 'WAITING', prizePool: 0, drawnNumbers: [] }
       });
+      gameState.waitingGameId = newGame.id;
+      gameState.waitingStartTime = null;
       io.emit('new_game_waiting');
     }
 
     const settings = await getSettings();
-    // Enforce a minimum of 30 seconds so the timer never gets stuck at 0
-    const intervalSecs = Math.max(30, settings?.gameIntervalSec || 120);
+    const intervalSecs = settings?.gameIntervalSec ?? 120; // Exact time requested by admin
 
-    if (!waitingGame.startTime) {
-      // Set the target start time
+    if (!gameState.waitingStartTime) {
       const targetStart = new Date(Date.now() + intervalSecs * 1000);
-      waitingGame = await prisma.game.update({
-        where: { id: waitingGame.id },
+      await prisma.game.update({
+        where: { id: gameState.waitingGameId! },
         data: { startTime: targetStart }
       });
+      gameState.waitingStartTime = targetStart;
+      io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: targetStart.toISOString() });
     }
 
-    const remainingMs = waitingGame.startTime!.getTime() - Date.now();
-    const remainingSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+    const remainingMs = gameState.waitingStartTime!.getTime() - Date.now();
+    io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: gameState.waitingStartTime.toISOString() });
 
-    io.emit('game_countdown', { gameId: waitingGame.id, remainingSeconds });
-
-    if (remainingSeconds <= 0) {
-      // Check if anyone bought a card
-      const cardCount = await prisma.card.count({ where: { gameId: waitingGame.id } });
+    if (remainingMs <= 0) {
+      const cardCount = await prisma.card.count({ where: { gameId: gameState.waitingGameId! } });
       if (cardCount === 0) {
-        // Reset the timer for the same game instead of skipping it to prevent jarring UI reloads
         const targetStart = new Date(Date.now() + intervalSecs * 1000);
         await prisma.game.update({
-          where: { id: waitingGame.id },
+          where: { id: gameState.waitingGameId! },
           data: { startTime: targetStart }
         });
-        console.log(`Game ${waitingGame.id} timer reset (0 players). Waiting for players...`);
+        gameState.waitingStartTime = targetStart;
+        io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: targetStart.toISOString() });
         return;
       }
-
-      // Start the game!
       await prisma.game.update({
-        where: { id: waitingGame.id },
+        where: { id: gameState.waitingGameId! },
         data: { status: 'ACTIVE' }
       });
-      lastDrawTime = Date.now(); // Reset draw timer
-      io.emit('game_started', { gameId: waitingGame.id });
-      console.log(`Game ${waitingGame.id} has started!`);
+      gameState.activeGameId = gameState.waitingGameId;
+      gameState.waitingGameId = null;
+      gameState.lastDrawTime = Date.now();
+      io.emit('game_started', { gameId: gameState.activeGameId });
     }
-
   } catch (err) {
     console.error('Engine Loop Error:', err);
   }
 }
 
-async function drawNumber(game: any) {
-  // Re-fetch the latest game data from DB to prevent stale drawnNumbers race condition
-  const freshGame = await prisma.game.findUnique({ where: { id: game.id } });
+async function drawNumber(gameId: string) {
+  const freshGame = await prisma.game.findUnique({ where: { id: gameId } });
   if (!freshGame || freshGame.status !== 'ACTIVE') {
-    // Game was finished by a BINGO call between ticks — stop drawing
+    gameState.activeGameId = null;
     return;
   }
-
   const availableNumbers = Array.from({ length: 75 }, (_, i) => i + 1).filter(n => !freshGame.drawnNumbers.includes(n));
-  
   if (availableNumbers.length === 0) {
-    // End game if all numbers drawn
     await prisma.game.update({
       where: { id: freshGame.id },
       data: { status: 'FINISHED', endTime: new Date() }
     });
+    gameState.activeGameId = null;
     io.emit('game_ended', { gameId: freshGame.id, message: 'No more numbers to draw!' });
     return;
   }
-
   const randomIndex = Math.floor(Math.random() * availableNumbers.length);
   const drawnNumber = availableNumbers[randomIndex]!;
-  const newDrawnNumbers: number[] = [...freshGame.drawnNumbers, drawnNumber];
-
-  // Use update (not updateMany) so it throws P2025 if the game was finished concurrently
+  const newDrawnNumbers = [...freshGame.drawnNumbers, drawnNumber];
   try {
     await prisma.game.update({
-      where: { id: freshGame.id, status: 'ACTIVE' as any },
+      where: { id: freshGame.id, status: 'ACTIVE' },
       data: { drawnNumbers: newDrawnNumbers }
     });
     io.emit('number_drawn', { gameId: freshGame.id, number: drawnNumber, drawnNumbers: newDrawnNumbers });
-    console.log(`Drew number: ${drawnNumber} for game ${freshGame.id}`);
   } catch (err: any) {
     if (err.code === 'P2025') {
-      // Game was finished between our fetch and update — safe to ignore
-      console.log(`Game ${freshGame.id} ended while drawing — skipping.`);
+      gameState.activeGameId = null;
     } else {
       throw err;
     }
@@ -160,9 +253,6 @@ async function drawNumber(game: any) {
 }
 
 export async function createNewGame() {
-  // Can be called to force spawn a waiting game immediately
-  const existing = await prisma.game.findFirst({ where: { status: 'WAITING' } });
-  if (!existing) {
-    await prisma.game.create({ data: { status: 'WAITING' } });
-  }
+  gameState.waitingGameId = null;
+  gameState.activeGameId = null;
 }

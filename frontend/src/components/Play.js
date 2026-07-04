@@ -3,10 +3,12 @@ import { socket } from '../socket.js';
 import { showToast } from '../utils.js';
 
 let currentGameId = null;
+let cachedGame = null; // Used for zero-latency UI updates
 let myCard = null;
 let drawnNumbers = new Set();
 let takenCardsList = new Set();
 let selectedCardNumber = null;
+let iAmWinner = false;
 
 export const renderBingoCard = (cardData, drawnSet) => {
   const letters = ['B', 'I', 'N', 'G', 'O'];
@@ -65,6 +67,7 @@ export const renderPlay = async (container) => {
   
   try {
     const game = await getCurrentGame();
+    cachedGame = game;
     
     if (game.status === 'NONE') {
       container.innerHTML = `
@@ -111,42 +114,88 @@ export const renderPlay = async (container) => {
 };
 
 const updatePlayUI = (container, game) => {
+  const userName = game?.user?.firstName || game?.user?.username || 'Player';
+  const totalBalance = (game?.user?.depositBalance || 0) + (game?.user?.winningBalance || 0) + (game?.user?.welcomeBonus || 0);
+  
+  const logoOrBallHTML = (game?.status === 'ACTIVE') 
+    ? `<div id="recent-ball-container" style="text-align: center; margin-bottom: 5px; height: 90px; display: flex; justify-content: center; align-items: center;">
+         <!-- RECENT BALL INJECTED HERE -->
+       </div>`
+    : `<div style="text-align: center; margin-bottom: 5px; height: 90px; display: flex; justify-content: center; align-items: center;">
+         <img src="/logo.png" alt="Joy Bingo" style="height: 90px; filter: drop-shadow(0 6px 12px rgba(0,0,0,0.4));" onerror="this.style.display='none'" />
+       </div>`;
+
+  const headerHTML = `
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; margin-bottom: 15px; background: rgba(255, 255, 255, 0.1); border-radius: 16px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 8px 32px rgba(0,0,0,0.15); border: 1px solid rgba(255, 255, 255, 0.2);">
+       <div style="text-align: left; display: flex; align-items: center; gap: 12px;">
+           <div style="width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #ffcc00, #ff9900); display: flex; justify-content: center; align-items: center; font-weight: 900; font-size: 1.3rem; color: #1a1a2e; box-shadow: 0 4px 10px rgba(255,204,0,0.4);">
+              ${userName.charAt(0).toUpperCase()}
+           </div>
+           <div>
+               <div style="color: rgba(255, 255, 255, 0.8); font-size: 0.75rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px;">Welcome back,</div>
+               <div style="color: #ffffff; font-weight: 800; font-size: 1.1rem; text-shadow: 0 2px 4px rgba(0,0,0,0.3);">${userName}</div>
+           </div>
+       </div>
+       
+       <div style="text-align: right; background: rgba(0, 0, 0, 0.25); padding: 6px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.05); box-shadow: inset 0 2px 4px rgba(0,0,0,0.2);">
+           <div style="color: rgba(255, 255, 255, 0.6); font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px;">Total Balance</div>
+           <div style="color: #ffcc00; font-weight: 900; font-size: 1.05rem; text-shadow: 0 2px 5px rgba(0,0,0,0.5);">${totalBalance.toFixed(2)} <span style="font-size:0.7rem; color: rgba(255,255,255,0.8);">ETB</span></div>
+       </div>
+    </div>
+    ${logoOrBallHTML}
+  `;
+
   if (!game || game.status === 'NONE') {
     container.innerHTML = `
-      <h1>Joy Bingo</h1>
-      <div class="glass wallet-card">
+      ${headerHTML}
+      <div class="glass wallet-card" style="margin-top: 20px;">
         <h2>${game?.message || 'No active game right now.'}</h2>
       </div>
     `;
     return;
   }
 
-  let ui = `<h1>Joy Bingo</h1>`;
+  let ui = `
+    ${headerHTML}
+  `;
   
   ui += `
-    <div class="game-info">
-      <div>Prize Pool</div>
-      <div class="prize-pool" id="display-prize">${game.prizePool} ETB</div>
+    <div style="text-align: center; margin: -5px 0 10px 0; z-index: 10; position: relative;">
+      <div style="display: inline-block; background: linear-gradient(to bottom, #ffea00, #ff9900); padding: 4px 20px; border-radius: 30px; box-shadow: 0 2px 10px rgba(255, 153, 0, 0.6), inset 0 -2px 0 rgba(0,0,0,0.2); border: 2px solid #fff;">
+         <div style="color: #663300; font-size: 0.65rem; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0px;">Jackpot Prize Pool</div>
+         <div id="display-prize" style="color: #ffffff; font-size: 1.8rem; font-weight: 900; text-shadow: 0 2px 4px rgba(0,0,0,0.4), 0 0 10px rgba(255,255,255,0.8); line-height: 1;">${game.prizePool} <span style="font-size: 0.9rem; color: rgba(255,255,255,0.9);">ETB</span></div>
+      </div>
     </div>
   `;
 
   if (game.status === 'WAITING') {
-    const countdownUI = `<div class="countdown" id="countdown-timer" style="font-size: 24px; color: var(--accent); margin: 10px 0; font-weight: bold;">--:--</div>`;
+    let initialTimer = '--:--';
+    if (game.startTime) {
+      const remainingSeconds = Math.max(0, Math.floor((new Date(game.startTime).getTime() - Date.now()) / 1000));
+      const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
+      const s = (remainingSeconds % 60).toString().padStart(2, '0');
+      initialTimer = `${m}:${s}`;
+    }
+    const countdownUI = `<div class="countdown" id="countdown-timer" style="font-size: 2.5rem; color: #ffcc00; margin: 10px 0 15px 0; font-weight: 900; text-shadow: 0 0 10px rgba(255, 204, 0, 0.8), 0 4px 0 rgba(0,0,0,0.3); font-variant-numeric: tabular-nums;">${initialTimer}</div>`;
     if (!myCard) {
       ui += `
-        <div class="glass wallet-card">
-          <h2>Game Starts Soon!</h2>
+        <div style="background: linear-gradient(145deg, #16213e, #0f3460); border: 2px solid #4a69bd; box-shadow: 0 15px 35px rgba(0,0,0,0.5), inset 0 0 25px rgba(74, 105, 189, 0.3); border-radius: 24px; overflow: hidden; padding: 25px 10px; margin: 0 -10px; text-align: center;">
+          <h2 style="color: #ff4757; text-transform: uppercase; font-size: 1.6rem; font-weight: 900; text-shadow: 0 0 15px rgba(255, 71, 87, 0.6); letter-spacing: 1.5px; margin: 0;">Next Game In</h2>
           ${countdownUI}
-          <p style="margin-bottom: 10px; color: var(--text-muted);">Select your lucky card (1-400)</p>
-          <div class="card-selection-grid">
-            ${Array.from({ length: 400 }, (_, i) => i + 1).map(num => {
-               const isTaken = takenCardsList.has(num);
-               return `<div class="select-card-cell ${isTaken ? 'taken' : 'available'}" id="select-card-${num}" data-num="${num}">${isTaken ? 'X' : num}</div>`;
-            }).join('')}
+          
+          <div style="background: rgba(0,0,0,0.3); border-radius: 12px; padding: 10px 5px; border: 1px solid rgba(255,255,255,0.1);">
+            <p style="margin-bottom: 15px; color: #a4b0be; font-weight: 600; font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.5px;">Select your lucky card (1-400)</p>
+            <div class="card-selection-grid">
+              ${Array.from({ length: 400 }, (_, i) => i + 1).map(num => {
+                 const isTaken = takenCardsList.has(num);
+                 return `<div class="select-card-cell ${isTaken ? 'taken' : 'available'}" id="select-card-${num}" data-num="${num}">${isTaken ? 'X' : num}</div>`;
+              }).join('')}
+            </div>
           </div>
-          <div style="margin-top: 15px;">
-            <p id="selected-card-text" style="margin-bottom: 10px; font-weight: bold;">Selected Card: None</p>
-            <button id="btn-buy" class="btn" disabled>Buy Card (10 ETB)</button>
+          
+          <div style="margin-top: 20px;">
+            <div id="selected-card-text" style="margin-bottom: 15px; font-weight: 800; color: #ffffff; font-size: 1.1rem; text-shadow: 0 2px 4px rgba(0,0,0,0.5);">Selected Card: None</div>
+            <button id="btn-buy" class="btn" style="width: 100%; font-size: 1.3rem; letter-spacing: 1px; text-transform: uppercase; padding: 16px;" disabled>Buy Card (10 ETB)</button>
           </div>
         </div>
       `;
@@ -161,6 +210,13 @@ const updatePlayUI = (container, game) => {
       ui += renderBingoCard(myCard.gridData, drawnNumbers);
     }
   } else if (game.status === 'ACTIVE') {
+    const lastDraw = game.drawnNumbers.length > 0 ? game.drawnNumbers[game.drawnNumbers.length - 1] : null;
+    if (lastDraw) {
+      ui = ui.replace('<!-- RECENT BALL INJECTED HERE -->', `<div class="recent-ball" id="recent-ball" style="margin: 0; transform: scale(1.2); box-shadow: 0 10px 20px rgba(0,0,0,0.6);">${lastDraw}</div>`);
+    } else {
+      ui = ui.replace('<!-- RECENT BALL INJECTED HERE -->', `<div style="color: #fff; font-weight: bold; font-size: 1.2rem; text-shadow: 0 2px 4px rgba(0,0,0,0.5);">Drawing first number...</div>`);
+    }
+
     if (!myCard) {
       ui += `
         <div class="glass wallet-card" style="border: 2px solid var(--accent);">
@@ -168,22 +224,13 @@ const updatePlayUI = (container, game) => {
           <p>Please wait for this round to finish.</p>
         </div>
       `;
-      const lastDraw = game.drawnNumbers.length > 0 ? game.drawnNumbers[game.drawnNumbers.length - 1] : null;
-      if (lastDraw) {
-        ui += `<div class="recent-ball" id="recent-ball">${lastDraw}</div>`;
-      }
     } else {
-      const lastDraw = game.drawnNumbers.length > 0 ? game.drawnNumbers[game.drawnNumbers.length - 1] : null;
-      if (lastDraw) {
-        ui += `<div class="recent-ball" id="recent-ball">${lastDraw}</div>`;
-      }
-      
       ui += `<div id="card-container">${renderBingoCard(myCard.gridData, drawnNumbers)}</div>`;
       
       if (myCard.isDisqualified) {
-        ui += `<button id="btn-disqualified" class="btn" style="margin-top: 20px; background: #ff3b30; box-shadow: 0 4px 0 #cc2922;">DISQUALIFIED (Skip)</button>`;
+        ui += `<button id="btn-disqualified" class="btn" style="margin-top: 5px; background: #ff3b30; box-shadow: 0 4px 0 #cc2922;">DISQUALIFIED (Skip)</button>`;
       } else {
-        ui += `<button id="btn-bingo" class="btn" style="margin-top: 20px;">BINGO!</button>`;
+        ui += `<button id="btn-bingo" class="btn" style="margin-top: 5px; width: 100%; font-size: 1.5rem; letter-spacing: 2px;">BINGO!</button>`;
       }
     }
   }
@@ -233,10 +280,20 @@ const attachEvents = (container) => {
       btnBuy.disabled = true;
       btnBuy.innerText = 'Buying...';
       try {
-        myCard = await buyCard(numToBuy);
+        const buyRes = await buyCard(numToBuy);
+        myCard = buyRes.card || buyRes; // Support new {card, user} format or old format
+        
+        if (buyRes.user && cachedGame) {
+           cachedGame.user = buyRes.user; // Instantly updates the Balance UI at the top!
+        }
+        
         showToast(`Card #${numToBuy} purchased successfully!`, 'success');
-        const game = await getCurrentGame();
-        updatePlayUI(container, game);
+        
+        // Prevent stale prize pool data by grabbing the latest value from the screen
+        const livePrize = document.getElementById('display-prize')?.innerText.replace(' ETB', '');
+        if (livePrize && cachedGame) cachedGame.prizePool = parseFloat(livePrize);
+        
+        updatePlayUI(container, cachedGame); // INSTANT update using cache!
       } catch (e) {
         showToast(e.response?.data?.error || 'Failed to buy card', 'error');
         btnBuy.disabled = false;
@@ -265,33 +322,66 @@ const attachEvents = (container) => {
       btnBingo.disabled = true;
       const originalText = btnBingo.innerText;
       btnBingo.innerText = 'Checking...';
+      
+      // OPTIMISTIC LOCAL VALIDATION (Instant Response, Zero Latency)
+      const isLocalBingo = checkBingoLocally(myCard.gridData, drawnNumbers);
+      
+      if (!isLocalBingo) {
+        // Fall back to server-side check just in case, but visually reject it immediately
+        showToast('FALSE BINGO! You are disqualified from this round!', 'error');
+        const clone = btnBingo.cloneNode(true);
+        clone.innerText = 'DISQUALIFIED (Skip)';
+        clone.style.background = '#ff3b30';
+        clone.style.boxShadow = '0 4px 0 #cc2922';
+        clone.disabled = false;
+        clone.id = 'btn-disqualified';
+        clone.addEventListener('click', () => { 
+          isFirstLoad = false;
+          renderPlay(container); 
+        });
+        btnBingo.parentNode.replaceChild(clone, btnBingo);
+        myCard.isDisqualified = true; // Update local state
+        
+        // Let the server know to disqualify the player in DB (fire and forget)
+        callBingo().catch(()=>console.log("Server confirmed disqualification."));
+        return;
+      }
       try {
         const res = await callBingo();
-        showWinnerCelebration(res.prize, res.fee);
+        // Server accepted! Now we wait for grace period to end.
+        iAmWinner = true; 
+        btnBingo.innerText = 'Validating Ties...';
+        btnBingo.style.background = '#ffcc00';
+        btnBingo.style.boxShadow = '0 4px 0 #cc9900';
+        btnBingo.style.color = '#000';
       } catch (e) {
         const errorMsg = e.response?.data?.error || 'Invalid Bingo';
         showToast(errorMsg, 'error');
-        if (errorMsg.includes('disqualified')) {
-          const clone = btnBingo.cloneNode(true);
-          clone.innerText = 'DISQUALIFIED (Skip)';
-          clone.style.background = '#ff3b30';
-          clone.style.boxShadow = '0 4px 0 #cc2922';
-          clone.disabled = false;
-          clone.id = 'btn-disqualified';
-          clone.addEventListener('click', () => { 
-            isFirstLoad = false;
-            renderPlay(container); 
-          });
-          btnBingo.parentNode.replaceChild(clone, btnBingo);
-          myCard.isDisqualified = true; // Update local state
-        } else {
-          btnBingo.disabled = false;
-          btnBingo.innerText = originalText;
-        }
+        btnBingo.disabled = false;
+        btnBingo.innerText = originalText;
       }
     });
   }
 };
+
+function checkBingoLocally(grid, drawnSet) {
+  const drawn = new Set(Array.from(drawnSet));
+  drawn.add(0); // FREE space
+  for (let r = 0; r < 5; r++) if (grid[r].every(num => drawn.has(num))) return true;
+  for (let c = 0; c < 5; c++) {
+    let colMatch = true;
+    for (let r = 0; r < 5; r++) if (!drawn.has(grid[r][c])) { colMatch = false; break; }
+    if (colMatch) return true;
+  }
+  let diag1 = true, diag2 = true;
+  for (let i = 0; i < 5; i++) {
+    if (!drawn.has(grid[i][i])) diag1 = false;
+    if (!drawn.has(grid[i][4 - i])) diag2 = false;
+  }
+  if (diag1 || diag2) return true;
+  if (drawn.has(grid[0][0]) && drawn.has(grid[0][4]) && drawn.has(grid[4][0]) && drawn.has(grid[4][4])) return true;
+  return false;
+}
 
 // Issue #4: Register socket listeners exactly once using socket.on directly
 function registerSocketListeners() {
@@ -304,12 +394,18 @@ function registerSocketListeners() {
 
   socket.on('number_drawn', (data) => {
     if (currentGameId === data.gameId) {
-      drawnNumbers.add(data.number);
+      // Sync the entire set to recover any missed numbers due to temporary connection drops
+      if (data.drawnNumbers) {
+        data.drawnNumbers.forEach(num => drawnNumbers.add(num));
+      } else {
+        drawnNumbers.add(data.number);
+      }
+      
       let recentBall = document.getElementById('recent-ball');
       if (!recentBall) {
-        const info = document.querySelector('.game-info');
-        if (info) {
-          info.insertAdjacentHTML('afterend', `<div class="recent-ball" id="recent-ball">${data.number}</div>`);
+        const container = document.getElementById('recent-ball-container');
+        if (container) {
+          container.innerHTML = `<div class="recent-ball" id="recent-ball" style="margin: 0; transform: scale(1.2); box-shadow: 0 10px 20px rgba(0,0,0,0.6);">${data.number}</div>`;
         }
       } else {
         recentBall.innerText = data.number;
@@ -317,34 +413,57 @@ function registerSocketListeners() {
         recentBall.offsetHeight; 
         recentBall.style.animation = 'rollIn 0.5s ease-out';
       }
-      const cell = document.getElementById(`cell-${data.number}`);
-      if (cell && !cell.classList.contains('marked')) {
-        cell.classList.add('marked');
-      }
+      
+      // Update ALL cells just in case we missed some while offline
+      drawnNumbers.forEach(num => {
+        const cell = document.getElementById(`cell-${num}`);
+        if (cell && !cell.classList.contains('marked')) {
+          cell.classList.add('marked');
+        }
+      });
     }
   });
 
   socket.on('game_ended', (data) => {
     if (currentGameId === data.gameId) {
-      const winnersText = data.winners && data.winners.length > 0 ? `Winners: ${data.winners.join(', ')}` : 'No winners this round.';
-      showToast(`Game Ended! ${winnersText}`, 'success');
-      // Issue #15: Reduced delay from 5s to 2s for faster transition
-      setTimeout(() => {
-        const container = document.getElementById('view-play');
-        if (container && container.classList.contains('active')) {
-          renderPlay(container);
-        }
-      }, 2000);
+      if (iAmWinner) {
+        showWinnerCelebration(data.prize, 0, data.winners.length > 1);
+      } else {
+        const winnersText = data.winners && data.winners.length > 0 ? `Winners: ${data.winners.join(', ')}` : 'No winners this round.';
+        showToast(data.message || `Game Ended! ${winnersText}`, 'success');
+        
+        setTimeout(() => {
+          const container = document.getElementById('view-play');
+          if (container && container.classList.contains('active')) {
+            renderPlay(container);
+          }
+        }, 2000);
+      }
     }
   });
 
-  socket.on('game_countdown', (data) => {
+  let localTimerInterval = null;
+  let currentTargetTime = 0;
+  
+  socket.on('game_sync', (data) => {
     if (currentGameId === data.gameId) {
-      const timerEl = document.getElementById('countdown-timer');
-      if (timerEl) {
-        const m = Math.floor(data.remainingSeconds / 60).toString().padStart(2, '0');
-        const s = (data.remainingSeconds % 60).toString().padStart(2, '0');
-        timerEl.innerText = `${m}:${s}`;
+      currentTargetTime = new Date(data.startTime).getTime();
+      
+      if (!localTimerInterval) {
+        localTimerInterval = setInterval(() => {
+          const remainingSeconds = Math.max(0, Math.floor((currentTargetTime - Date.now()) / 1000));
+          const timerEl = document.getElementById('countdown-timer');
+          
+          if (timerEl) {
+            const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
+            const s = (remainingSeconds % 60).toString().padStart(2, '0');
+            timerEl.innerText = `${m}:${s}`;
+          } else {
+            // If the element is destroyed, clear interval
+            clearInterval(localTimerInterval);
+            localTimerInterval = null;
+          }
+        }, 100); // 100ms for ultra smooth updates immune to network jitter
       }
     }
   });
@@ -388,6 +507,7 @@ function registerSocketListeners() {
     drawnNumbers = new Set();
     takenCardsList = new Set();
     selectedCardNumber = null;
+    iAmWinner = false;
     
     const container = document.getElementById('view-play');
     if (container && container.classList.contains('active')) {
@@ -397,17 +517,19 @@ function registerSocketListeners() {
 }
 
 // Winner Celebration Function
-const showWinnerCelebration = (prize, fee) => {
+const showWinnerCelebration = (prize, fee, isSplit = false) => {
   const overlay = document.createElement('div');
   overlay.className = 'celebration-overlay';
   
   const netPrize = parseFloat(prize).toFixed(2);
   const platformFee = parseFloat(fee).toFixed(2);
+  const splitMsg = isSplit ? `<div style="color: #ffcc00; font-size: 1.2rem; font-weight: bold; margin-bottom: 10px;">(Split Pot With Other Winners!)</div>` : '';
   
   overlay.innerHTML = `
     <div class="rocket">🚀</div>
     <div class="celebration-title">🎉 BINGO! 🎉</div>
     <div class="celebration-box">
+      ${splitMsg}
       <div style="font-size: 1.5rem; margin-bottom: 10px;">Platform Fee Deducted: <span style="color:#ffcc00; font-weight:bold;">${platformFee} ETB</span></div>
       <div style="font-size: 2.5rem; font-weight: 900; margin-bottom: 10px;">Net Prize Won:</div>
       <div style="font-size: 4rem; font-weight: 900; color: #fff; text-shadow: 0 4px 10px rgba(0,0,0,0.5);">${netPrize} ETB</div>
@@ -438,6 +560,7 @@ const showWinnerCelebration = (prize, fee) => {
     drawnNumbers = new Set();
     takenCardsList = new Set();
     selectedCardNumber = null;
+    iAmWinner = false;
     
     const container = document.getElementById('view-play');
     if (container && container.classList.contains('active')) {

@@ -2,7 +2,7 @@ import express from 'express';
 import { prisma } from '../db';
 import { generateCardGrid, checkBingo } from '../gameEngine';
 import { io } from '../server';
-import { getSettings } from '../game/engine';
+import { getSettings, invalidateGameCache, registerBingoCall } from '../game/engine';
 import axios from 'axios';
 
 const router = express.Router();
@@ -47,18 +47,11 @@ router.post('/user/sync', async (req, res) => {
     const { telegramId, username, firstName, lastName } = req.body;
     if (!telegramId) return res.status(400).json({ error: 'telegramId is required' });
 
-    let user = await prisma.user.findUnique({ where: { telegramId } });
-    if (!user) {
-      user = await prisma.user.create({
-        data: {
-          telegramId,
-          username,
-          firstName,
-          lastName,
-          // Welcome bonus defaults to 10.0 in schema
-        }
-      });
-    }
+    const user = await prisma.user.upsert({
+      where: { telegramId },
+      update: { username, firstName, lastName },
+      create: { telegramId, username, firstName, lastName } // Welcome bonus is 10.0 automatically via schema
+    });
     res.json(user);
   } catch (error) {
     console.error(error);
@@ -89,7 +82,7 @@ router.get('/game/current', async (req, res) => {
         });
     }
     
-    res.json({ ...game, cards: userCards });
+    res.json({ ...game, cards: userCards, user });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Internal server error' });
@@ -226,11 +219,10 @@ router.post('/game/buy-card', async (req, res) => {
       io.emit('prize_pool_updated', { gameId, prizePool: updatedGame.prizePool });
     }
 
-    res.json(card);
+    res.json({ card, user: updatedUser });
   } catch (error: any) {
-    console.error(error);
     if (error.code === 'P2002') {
-      return res.status(400).json({ error: 'This card was just bought by someone else!' });
+      return res.status(400).json({ error: 'Card already taken, or you already bought a card for this game!' });
     }
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -289,57 +281,16 @@ router.post('/game/bingo', async (req, res) => {
       return res.status(400).json({ error: 'FALSE BINGO! You are disqualified from this round and lose your entry fee!' });
     }
 
-    // 2. Calculate Prize & Fees (Issue #9: use cached settings)
-    const settings = await getSettings();
-    const feePct = settings?.platformFeePct || 10;
-    
-    const platformFee = game.prizePool * (feePct / 100);
-    const finalPrize = game.prizePool - platformFee;
-
-    // 3. Atomically end game and payout winner (First come, first serve!)
-    const [updatedGame, updatedUser] = await prisma.$transaction([
-      prisma.game.update({
-        where: { id: game.id, status: 'ACTIVE' }, // Ensures only the first person to call BINGO wins
-        data: { 
-          status: 'FINISHED', 
-          endTime: new Date(),
-          winnerIds: [user.id]
-        }
-      }),
-      prisma.card.update({
-        where: { id: card.id },
-        data: { isWinner: true }
-      }),
-      prisma.user.update({
-        where: { id: user.id },
-        data: { winningBalance: { increment: finalPrize } }
-      }),
-      prisma.transaction.create({
-        data: {
-          userId: user.id,
-          amount: finalPrize,
-          type: 'WINNING',
-          status: 'COMPLETED',
-          reference: `WIN-${game.id.substring(0,8)}`
-        }
-      })
-    ]);
-
-    // 4. Broadcast the winner to all clients
+    // 2. Delegate to Engine for Grace Period Processing
     const winnerName = user.username || user.firstName || 'A Player';
-    io.emit('game_ended', { 
-      gameId: game.id, 
-      winners: [winnerName], 
-      prize: finalPrize,
-      message: `BINGO! ${winnerName} won ${finalPrize.toFixed(2)} ETB!`
-    });
+    const isRegistered = registerBingoCall(game.id, user.id, card.id, winnerName);
 
-    res.json({ success: true, prize: finalPrize, fee: platformFee, message: 'BINGO CALL RECEIVED!' });
-  } catch (error: any) {
-    // If the game was already FINISHED by someone else slightly earlier, Prisma will throw P2025 (RecordNotFound)
-    if (error.code === 'P2025') {
-      return res.status(400).json({ error: 'Too late! Someone else already called BINGO!' });
+    if (!isRegistered) {
+       return res.status(400).json({ error: 'Too late! The grace period for this round has already closed!' });
     }
+
+    res.json({ success: true, message: 'BINGO CALL RECEIVED! Checking for ties...' });
+  } catch (error: any) {
     console.error(error);
     res.status(500).json({ error: 'Failed to call bingo' });
   }
@@ -389,6 +340,7 @@ router.post('/wallet/deposit', async (req, res) => {
        email: user.username ? `${user.username}@t.me` : 'test@joybingo.com',
        first_name: user.firstName || 'Player',
        last_name: user.lastName || 'JoyBingo',
+       phone_number: phoneNumber, // Passes the phone number to pre-fill Chapa's checkout page!
        tx_ref: tx_ref,
        callback_url: `${process.env.BACKEND_URL}/api/wallet/webhook`,
        return_url: returnUrl ? (returnUrl.includes('?') ? `${returnUrl}&tx_ref=${tx_ref}` : `${returnUrl}?tx_ref=${tx_ref}`) : `${process.env.MINI_APP_URL}`,
@@ -417,20 +369,40 @@ router.post('/wallet/deposit', async (req, res) => {
   }
 });
 
-// Chapa Webhook (Issue #10: added try-catch)
+// Chapa Webhook
 router.post('/wallet/webhook', async (req, res) => {
   try {
-    const hash = req.headers['chapa-signature'];
-    if (hash !== process.env.CHAPA_WEBHOOK_SECRET) return res.status(401).send('Forbidden');
+    const hash = req.headers['x-chapa-signature'] || req.headers['chapa-signature'];
+    
+    // Verify HMAC signature to prevent hackers from faking payments
+    const crypto = require('crypto');
+    const secret = process.env.CHAPA_WEBHOOK_SECRET || process.env.CHAPA_SECRET_KEY || '';
+    const generatedHash = crypto.createHmac('sha256', secret).update(JSON.stringify(req.body)).digest('hex');
+    
+    if (hash !== generatedHash) {
+      console.warn('Invalid Chapa Webhook Signature');
+      return res.status(401).send('Forbidden');
+    }
 
     const { event, data } = req.body;
     if (event === 'charge.success') {
       const tx = await prisma.transaction.findFirst({ where: { reference: data.tx_ref } });
       if (tx && tx.status === 'PENDING') {
-        await prisma.$transaction([
-          prisma.transaction.update({ where: { id: tx.id }, data: { status: 'COMPLETED' } }),
-          prisma.user.update({ where: { id: tx.userId }, data: { depositBalance: { increment: tx.amount } } })
-        ]);
+        try {
+          // Use strict 'where: { status: PENDING }' to prevent double-spend race conditions!
+          await prisma.$transaction([
+            prisma.transaction.update({ 
+              where: { id: tx.id, status: 'PENDING' }, 
+              data: { status: 'COMPLETED' } 
+            }),
+            prisma.user.update({ 
+              where: { id: tx.userId }, 
+              data: { depositBalance: { increment: tx.amount } } 
+            })
+          ]);
+        } catch (e: any) {
+          if (e.code === 'P2025') console.log('Transaction already processed concurrently');
+        }
       }
     }
     res.sendStatus(200);
@@ -453,11 +425,24 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
     });
 
     if (verifyRes.data?.data?.status === 'success') {
-      await prisma.$transaction([
-        prisma.transaction.update({ where: { id: tx.id }, data: { status: 'COMPLETED' } }),
-        prisma.user.update({ where: { id: tx.userId }, data: { depositBalance: { increment: tx.amount } } })
-      ]);
-      return res.json({ success: true, message: 'Payment verified successfully!' });
+      try {
+        await prisma.$transaction([
+          prisma.transaction.update({ 
+            where: { id: tx.id, status: 'PENDING' }, 
+            data: { status: 'COMPLETED' } 
+          }),
+          prisma.user.update({ 
+            where: { id: tx.userId }, 
+            data: { depositBalance: { increment: tx.amount } } 
+          })
+        ]);
+        return res.json({ success: true, message: 'Payment verified successfully!' });
+      } catch (e: any) {
+        if (e.code === 'P2025') {
+          return res.json({ success: true, message: 'Payment already verified concurrently' });
+        }
+        throw e;
+      }
     }
     res.status(400).json({ error: 'Payment not successful yet' });
   } catch (error) {

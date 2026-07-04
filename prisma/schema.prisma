@@ -76,6 +76,7 @@ model Settings {
   minWithdrawal  Float    @default(50.0)
   minGamesPlayed Int      @default(5)
   gameIntervalSec Int     @default(120)
+  drawIntervalSec Int     @default(2)
   updatedAt      DateTime @updatedAt
 }
 

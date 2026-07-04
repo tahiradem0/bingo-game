@@ -20,8 +20,12 @@ const init = async () => {
 
     document.getElementById('btn-save-settings').addEventListener('click', async () => {
       const val = document.getElementById('input-interval').value;
+      const drawVal = document.getElementById('input-draw-interval').value;
       try {
-        await api.post('/admin/settings', { gameIntervalSec: val });
+        await api.post('/admin/settings', { 
+          gameIntervalSec: val,
+          drawIntervalSec: drawVal
+        });
         showToast('Settings saved successfully', 'success');
       } catch (e) {
         showToast('Failed to save settings', 'error');
@@ -58,8 +62,11 @@ const renderStats = (data) => {
     </div>
   `;
 
-  if (data.settings?.gameIntervalSec) {
+  if (data.settings?.gameIntervalSec !== undefined) {
     document.getElementById('input-interval').value = data.settings.gameIntervalSec;
+  }
+  if (data.settings?.drawIntervalSec !== undefined) {
+    document.getElementById('input-draw-interval').value = data.settings.drawIntervalSec;
   }
 };
 
