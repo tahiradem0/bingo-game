@@ -358,7 +358,7 @@ router.post('/wallet/deposit', async (req, res) => {
     });
 
     if (chapaResponse.data && chapaResponse.data.status === 'success') {
-       return res.json({ success: true, checkoutUrl: chapaResponse.data.data.checkout_url });
+       return res.json({ success: true, checkoutUrl: chapaResponse.data.data.checkout_url, txRef: tx_ref });
     } else {
        return res.status(400).json({ error: 'Failed to initialize Chapa payment' });
     }

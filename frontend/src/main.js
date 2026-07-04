@@ -26,17 +26,31 @@ const init = async () => {
 
     // Check for Chapa return tx_ref and verify
     const urlParams = new URLSearchParams(window.location.search);
-    const txRef = urlParams.get('tx_ref');
+    let txRef = urlParams.get('tx_ref');
+    
+    // Fallback if tx_ref was appended to the hash by Telegram Mini App parameters
+    if (!txRef) {
+      const match = window.location.href.match(/[?&]tx_ref=([^&#]+)/);
+      if (match) txRef = match[1];
+    }
+
+    // Auto-verify if there is a pending tx from local storage
+    if (!txRef) {
+      txRef = localStorage.getItem('pending_deposit_tx');
+    }
+
     if (txRef) {
       try {
         const res = await verifyDeposit(txRef);
-        if (res.success) showToast(res.message, 'success');
+        if (res.success) {
+          showToast(res.message, 'success');
+          localStorage.removeItem('pending_deposit_tx');
+        }
       } catch(e) {
-        // Silent fail or optional toast
         console.error('Failed to verify deposit:', e);
       }
       // Remove tx_ref from URL so it doesn't trigger again on refresh
-      window.history.replaceState({}, document.title, window.location.pathname);
+      window.history.replaceState({}, document.title, window.location.pathname + window.location.hash.replace(/[?&]tx_ref=[^&#]+/, ''));
     }
 
     // Setup views
