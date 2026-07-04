@@ -190,7 +190,7 @@ async function engineLoop() {
     }
 
     const remainingMs = gameState.waitingStartTime!.getTime() - Date.now();
-    io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: gameState.waitingStartTime.toISOString() });
+    io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: gameState.waitingStartTime.toISOString(), serverTime: Date.now() });
 
     if (remainingMs <= 0) {
       const cardCount = await prisma.card.count({ where: { gameId: gameState.waitingGameId! } });
@@ -201,7 +201,7 @@ async function engineLoop() {
           data: { startTime: targetStart }
         });
         gameState.waitingStartTime = targetStart;
-        io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: targetStart.toISOString() });
+        io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: targetStart.toISOString(), serverTime: Date.now() });
         return;
       }
       await prisma.game.update({

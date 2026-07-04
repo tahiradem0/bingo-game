@@ -112,8 +112,12 @@ export const renderPlay = async (container) => {
     }, 0);
   }
 };
+let serverTimeOffset = 0;
 
 const updatePlayUI = (container, game) => {
+  if (game?.serverTime) {
+    serverTimeOffset = game.serverTime - Date.now();
+  }
   const userName = game?.user?.firstName || game?.user?.username || 'Player';
   const totalBalance = (game?.user?.depositBalance || 0) + (game?.user?.winningBalance || 0) + (game?.user?.welcomeBonus || 0);
   
@@ -171,7 +175,7 @@ const updatePlayUI = (container, game) => {
   if (game.status === 'WAITING') {
     let initialTimer = '--:--';
     if (game.startTime) {
-      const remainingSeconds = Math.max(0, Math.floor((new Date(game.startTime).getTime() - Date.now()) / 1000));
+      const remainingSeconds = Math.max(0, Math.floor((new Date(game.startTime).getTime() - (Date.now() + serverTimeOffset)) / 1000));
       const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
       const s = (remainingSeconds % 60).toString().padStart(2, '0');
       initialTimer = `${m}:${s}`;
@@ -447,11 +451,14 @@ function registerSocketListeners() {
   
   socket.on('game_sync', (data) => {
     if (currentGameId === data.gameId) {
+      if (data.serverTime) {
+        serverTimeOffset = data.serverTime - Date.now();
+      }
       currentTargetTime = new Date(data.startTime).getTime();
       
       if (!localTimerInterval) {
         localTimerInterval = setInterval(() => {
-          const remainingSeconds = Math.max(0, Math.floor((currentTargetTime - Date.now()) / 1000));
+          const remainingSeconds = Math.max(0, Math.floor((currentTargetTime - (Date.now() + serverTimeOffset)) / 1000));
           const timerEl = document.getElementById('countdown-timer');
           
           if (timerEl) {

@@ -82,7 +82,7 @@ router.get('/game/current', async (req, res) => {
         });
     }
     
-    res.json({ ...game, cards: userCards, user });
+    res.json({ ...game, cards: userCards, user, serverTime: Date.now() });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Internal server error' });
