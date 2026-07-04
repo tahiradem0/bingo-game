@@ -404,6 +404,15 @@ function registerSocketListeners() {
 
   socket.on('number_drawn', (data) => {
     if (currentGameId === data.gameId) {
+      // Self-healing UI sync: If the frontend missed the game_started event due to lag, force a UI re-render
+      if (!document.getElementById('recent-ball-container')) {
+        const container = document.getElementById('view-play');
+        if (container && container.classList.contains('active')) {
+          renderPlay(container);
+        }
+        return;
+      }
+
       // Sync the entire set to recover any missed numbers due to temporary connection drops
       if (data.drawnNumbers) {
         data.drawnNumbers.forEach(num => drawnNumbers.add(num));
