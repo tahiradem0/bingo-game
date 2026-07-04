@@ -1,5 +1,5 @@
 import { Telegraf } from 'telegraf';
-import { prisma } from '../index';
+import { prisma } from '../db';
 
 export const setupBot = (bot: Telegraf) => {
   bot.command('start', async (ctx) => {
