@@ -132,9 +132,15 @@ const updatePlayUI = (container, game) => {
   const headerHTML = `
     <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; margin-bottom: 15px; background: rgba(255, 255, 255, 0.1); border-radius: 16px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 8px 32px rgba(0,0,0,0.15); border: 1px solid rgba(255, 255, 255, 0.2);">
        <div style="text-align: left; display: flex; align-items: center; gap: 12px;">
-           <div style="width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #ffcc00, #ff9900); display: flex; justify-content: center; align-items: center; font-weight: 900; font-size: 1.3rem; color: #1a1a2e; box-shadow: 0 4px 10px rgba(255,204,0,0.4);">
-              ${userName.charAt(0).toUpperCase()}
-           </div>
+           ${(window.Telegram?.WebApp?.initDataUnsafe?.user?.photo_url) 
+              ? `<img src="${window.Telegram.WebApp.initDataUnsafe.user.photo_url}" style="width: 42px; height: 42px; border-radius: 50%; object-fit: cover; box-shadow: 0 4px 10px rgba(0,0,0,0.3);" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+                 <div style="display: none; width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #ffcc00, #ff9900); justify-content: center; align-items: center; font-weight: 900; font-size: 1.3rem; color: #1a1a2e; box-shadow: 0 4px 10px rgba(255,204,0,0.4);">
+                    ${Array.from(userName)[0].toUpperCase()}
+                 </div>`
+              : `<div style="width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(135deg, #ffcc00, #ff9900); display: flex; justify-content: center; align-items: center; font-weight: 900; font-size: 1.3rem; color: #1a1a2e; box-shadow: 0 4px 10px rgba(255,204,0,0.4);">
+                    ${Array.from(userName)[0].toUpperCase()}
+                 </div>`
+           }
            <div>
                <div style="color: rgba(255, 255, 255, 0.8); font-size: 0.75rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px;">Welcome back,</div>
                <div style="color: #ffffff; font-weight: 800; font-size: 1.1rem; text-shadow: 0 2px 4px rgba(0,0,0,0.3);">${userName}</div>
