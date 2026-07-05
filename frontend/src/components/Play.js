@@ -47,7 +47,7 @@ export const renderPlay = async (container) => {
   if (!isFirstLoad) {
     container.innerHTML = `
       <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; width: 100%;">
-        <img src="/logo.png" alt="Joy Bingo" style="width: 200px; margin-bottom: 30px; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.5));" onerror="this.style.display='none'" />
+        <img src="/logo.png" alt="Relax Bingo" style="width: 200px; margin-bottom: 30px; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.5));" onerror="this.style.display='none'" />
         <div class="progress-container" style="width: 80%; max-width: 300px;">
           <div class="progress-bar">
             <div class="progress-fill" style="width: 100%; background-size: 40px 40px; animation: progressMove 1s linear infinite;"></div>
@@ -71,7 +71,7 @@ export const renderPlay = async (container) => {
     
     if (game.status === 'NONE') {
       container.innerHTML = `
-        <h1>Joy Bingo</h1>
+        <h1>Relax Bingo</h1>
         <div class="glass wallet-card">
           <h2>${game.message}</h2>
         </div>
@@ -135,7 +135,7 @@ const updatePlayUI = (container, game) => {
          <!-- RECENT BALL INJECTED HERE -->
        </div>`
     : `<div style="text-align: center; margin-bottom: 5px; height: 90px; display: flex; justify-content: center; align-items: center;">
-         <img src="/logo.png" alt="Joy Bingo" style="height: 90px; filter: drop-shadow(0 6px 12px rgba(0,0,0,0.4));" onerror="this.style.display='none'" />
+         <img src="/logo.png" alt="Relax Bingo" style="height: 90px; filter: drop-shadow(0 6px 12px rgba(0,0,0,0.4));" onerror="this.style.display='none'" />
        </div>`;
 
   const headerHTML = `

@@ -29,13 +29,13 @@ export const setupBot = (bot: Telegraf) => {
       const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
 
       await ctx.reply(
-        `Welcome to Joy Bingo, ${firstName}! 🎉\n\nYou've received a 10 ETB Welcome Bonus to start playing right away.`,
+        `Welcome to Relax Bingo, ${firstName}! 🎉\n\nYou've received a 10 ETB Welcome Bonus to start playing right away.`,
         {
           reply_markup: {
             inline_keyboard: [
               [
                 {
-                  text: '🎮 Play Joy Bingo',
+                  text: '🎮 Play Relax Bingo',
                   web_app: { url: frontendUrl },
                 },
               ],

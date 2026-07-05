@@ -45,10 +45,10 @@ if (!botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN_HERE') {
   bot.start((ctx) => {
     // You'd ideally put your Mini App URL here
     const webAppUrl = process.env.MINI_APP_URL || 'https://example.com';
-    ctx.reply('Welcome to Joy Bingo! Click the button below to start playing.', {
+    ctx.reply('Welcome to Relax Bingo! Click the button below to start playing.', {
       reply_markup: {
         inline_keyboard: [
-          [{ text: 'Play Joy Bingo', web_app: { url: webAppUrl } }]
+          [{ text: 'Play Relax Bingo', web_app: { url: webAppUrl } }]
         ]
       }
     });
@@ -67,7 +67,7 @@ if (!botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN_HERE') {
 
 // Basic API route
 app.get('/', (req, res) => {
-  res.send('Joy Bingo API is running');
+  res.send('Relax Bingo API is running');
 });
 
 const PORT = process.env.PORT || 3000;

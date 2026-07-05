@@ -318,16 +318,16 @@ router.post('/wallet/deposit', async (req, res) => {
     const chapaRequest: any = {
        amount: amount.toString(),
        currency: 'ETB',
-       email: user.username ? `${user.username}@t.me` : 'test@joybingo.com',
+       email: user.username ? `${user.username}@t.me` : 'test@relaxbingo.com',
        first_name: user.firstName || 'Player',
-       last_name: user.lastName || 'JoyBingo',
+       last_name: user.lastName || 'RelaxBingo',
        phone_number: phoneNumber, // Passes the phone number to pre-fill Chapa's checkout page!
        tx_ref: tx_ref,
        callback_url: `${process.env.BACKEND_URL}/api/wallet/webhook`,
        return_url: returnUrl ? (returnUrl.includes('?') ? `${returnUrl}&tx_ref=${tx_ref}` : `${returnUrl}?tx_ref=${tx_ref}`) : `${process.env.MINI_APP_URL}`,
        customization: {
-          title: "JoyBingo",
-          description: `Deposit ${amount} ETB to Joy Bingo wallet`
+          title: "RelaxBingo",
+          description: `Deposit ${amount} ETB to Relax Bingo wallet`
        }
     };
 
