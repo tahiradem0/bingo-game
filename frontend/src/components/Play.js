@@ -114,6 +114,15 @@ export const renderPlay = async (container) => {
 };
 let serverTimeOffset = 0;
 
+export const formatBingoNumber = (num) => {
+  if (num === 0) return '★';
+  if (num <= 15) return `B${num}`;
+  if (num <= 30) return `I${num}`;
+  if (num <= 45) return `N${num}`;
+  if (num <= 60) return `G${num}`;
+  return `O${num}`;
+};
+
 const updatePlayUI = (container, game) => {
   if (game?.serverTime) {
     serverTimeOffset = game.serverTime - Date.now();
@@ -222,7 +231,7 @@ const updatePlayUI = (container, game) => {
   } else if (game.status === 'ACTIVE') {
     const lastDraw = game.drawnNumbers.length > 0 ? game.drawnNumbers[game.drawnNumbers.length - 1] : null;
     if (lastDraw) {
-      ui = ui.replace('<!-- RECENT BALL INJECTED HERE -->', `<div class="recent-ball" id="recent-ball" style="margin: 0; transform: scale(1.2); box-shadow: 0 10px 20px rgba(0,0,0,0.6);">${lastDraw}</div>`);
+      ui = ui.replace('<!-- RECENT BALL INJECTED HERE -->', `<div class="recent-ball" id="recent-ball" style="margin: 0; transform: scale(1.2); box-shadow: 0 10px 20px rgba(0,0,0,0.6);">${formatBingoNumber(lastDraw)}</div>`);
     } else {
       ui = ui.replace('<!-- RECENT BALL INJECTED HERE -->', `<div style="color: #fff; font-weight: bold; font-size: 1.2rem; text-shadow: 0 2px 4px rgba(0,0,0,0.5);">Drawing first number...</div>`);
     }
@@ -235,7 +244,8 @@ const updatePlayUI = (container, game) => {
         </div>
       `;
     } else {
-      ui += `<div id="card-container">${renderBingoCard(myCard.gridData, drawnNumbers)}</div>`;
+      // Pass an empty set so it doesn't auto-mark previously drawn numbers on re-render
+      ui += `<div id="card-container">${renderBingoCard(myCard.gridData, new Set())}</div>`;
       
       if (myCard.isDisqualified) {
         ui += `<button id="btn-disqualified" class="btn" style="margin-top: 5px; background: #ff3b30; box-shadow: 0 4px 0 #cc2922;">DISQUALIFIED (Skip)</button>`;
@@ -250,6 +260,18 @@ const updatePlayUI = (container, game) => {
 };
 
 const attachEvents = (container) => {
+  // Manual Marking Logic
+  const bingoCells = container.querySelectorAll('.bingo-cell:not(.free)');
+  bingoCells.forEach(cell => {
+    cell.addEventListener('click', (e) => {
+      const num = parseInt(e.target.innerText);
+      if (drawnNumbers.has(num)) {
+        e.target.classList.toggle('marked');
+      } else {
+        showToast('That number has not been drawn yet!', 'warning');
+      }
+    });
+  });
   const cells = container.querySelectorAll('.select-card-cell.available');
   cells.forEach(cell => {
     cell.addEventListener('click', (e) => {
@@ -334,26 +356,12 @@ const attachEvents = (container) => {
       btnBingo.innerText = 'Checking...';
       
       // OPTIMISTIC LOCAL VALIDATION (Instant Response, Zero Latency)
-      const isLocalBingo = checkBingoLocally(myCard.gridData, drawnNumbers);
+      const isLocalBingo = checkBingoLocally(myCard.gridData);
       
       if (!isLocalBingo) {
-        // Fall back to server-side check just in case, but visually reject it immediately
-        showToast('FALSE BINGO! You are disqualified from this round!', 'error');
-        const clone = btnBingo.cloneNode(true);
-        clone.innerText = 'DISQUALIFIED (Skip)';
-        clone.style.background = '#ff3b30';
-        clone.style.boxShadow = '0 4px 0 #cc2922';
-        clone.disabled = false;
-        clone.id = 'btn-disqualified';
-        clone.addEventListener('click', () => { 
-          isFirstLoad = false;
-          renderPlay(container); 
-        });
-        btnBingo.parentNode.replaceChild(clone, btnBingo);
-        myCard.isDisqualified = true; // Update local state
-        
-        // Let the server know to disqualify the player in DB (fire and forget)
-        callBingo().catch(()=>console.log("Server confirmed disqualification."));
+        showToast('You do not have a BINGO yet! Keep marking numbers.', 'warning');
+        btnBingo.disabled = false;
+        btnBingo.innerText = originalText;
         return;
       }
       try {
@@ -374,22 +382,27 @@ const attachEvents = (container) => {
   }
 };
 
-function checkBingoLocally(grid, drawnSet) {
-  const drawn = new Set(Array.from(drawnSet));
-  drawn.add(0); // FREE space
-  for (let r = 0; r < 5; r++) if (grid[r].every(num => drawn.has(num))) return true;
+function checkBingoLocally(grid) {
+  const visuallyMarked = new Set();
+  document.querySelectorAll('.bingo-cell.marked').forEach(cell => {
+    const text = cell.innerText;
+    if (text !== '★') visuallyMarked.add(parseInt(text));
+  });
+  visuallyMarked.add(0); // FREE space
+
+  for (let r = 0; r < 5; r++) if (grid[r].every(num => visuallyMarked.has(num))) return true;
   for (let c = 0; c < 5; c++) {
     let colMatch = true;
-    for (let r = 0; r < 5; r++) if (!drawn.has(grid[r][c])) { colMatch = false; break; }
+    for (let r = 0; r < 5; r++) if (!visuallyMarked.has(grid[r][c])) { colMatch = false; break; }
     if (colMatch) return true;
   }
   let diag1 = true, diag2 = true;
   for (let i = 0; i < 5; i++) {
-    if (!drawn.has(grid[i][i])) diag1 = false;
-    if (!drawn.has(grid[i][4 - i])) diag2 = false;
+    if (!visuallyMarked.has(grid[i][i])) diag1 = false;
+    if (!visuallyMarked.has(grid[i][4 - i])) diag2 = false;
   }
   if (diag1 || diag2) return true;
-  if (drawn.has(grid[0][0]) && drawn.has(grid[0][4]) && drawn.has(grid[4][0]) && drawn.has(grid[4][4])) return true;
+  if (visuallyMarked.has(grid[0][0]) && visuallyMarked.has(grid[0][4]) && visuallyMarked.has(grid[4][0]) && visuallyMarked.has(grid[4][4])) return true;
   return false;
 }
 
@@ -424,22 +437,14 @@ function registerSocketListeners() {
       if (!recentBall) {
         const container = document.getElementById('recent-ball-container');
         if (container) {
-          container.innerHTML = `<div class="recent-ball" id="recent-ball" style="margin: 0; transform: scale(1.2); box-shadow: 0 10px 20px rgba(0,0,0,0.6);">${data.number}</div>`;
+          container.innerHTML = `<div class="recent-ball" id="recent-ball" style="margin: 0; transform: scale(1.2); box-shadow: 0 10px 20px rgba(0,0,0,0.6);">${formatBingoNumber(data.number)}</div>`;
         }
       } else {
-        recentBall.innerText = data.number;
+        recentBall.innerText = formatBingoNumber(data.number);
         recentBall.style.animation = 'none';
         recentBall.offsetHeight; 
         recentBall.style.animation = 'rollIn 0.5s ease-out';
       }
-      
-      // Update ALL cells just in case we missed some while offline
-      drawnNumbers.forEach(num => {
-        const cell = document.getElementById(`cell-${num}`);
-        if (cell && !cell.classList.contains('marked')) {
-          cell.classList.add('marked');
-        }
-      });
     }
   });
 

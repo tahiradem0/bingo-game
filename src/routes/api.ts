@@ -259,26 +259,7 @@ router.post('/game/bingo', async (req, res) => {
     const isValid = checkBingo(gridData, game.drawnNumbers);
     
     if (!isValid) {
-      // Disqualify the player
-      await prisma.card.update({
-        where: { id: card.id },
-        data: { isDisqualified: true } as any
-      });
-      
-      // If everyone is disqualified, end the game early
-      const activePlayers = await prisma.card.count({
-        where: { gameId: game.id, isDisqualified: false }
-      });
-      
-      if (activePlayers === 0) {
-        await prisma.game.update({
-          where: { id: game.id },
-          data: { status: 'FINISHED', endTime: new Date() }
-        });
-        io.emit('game_ended', { gameId: game.id, winners: [], message: 'All players disqualified.' });
-      }
-
-      return res.status(400).json({ error: 'FALSE BINGO! You are disqualified from this round and lose your entry fee!' });
+      return res.status(400).json({ error: 'FALSE BINGO! You don\'t have a valid BINGO pattern yet!' });
     }
 
     // 2. Delegate to Engine for Grace Period Processing
