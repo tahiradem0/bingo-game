@@ -116,11 +116,11 @@ let serverTimeOffset = 0;
 
 export const formatBingoNumber = (num) => {
   if (num === 0) return '★';
-  if (num <= 15) return `B${num}`;
-  if (num <= 30) return `I${num}`;
-  if (num <= 45) return `N${num}`;
-  if (num <= 60) return `G${num}`;
-  return `O${num}`;
+  if (num <= 15) return `B-${num}`;
+  if (num <= 30) return `I-${num}`;
+  if (num <= 45) return `N-${num}`;
+  if (num <= 60) return `G-${num}`;
+  return `O-${num}`;
 };
 
 const updatePlayUI = (container, game) => {
