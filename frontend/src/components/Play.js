@@ -407,15 +407,22 @@ function checkBingoLocally(grid) {
 }
 
 // Issue #4: Register socket listeners exactly once using socket.on directly
-function registerSocketListeners() {
-  socket.on('prize_pool_updated', (data) => {
-    const prizeEl = document.getElementById('display-prize');
-    if (prizeEl && (!currentGameId || data.gameId === currentGameId)) {
-      prizeEl.innerText = `${data.prizePool} ETB`;
-    }
-  });
+// Remove existing listeners first to prevent duplicates during Vite Hot Module Replacement (HMR)
+socket.off('prize_pool_updated');
+socket.off('number_drawn');
+socket.off('game_ended');
+socket.off('game_sync');
+socket.off('game_started');
+socket.off('card_purchased');
 
-  socket.on('number_drawn', (data) => {
+socket.on('prize_pool_updated', (data) => {
+  const prizeEl = document.getElementById('display-prize');
+  if (prizeEl && (!currentGameId || data.gameId === currentGameId)) {
+    prizeEl.innerText = `${data.prizePool} ETB`;
+  }
+});
+
+socket.on('number_drawn', (data) => {
     if (currentGameId === data.gameId) {
       // Self-healing UI sync: If the frontend missed the game_started event due to lag, force a UI re-render
       if (!document.getElementById('recent-ball-container')) {
@@ -541,7 +548,7 @@ function registerSocketListeners() {
       renderPlay(container);
     }
   });
-}
+// End of socket listeners
 
 // Winner Celebration Function
 const showWinnerCelebration = (prize, fee, isSplit = false) => {
