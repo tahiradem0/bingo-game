@@ -112,7 +112,13 @@ const init = async () => {
 
   } catch (error) {
     console.error('Initialization error:', error);
-    app.innerHTML = `<div style="text-align:center; margin-top:50px;"><h2>Failed to connect to server.</h2><p>Please try again later.</p></div>`;
+    app.innerHTML = `
+      <div style="text-align:center; margin-top:50px;">
+        <h2>Failed to connect to server.</h2>
+        <p>The database might be waking up from sleep mode.</p>
+        <button class="btn" onclick="window.location.reload()" style="margin-top: 20px;">Retry Connection</button>
+      </div>
+    `;
   }
 };
 
