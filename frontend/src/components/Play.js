@@ -102,7 +102,7 @@ export const renderPlay = async (container) => {
     container.innerHTML = `
       <div class="glass wallet-card" style="text-align: center; border: 2px solid #ff3b30;">
         <h2 style="color: #ff3b30; margin-bottom: 10px;">Connection Error</h2>
-        <p style="margin-bottom: 20px;">The server might be restarting. Please try again.</p>
+        <p style="margin-bottom: 20px;">${e.message || 'The server might be restarting. Please try again.'}</p>
         <button id="btn-retry-game" class="btn">Retry Connection</button>
       </div>
     `;
