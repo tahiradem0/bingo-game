@@ -1,5 +1,10 @@
 import { prisma } from '../db';
 import { io } from '../server';
+import crypto from 'crypto';
+
+const serverId = crypto.randomUUID();
+// Give production environments a 5-second head start to claim leadership
+const isProduction = process.env.NODE_ENV === 'production';
 
 const DRAW_INTERVAL_MS = 1000;
 
@@ -142,6 +147,28 @@ async function processGameFinish(gameId: string) {
 
 async function engineLoop() {
   try {
+    // Read directly from DB to avoid 60-second cache stale data
+    const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+    if (settings) {
+      const now = new Date();
+      // If we are NOT the leader, check if the leader has died (no heartbeat for 15s)
+      // Production instances claim immediately if free. Dev instances wait an extra 5s to let Prod claim it first.
+      const lockTimeout = isProduction ? 15000 : 20000; 
+      
+      const leaderIsDead = !settings.engineLeaderId || !settings.engineHeartbeat || (now.getTime() - settings.engineHeartbeat.getTime() > lockTimeout);
+      
+      if (settings.engineLeaderId === serverId) {
+        // We are the leader, keep heartbeat alive
+        await prisma.settings.update({ where: { id: 'singleton' }, data: { engineHeartbeat: now } });
+      } else if (leaderIsDead) {
+        // Claim leadership
+        await prisma.settings.update({ where: { id: 'singleton' }, data: { engineLeaderId: serverId, engineHeartbeat: now } });
+        console.log(`[Leader Election] Server ${serverId} claimed game engine leadership!`);
+      } else {
+        // We are not the leader, do absolutely nothing!
+        return;
+      }
+    }
     if (!gameState.activeGameId && !gameState.waitingGameId) {
        await syncCacheFromDB();
     }

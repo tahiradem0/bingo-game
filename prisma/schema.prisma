@@ -1,5 +1,5 @@
 generator client {
-  provider        = "prisma-client-js"
+  provider = "prisma-client-js"
 }
 
 datasource db {
@@ -25,34 +25,33 @@ model User {
 }
 
 model Game {
-  id            String     @id @default(uuid())
-  status        GameStatus @default(WAITING)
-  startTime     DateTime?
-  endTime       DateTime?
-  prizePool     Float      @default(0.0)
-  drawnNumbers  Int[]      @default([])
-  winnerIds     String[]   @default([])
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
-  cards         Card[]
+  id           String     @id @default(uuid())
+  status       GameStatus @default(WAITING)
+  startTime    DateTime?
+  endTime      DateTime?
+  prizePool    Float      @default(0.0)
+  drawnNumbers Int[]      @default([])
+  winnerIds    String[]   @default([])
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  cards        Card[]
 }
 
 model Card {
-  id            String   @id @default(uuid())
-  gameId        String
-  userId        String
-  cardNumber    Int      // 1-400
-  gridData      Json     // 5x5 matrix
+  id             String   @id @default(uuid())
+  gameId         String
+  userId         String
+  cardNumber     Int
+  gridData       Json
   markedNumbers  Int[]    @default([])
   isWinner       Boolean  @default(false)
-  isDisqualified Boolean  @default(false)
   createdAt      DateTime @default(now())
+  isDisqualified Boolean  @default(false)
+  game           Game     @relation(fields: [gameId], references: [id])
+  user           User     @relation(fields: [userId], references: [id])
 
-  game Game @relation(fields: [gameId], references: [id])
-  user User @relation(fields: [userId], references: [id])
-
-  @@unique([gameId, cardNumber]) // Limit one specific card number per game
-  @@unique([gameId, userId]) // Limit one card per user per game for simplicity
+  @@unique([gameId, cardNumber])
+  @@unique([gameId, userId])
 }
 
 model Transaction {
@@ -63,21 +62,22 @@ model Transaction {
   status    TransactionStatus @default(PENDING)
   reference String?           @unique
   createdAt DateTime          @default(now())
-
-  user User @relation(fields: [userId], references: [id])
+  user      User              @relation(fields: [userId], references: [id])
 }
 
 model Settings {
-  id             String   @id @default("singleton")
-  platformFeePct Float    @default(10.0)
-  withdrawalFee  Float    @default(20.0)
-  cardPrice      Float    @default(10.0)
-  welcomeBonus   Float    @default(10.0)
-  minWithdrawal  Float    @default(50.0)
-  minGamesPlayed Int      @default(5)
-  gameIntervalSec Int     @default(120)
-  drawIntervalSec Int     @default(2)
-  updatedAt      DateTime @updatedAt
+  id              String   @id @default("singleton")
+  platformFeePct  Float    @default(10.0)
+  withdrawalFee   Float    @default(20.0)
+  cardPrice       Float    @default(10.0)
+  welcomeBonus    Float    @default(10.0)
+  minWithdrawal   Float    @default(50.0)
+  minGamesPlayed  Int      @default(5)
+  gameIntervalSec Int      @default(120)
+  updatedAt       DateTime @updatedAt
+  drawIntervalSec Int      @default(2)
+  engineLeaderId  String?
+  engineHeartbeat DateTime?
 }
 
 enum GameStatus {
