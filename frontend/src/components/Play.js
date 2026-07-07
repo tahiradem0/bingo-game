@@ -92,11 +92,7 @@ export const renderPlay = async (container) => {
 
     updatePlayUI(container, game);
 
-    // Issue #4: Register socket listeners only once
-    if (!listenersRegistered) {
-      registerSocketListeners();
-      listenersRegistered = true;
-    }
+    // Listeners are now registered globally at the file level
 
   } catch (e) {
     container.innerHTML = `
