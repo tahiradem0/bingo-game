@@ -218,11 +218,17 @@ const updatePlayUI = (container, game) => {
           <p>You have purchased the maximum (${maxCards}) cards.</p>
         </div>
       `;
+    }
+    
+    // Show card previews for already purchased cards in WAITING state!
+    if (myCards.length > 0) {
       // Show tabs if multiple cards
       if (myCards.length > 1) {
-        ui += `<div class="card-tabs">
+        ui += `<div class="card-tabs" style="margin-top: 15px;">
           ${myCards.map((c, i) => `<div class="card-tab ${i === activeCardIndex ? 'active' : ''}" data-index="${i}">Card A</div>`.replace('Card A', 'Cartel ' + String.fromCharCode(65+i))).join('')}
         </div>`;
+      } else {
+        ui += `<div style="text-align: center; margin: 15px 0 5px; font-weight: bold; color: var(--accent);">Your Card:</div>`;
       }
       ui += myCards.map((c, i) => `<div class="card-container ${i === activeCardIndex ? 'active' : ''}" id="card-container-${i}">${renderBingoCard(c.gridData, drawnNumbers)}</div>`).join('');
     }
@@ -362,8 +368,10 @@ const attachEvents = (container) => {
         playSound('purchase');
         if (buyRes.card) {
           myCards.push(buyRes.card);
+          takenCardsList.add(buyRes.card.cardNumber);
         } else {
           myCards.push(buyRes);
+          takenCardsList.add(buyRes.cardNumber);
         }
         
         if (buyRes.user && cachedGame) {
