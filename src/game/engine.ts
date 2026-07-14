@@ -61,8 +61,10 @@ export function invalidateGameCache() {
    gameState.waitingGameId = null;
 }
 
-export function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): boolean {
-   if (gameState.activeGameId !== gameId) return false;
+export function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): { success: boolean, reason?: string } {
+   if (gameState.activeGameId !== gameId) {
+      return { success: false, reason: 'Game engine is currently synchronizing or this game is no longer active. Please try again in a few seconds.' };
+   }
    
    if (gameState.finishingEndTime === 0) {
       gameState.finishingEndTime = Date.now() + 3000; // 3-second grace window
@@ -74,9 +76,9 @@ export function registerBingoCall(gameId: string, userId: string, cardId: string
          gameState.pendingWinners.push({ userId, cardId, username });
          console.log(`Registered Bingo for ${username} in grace period.`);
       }
-      return true;
+      return { success: true };
    }
-   return false;
+   return { success: false, reason: 'Too late! The grace period for this round has already closed!' };
 }
 
 async function processGameFinish(gameId: string) {

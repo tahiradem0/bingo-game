@@ -282,10 +282,10 @@ router.post('/game/bingo', async (req, res) => {
 
     // 2. Delegate to Engine for Grace Period Processing
     const winnerName = user.username || user.firstName || 'A Player';
-    const isRegistered = registerBingoCall(game.id, user.id, validCard.id, winnerName);
+    const result = registerBingoCall(game.id, user.id, validCard.id, winnerName);
 
-    if (!isRegistered) {
-       return res.status(400).json({ error: 'Too late! The grace period for this round has already closed!' });
+    if (!result.success) {
+       return res.status(400).json({ error: result.reason });
     }
 
     res.json({ success: true, message: 'BINGO CALL RECEIVED! Checking for ties...' });
