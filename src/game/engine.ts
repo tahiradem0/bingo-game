@@ -129,11 +129,20 @@ async function processGameFinish(gameId: string) {
      const winnerNames = winners.map(w => w.username).join(' & ');
      const splitText = winners.length > 1 ? `(Split Pot! ${splitPrize.toFixed(2)} ETB each)` : `${splitPrize.toFixed(2)} ETB!`;
      
+     // Fetch the first winner's card to display it in the celebration UI
+     const firstWinnerCard = winners.length > 0 && winners[0]?.cardId ? await prisma.card.findUnique({ where: { id: winners[0].cardId } }) : null;
+     
      io.emit('game_ended', {
         gameId: game.id,
         winners: winners.map(w => w.username),
         prize: splitPrize,
-        message: `BINGO! ${winnerNames} won ${splitText}`
+        message: `BINGO! ${winnerNames} won ${splitText}`,
+        winningCard: firstWinnerCard ? {
+          gridData: firstWinnerCard.gridData,
+          cardNumber: firstWinnerCard.cardNumber
+        } : null,
+        drawnNumbers: game.drawnNumbers,
+        lastDrawnNumber: game.drawnNumbers[game.drawnNumbers.length - 1]
      });
 
    } catch (err: any) {
@@ -148,16 +157,16 @@ async function processGameFinish(gameId: string) {
 async function engineLoop() {
   try {
     // Read directly from DB to avoid 60-second cache stale data
-    const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
-    if (settings) {
+    const leaderSettings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+    if (leaderSettings) {
       const now = new Date();
       // If we are NOT the leader, check if the leader has died (no heartbeat for 15s)
       // Production instances claim immediately if free. Dev instances wait an extra 5s to let Prod claim it first.
       const lockTimeout = isProduction ? 15000 : 20000; 
       
-      const leaderIsDead = !settings.engineLeaderId || !settings.engineHeartbeat || (now.getTime() - settings.engineHeartbeat.getTime() > lockTimeout);
+      const leaderIsDead = !leaderSettings.engineLeaderId || !leaderSettings.engineHeartbeat || (now.getTime() - leaderSettings.engineHeartbeat.getTime() > lockTimeout);
       
-      if (settings.engineLeaderId === serverId) {
+      if (leaderSettings.engineLeaderId === serverId) {
         // We are the leader, keep heartbeat alive
         await prisma.settings.update({ where: { id: 'singleton' }, data: { engineHeartbeat: now } });
       } else if (leaderIsDead) {
@@ -184,8 +193,8 @@ async function engineLoop() {
          return; // Stop here, no more drawing!
       }
 
-      const settings = await getSettings();
-      const drawIntervalMs = (settings?.drawIntervalSec || 2) * 1000;
+      const activeSettings = await getSettings();
+      const drawIntervalMs = (activeSettings?.drawIntervalSec || 2) * 1000;
 
       if (now - gameState.lastDrawTime >= drawIntervalMs) {
         gameState.lastDrawTime = now;
@@ -203,8 +212,8 @@ async function engineLoop() {
       io.emit('new_game_waiting');
     }
 
-    const settings = await getSettings();
-    const intervalSecs = settings?.gameIntervalSec ?? 120; // Exact time requested by admin
+    const waitingSettings = await getSettings();
+    const intervalSecs = waitingSettings?.gameIntervalSec ?? 120; // Exact time requested by admin
 
     if (!gameState.waitingStartTime) {
       const targetStart = new Date(Date.now() + intervalSecs * 1000);
@@ -269,7 +278,12 @@ async function drawNumber(gameId: string) {
       where: { id: freshGame.id, status: 'ACTIVE' },
       data: { drawnNumbers: newDrawnNumbers }
     });
-    io.emit('number_drawn', { gameId: freshGame.id, number: drawnNumber, drawnNumbers: newDrawnNumbers });
+    io.emit('number_drawn', { 
+      gameId: freshGame.id, 
+      number: drawnNumber, 
+      drawnNumbers: newDrawnNumbers,
+      calledCount: newDrawnNumbers.length 
+    });
   } catch (err: any) {
     if (err.code === 'P2025') {
       gameState.activeGameId = null;

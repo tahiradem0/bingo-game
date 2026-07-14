@@ -35,6 +35,7 @@ model Game {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
   cards        Card[]
+  playerCount  Int        @default(0)
 }
 
 model Card {
@@ -51,7 +52,6 @@ model Card {
   user           User     @relation(fields: [userId], references: [id])
 
   @@unique([gameId, cardNumber])
-  @@unique([gameId, userId])
 }
 
 model Transaction {
@@ -78,6 +78,7 @@ model Settings {
   drawIntervalSec Int      @default(2)
   engineLeaderId  String?
   engineHeartbeat DateTime?
+  maxCardsPerGame Int      @default(2)
 }
 
 enum GameStatus {

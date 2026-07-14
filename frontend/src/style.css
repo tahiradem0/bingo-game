@@ -647,3 +647,244 @@ h2 {
   font-size: 1.5rem;
   text-shadow: 0 2px 5px rgba(0,0,0,0.5);
 }
+
+/* --- Gebeta Bingo Features CSS --- */
+
+/* Stats Bar */
+.stats-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(10px);
+  padding: 8px 12px;
+  border-radius: 20px;
+  margin-bottom: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+}
+
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.1);
+  padding: 5px 10px;
+  border-radius: 12px;
+  min-width: 60px;
+}
+
+.stat-item.highlight {
+  background: linear-gradient(to bottom, #16213e, #0f3460);
+  border: 1px solid #4a69bd;
+}
+
+.stat-label {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7);
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.stat-value {
+  font-size: 1rem;
+  font-weight: 900;
+  color: #fff;
+}
+
+.stat-item.highlight .stat-value {
+  color: var(--accent);
+}
+
+/* Caller Board */
+.caller-board {
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 15px;
+  border: 2px solid rgba(255,255,255,0.2);
+}
+
+.caller-header {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  text-align: center;
+  font-weight: 900;
+  font-size: 1.2rem;
+  margin-bottom: 5px;
+}
+.caller-header span:nth-child(1) { color: var(--color-b); }
+.caller-header span:nth-child(2) { color: var(--color-i); }
+.caller-header span:nth-child(3) { color: var(--color-n); }
+.caller-header span:nth-child(4) { color: var(--color-g); }
+.caller-header span:nth-child(5) { color: var(--color-o); }
+
+.caller-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+}
+
+.caller-cell {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: center;
+  padding: 4px 0;
+  border-radius: 4px;
+  border: 1px solid rgba(255,255,255,0.05);
+  transition: all 0.3s;
+}
+
+.caller-cell.called {
+  color: #fff;
+  font-weight: 900;
+  transform: scale(1.05);
+  box-shadow: 0 0 10px rgba(255,255,255,0.3);
+}
+
+.caller-cell.col-0.called { background: var(--color-b); border-color: var(--color-b); }
+.caller-cell.col-1.called { background: var(--color-i); border-color: var(--color-i); }
+.caller-cell.col-2.called { background: var(--color-n); border-color: var(--color-n); }
+.caller-cell.col-3.called { background: var(--color-g); border-color: var(--color-g); }
+.caller-cell.col-4.called { background: var(--color-o); border-color: var(--color-o); }
+
+/* Ball History */
+.ball-history {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 15px;
+  height: 60px;
+}
+
+.ball-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 900;
+  box-shadow: inset -3px -3px 8px rgba(0,0,0,0.3), 0 5px 10px rgba(0,0,0,0.4);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+/* Size based on recency */
+.ball-history-item.recent-0 { width: 50px; height: 50px; font-size: 1.2rem; transform: scale(1.1); z-index: 5; border: 3px solid #fff; }
+.ball-history-item.recent-1 { width: 40px; height: 40px; font-size: 1rem; opacity: 0.9; z-index: 4; border: 2px solid rgba(255,255,255,0.8); }
+.ball-history-item.recent-2 { width: 35px; height: 35px; font-size: 0.9rem; opacity: 0.7; z-index: 3; border: 2px solid rgba(255,255,255,0.6); }
+.ball-history-item.recent-3 { width: 30px; height: 30px; font-size: 0.8rem; opacity: 0.5; z-index: 2; border: 1px solid rgba(255,255,255,0.4); }
+.ball-history-item.recent-4 { width: 25px; height: 25px; font-size: 0.7rem; opacity: 0.3; z-index: 1; border: 1px solid rgba(255,255,255,0.2); }
+
+.ball-col-0 { background: radial-gradient(circle at 30% 30%, #ff6b6b, var(--color-b)); }
+.ball-col-1 { background: radial-gradient(circle at 30% 30%, #ffb347, var(--color-i)); }
+.ball-col-2 { background: radial-gradient(circle at 30% 30%, #ffe066, var(--color-n)); }
+.ball-col-3 { background: radial-gradient(circle at 30% 30%, #85e085, var(--color-g)); }
+.ball-col-4 { background: radial-gradient(circle at 30% 30%, #80dfff, var(--color-o)); }
+
+/* Toggle Switches */
+.controls-row {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.toggle-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Sound Toggle */
+.sound-toggle {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  font-size: 1.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: white;
+  transition: all 0.2s;
+}
+.sound-toggle:active { transform: scale(0.9); }
+
+/* Multi-Card Selection */
+.cartel-row {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 15px;
+}
+.cartel-slot {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 10px;
+  text-align: center;
+  color: var(--text-main);
+  cursor: pointer;
+  border: 2px dashed rgba(255, 255, 255, 0.3);
+  transition: all 0.2s;
+}
+.cartel-slot.active {
+  border: 2px solid var(--primary);
+  background: rgba(52, 199, 89, 0.2);
+  box-shadow: 0 4px 10px rgba(52, 199, 89, 0.2);
+}
+.cartel-slot h3 { margin-bottom: 5px; font-size: 1rem; }
+.cartel-slot p { color: rgba(255,255,255,0.7); font-size: 0.85rem; }
+
+/* Multi-Card Game View */
+.card-tabs {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.card-tab {
+  flex: 1;
+  padding: 8px;
+  text-align: center;
+  background: rgba(0,0,0,0.3);
+  border-radius: 10px 10px 0 0;
+  cursor: pointer;
+  font-weight: bold;
+}
+.card-tab.active {
+  background: var(--primary);
+  color: #fff;
+}
+.card-container {
+  display: none;
+}
+.card-container.active {
+  display: block;
+}
+
+/* Winner Card Display */
+.winner-card-display {
+  transform: scale(0.8);
+  margin: -10px 0;
+}
+.matched-numbers-bar {
+  background: rgba(0,0,0,0.6);
+  padding: 8px 15px;
+  border-radius: 20px;
+  font-weight: bold;
+  font-size: 1rem;
+  letter-spacing: 2px;
+  margin-top: 10px;
+  color: var(--accent);
+}

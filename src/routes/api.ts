@@ -144,10 +144,20 @@ router.post('/game/buy-card', async (req, res) => {
     // Use dynamic settings (Issue #14)
     const settings = await getSettings();
     const CARD_PRICE = settings?.cardPrice || 10;
+    const MAX_CARDS = settings?.maxCardsPerGame || 2;
     const totalBalance = user.welcomeBonus + user.depositBalance + user.winningBalance;
     if (totalBalance < CARD_PRICE) {
       return res.status(400).json({ error: 'Insufficient balance' });
     }
+
+    // Check if user has already bought max cards
+    const userCardCount = await prisma.card.count({
+      where: { gameId, userId }
+    });
+    if (userCardCount >= MAX_CARDS) {
+      return res.status(400).json({ error: `You can only buy up to ${MAX_CARDS} cards per game.` });
+    }
+    const isNewPlayer = userCardCount === 0;
 
     // Attempt to deduct. Priority: Bonus -> Deposit -> Winning
     let remain = CARD_PRICE;
@@ -197,7 +207,8 @@ router.post('/game/buy-card', async (req, res) => {
       prisma.game.update({
         where: { id: gameId },
         data: {
-          prizePool: { increment: CARD_PRICE } // Adds 10 ETB to prize pool
+          prizePool: { increment: CARD_PRICE }, // Adds 10 ETB to prize pool
+          ...(isNewPlayer ? { playerCount: { increment: 1 } } : {})
         }
       }),
       prisma.transaction.create({
@@ -214,9 +225,12 @@ router.post('/game/buy-card', async (req, res) => {
     io.emit('card_purchased', { gameId, cardNumber });
 
     // Issue #5: Emit prize pool update so other users see it in real-time
-    const updatedGame = await prisma.game.findUnique({ where: { id: gameId }, select: { prizePool: true } });
+    const updatedGame = await prisma.game.findUnique({ where: { id: gameId }, select: { prizePool: true, playerCount: true } });
     if (updatedGame) {
       io.emit('prize_pool_updated', { gameId, prizePool: updatedGame.prizePool });
+      if (isNewPlayer) {
+        io.emit('player_count_updated', { gameId, playerCount: updatedGame.playerCount });
+      }
     }
 
     res.json({ card, user: updatedUser });
@@ -245,26 +259,30 @@ router.post('/game/bingo', async (req, res) => {
     if (!user) return res.status(404).json({ error: 'User not found' });
     if (!game) return res.status(400).json({ error: 'No active game to call BINGO on' });
 
-    const card = await prisma.card.findUnique({
-      where: { gameId_userId: { gameId: game.id, userId: user.id } }
+    const cards = await prisma.card.findMany({
+      where: { gameId: game.id, userId: user.id }
     });
-    if (!card) return res.status(400).json({ error: 'You do not have a card for this game' });
+    if (cards.length === 0) return res.status(400).json({ error: 'You do not have a card for this game' });
 
-    if ((card as any).isDisqualified) {
-      return res.status(400).json({ error: 'You are disqualified from this round!' });
+    let validCard = null;
+    for (const card of cards) {
+      if ((card as any).isDisqualified) continue;
+      
+      const gridData = card.gridData as number[][];
+      const isValid = checkBingo(gridData, game.drawnNumbers);
+      if (isValid) {
+        validCard = card;
+        break;
+      }
     }
-
-    // 1. Verify the Bingo board
-    const gridData = card.gridData as number[][];
-    const isValid = checkBingo(gridData, game.drawnNumbers);
     
-    if (!isValid) {
+    if (!validCard) {
       return res.status(400).json({ error: 'FALSE BINGO! You don\'t have a valid BINGO pattern yet!' });
     }
 
     // 2. Delegate to Engine for Grace Period Processing
     const winnerName = user.username || user.firstName || 'A Player';
-    const isRegistered = registerBingoCall(game.id, user.id, card.id, winnerName);
+    const isRegistered = registerBingoCall(game.id, user.id, validCard.id, winnerName);
 
     if (!isRegistered) {
        return res.status(400).json({ error: 'Too late! The grace period for this round has already closed!' });

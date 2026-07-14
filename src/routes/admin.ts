@@ -53,17 +53,19 @@ router.get('/stats', async (req, res) => {
 
 router.post('/settings', async (req, res) => {
   try {
-    const { gameIntervalSec, drawIntervalSec } = req.body;
+    const { gameIntervalSec, drawIntervalSec, maxCardsPerGame } = req.body;
     const updateData: any = {};
     if (gameIntervalSec !== undefined) updateData.gameIntervalSec = parseInt(gameIntervalSec);
     if (drawIntervalSec !== undefined) updateData.drawIntervalSec = parseInt(drawIntervalSec);
+    if (maxCardsPerGame !== undefined) updateData.maxCardsPerGame = parseInt(maxCardsPerGame);
 
     const settings = await prisma.settings.upsert({
       where: { id: 'singleton' },
       update: updateData,
       create: { 
         gameIntervalSec: updateData.gameIntervalSec || 120,
-        drawIntervalSec: updateData.drawIntervalSec || 2
+        drawIntervalSec: updateData.drawIntervalSec || 2,
+        maxCardsPerGame: updateData.maxCardsPerGame || 2
       }
     });
     res.json(settings);
