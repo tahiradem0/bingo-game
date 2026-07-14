@@ -277,7 +277,40 @@ router.post('/game/bingo', async (req, res) => {
     }
     
     if (!validCard) {
-      return res.status(400).json({ error: 'FALSE BINGO! You don\'t have a valid BINGO pattern yet!' });
+       const penaltyAmount = 10;
+       let newDeposit = user.depositBalance;
+       let newWinning = user.winningBalance;
+
+       if (newDeposit >= penaltyAmount) {
+         newDeposit -= penaltyAmount;
+       } else {
+         const remainder = penaltyAmount - newDeposit;
+         newDeposit = 0;
+         newWinning = Math.max(0, newWinning - remainder);
+       }
+       
+       const transactionOps: any[] = [
+          prisma.user.update({
+             where: { id: user.id },
+             data: { depositBalance: newDeposit, winningBalance: newWinning }
+          }),
+          prisma.card.updateMany({
+             where: { gameId: game.id, userId: user.id },
+             data: { isDisqualified: true }
+          }),
+          prisma.transaction.create({
+             data: {
+                userId: user.id,
+                amount: penaltyAmount,
+                type: 'BET',
+                status: 'COMPLETED',
+                reference: `PENALTY-FALSE-BINGO-${game.id.substring(0,8)}`
+             }
+          })
+       ];
+       await prisma.$transaction(transactionOps);
+       
+       return res.status(400).json({ error: 'FALSE BINGO! You have been disqualified and fined 10 ETB!' });
     }
 
     // 2. Delegate to Engine for Grace Period Processing

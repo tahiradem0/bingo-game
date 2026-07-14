@@ -408,14 +408,6 @@ const attachEvents = (container) => {
       const originalText = btnBingo.innerText;
       btnBingo.innerText = 'Checking...';
       
-      const isLocalBingo = checkBingoLocallyAllCards();
-      
-      if (!isLocalBingo) {
-        showToast('You do not have a BINGO yet! Keep marking numbers.', 'warning');
-        btnBingo.disabled = false;
-        btnBingo.innerText = originalText;
-        return;
-      }
       try {
         await callBingo();
         iAmWinner = true; 
@@ -428,6 +420,11 @@ const attachEvents = (container) => {
         showToast(errorMsg, 'error');
         btnBingo.disabled = false;
         btnBingo.innerText = originalText;
+        
+        // If they were disqualified, re-render to show disqualified button
+        if (e.response?.status === 400 && errorMsg.includes('disqualified')) {
+           renderPlay(document.getElementById('view-play'));
+        }
       }
     });
   }
@@ -488,20 +485,29 @@ socket.on('number_drawn', (data) => {
     
     if (data.drawnNumbers) {
       drawnHistory = data.drawnNumbers;
+      if (cachedGame) cachedGame.drawnNumbers = data.drawnNumbers;
       data.drawnNumbers.forEach(num => drawnNumbers.add(num));
     } else {
       drawnHistory.push(data.number);
+      if (cachedGame) cachedGame.drawnNumbers.push(data.number);
       drawnNumbers.add(data.number);
     }
     
     updateStat('called', data.calledCount || drawnNumbers.size);
     updateCallerBoard(data.number);
 
-    // Refresh UI to show ball history and auto-mark
-    const container = document.getElementById('view-play');
-    if (container && container.classList.contains('active')) {
-      // Re-render Play UI to reflect changes
-      updatePlayUI(container, cachedGame);
+    // Refresh UI specifically instead of full re-render
+    const historyContainer = document.querySelector('.ball-history');
+    if (historyContainer) {
+      historyContainer.outerHTML = renderBallHistory();
+    } else {
+      const layout = document.querySelector('.active-game-layout');
+      if (layout) layout.insertAdjacentHTML('beforebegin', renderBallHistory());
+    }
+
+    if (autoMarkEnabled) {
+      const cells = document.querySelectorAll(`.bingo-cell[data-num="${data.number}"]`);
+      cells.forEach(cell => cell.classList.add('marked'));
     }
   }
 });
