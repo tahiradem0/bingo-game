@@ -888,3 +888,55 @@ h2 {
   margin-top: 10px;
   color: var(--accent);
 }
+
+/* Side-by-side Layout for Active Game */
+.active-game-layout {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: flex-start;
+  width: 100%;
+  gap: 8px;
+}
+
+.left-panel {
+  flex: 0 0 45%;
+  max-width: 45%;
+}
+
+.right-panel {
+  flex: 0 0 52%;
+  max-width: 52%;
+}
+
+/* Squeeze caller board */
+.left-panel .caller-board { 
+  padding: 5px; 
+  margin-bottom: 5px;
+}
+.left-panel .caller-header span { 
+  font-size: 0.9rem; 
+}
+.left-panel .caller-cell { 
+  font-size: 0.75rem; 
+  padding: 3px 0; 
+  border-radius: 3px;
+}
+
+/* Squeeze bingo card */
+.right-panel .bingo-header span { 
+  font-size: 1.1rem; 
+  padding: 8px 0;
+}
+.right-panel .bingo-cell { 
+  font-size: 1.1rem; 
+  padding: 10px 0; /* reduce padding so it fits */
+}
+.right-panel .bingo-cell.marked {
+  transform: scale(0.95);
+}
+
+.right-panel .btn {
+  padding: 12px;
+  font-size: 1.2rem;
+}

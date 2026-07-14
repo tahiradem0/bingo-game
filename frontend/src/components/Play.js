@@ -228,8 +228,16 @@ const updatePlayUI = (container, game) => {
     }
   } else if (game.status === 'ACTIVE') {
     ui += renderBallHistory();
-    ui += renderCallerBoard(drawnNumbers);
 
+    ui += `<div class="active-game-layout">`;
+    
+    // Left Panel (Caller Board)
+    ui += `<div class="left-panel">`;
+    ui += renderCallerBoard(drawnNumbers);
+    ui += `</div>`;
+
+    // Right Panel (Cards / Spectator)
+    ui += `<div class="right-panel">`;
     if (myCards.length === 0) {
       const specName = game.user?.username || game.user?.firstName || 'Spectator';
       ui += `
@@ -250,8 +258,6 @@ const updatePlayUI = (container, game) => {
       ui += myCards.map((c, i) => {
          let drawnSet = drawnNumbers;
          if (!autoMarkEnabled) {
-             // We need local tracking if not auto-mark, but for simplicity, if disabled, we render empty set except what's clicked.
-             // We will handle manual clicking via events.
              drawnSet = new Set();
          }
          return `<div class="card-container ${i === activeCardIndex ? 'active' : ''}" id="card-container-${i}">${renderBingoCard(c.gridData, drawnSet)}</div>`;
@@ -264,6 +270,8 @@ const updatePlayUI = (container, game) => {
         ui += `<button id="btn-bingo" class="btn" style="margin-top: 15px; width: 100%; font-size: 1.5rem; letter-spacing: 2px; background: #ff3b30; box-shadow: 0 8px 0 #cc2922; border-color: #ff9500;">BINGO!</button>`;
       }
     }
+    ui += `</div>`; // End right-panel
+    ui += `</div>`; // End active-game-layout
   }
 
   container.innerHTML = ui;
