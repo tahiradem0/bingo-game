@@ -302,7 +302,7 @@ router.post('/game/bingo', async (req, res) => {
              data: {
                 userId: user.id,
                 amount: penaltyAmount,
-                type: 'BET',
+                type: 'FEE',
                 status: 'COMPLETED',
                 reference: `PENALTY-FALSE-BINGO-${game.id.substring(0,8)}`
              }
