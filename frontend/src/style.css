@@ -893,55 +893,54 @@ h2 {
 .active-game-layout {
   display: flex;
   flex-direction: row;
-  justify-content: center;
+  justify-content: space-between;
   align-items: flex-start;
-  width: 100%;
-  gap: 3%;
-  padding: 0 2px;
+  width: calc(100% + 30px);
+  margin-left: -15px;
+  gap: 2%;
 }
 
 .left-panel {
-  flex: 0 0 44%;
-  max-width: 44%;
+  flex: 0 0 45%;
+  max-width: 45%;
 }
 
 .right-panel {
-  flex: 0 0 50%;
-  max-width: 50%;
+  flex: 0 0 53%;
+  max-width: 53%;
 }
 
-/* Squeeze caller board */
+/* Adjust caller board for the new space */
 .left-panel .caller-board { 
-  padding: 4px; 
+  padding: 6px; 
   margin-bottom: 5px;
 }
 .left-panel .caller-header span { 
-  font-size: 0.85rem; 
+  font-size: 0.95rem; 
 }
 .left-panel .caller-cell { 
-  font-size: 0.75rem; 
-  padding: 3px 0; 
-  border-radius: 3px;
+  font-size: 0.85rem; 
+  padding: 4px 0; 
+  border-radius: 4px;
 }
 
-/* Squeeze bingo card */
+/* Adjust bingo card for the new space */
 .right-panel .bingo-card {
-  border-width: 3px; /* Slightly thinner border to save space */
+  border-width: 4px; 
 }
 .right-panel .bingo-header span { 
-  font-size: 1rem; 
-  padding: 6px 0;
+  font-size: 1.2rem; 
+  padding: 8px 0;
 }
 .right-panel .bingo-cell { 
-  font-size: 1rem; 
-  /* No fixed padding, let aspect-ratio: 1 dictate height */
+  font-size: 1.2rem; 
 }
 .right-panel .bingo-cell.marked {
-  transform: scale(0.9); /* shrink a bit more when marked */
+  transform: scale(0.92);
 }
 
 .right-panel .btn {
-  padding: 12px 0;
-  font-size: 1.1rem;
+  padding: 14px 0;
+  font-size: 1.3rem;
   width: 100%;
 }
