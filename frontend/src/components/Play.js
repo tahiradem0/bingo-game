@@ -103,6 +103,11 @@ export const renderPlay = async (container) => {
        const takenArray = await getTakenCards();
        takenCardsList = new Set(takenArray);
        selectedCardNumber = null;
+       
+       if (game.startTime) {
+         currentTargetTime = new Date(game.startTime).getTime();
+         startLocalTimer();
+       }
     }
 
     updatePlayUI(container, game);
@@ -597,26 +602,29 @@ socket.on('game_ended', (data) => {
 let localTimerInterval = null;
 let currentTargetTime = 0;
 
+function startLocalTimer() {
+  if (!localTimerInterval) {
+    localTimerInterval = setInterval(() => {
+      const remainingSeconds = Math.max(0, Math.floor((currentTargetTime - (Date.now() + serverTimeOffset)) / 1000));
+      const timerEl = document.getElementById('countdown-timer');
+      
+      if (timerEl) {
+        const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
+        const s = (remainingSeconds % 60).toString().padStart(2, '0');
+        timerEl.innerText = `${m}:${s}`;
+      } else {
+        clearInterval(localTimerInterval);
+        localTimerInterval = null;
+      }
+    }, 100);
+  }
+}
+
 socket.on('game_sync', (data) => {
   if (currentGameId === data.gameId) {
     if (data.serverTime) serverTimeOffset = data.serverTime - Date.now();
     currentTargetTime = new Date(data.startTime).getTime();
-    
-    if (!localTimerInterval) {
-      localTimerInterval = setInterval(() => {
-        const remainingSeconds = Math.max(0, Math.floor((currentTargetTime - (Date.now() + serverTimeOffset)) / 1000));
-        const timerEl = document.getElementById('countdown-timer');
-        
-        if (timerEl) {
-          const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
-          const s = (remainingSeconds % 60).toString().padStart(2, '0');
-          timerEl.innerText = `${m}:${s}`;
-        } else {
-          clearInterval(localTimerInterval);
-          localTimerInterval = null;
-        }
-      }, 100);
-    }
+    startLocalTimer();
   }
 });
 
