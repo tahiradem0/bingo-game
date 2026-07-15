@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Joy Bingo — QA Deep Test Suite</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface-hover: #22252f;
+      --border: #2a2d3a;
+      --text: #e4e4e7;
+      --text-muted: #71717a;
+      --accent: #6366f1;
+      --accent-glow: rgba(99, 102, 241, 0.15);
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.1);
+      --green-border: rgba(34, 197, 94, 0.3);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.1);
+      --red-border: rgba(239, 68, 68, 0.3);
+      --yellow: #eab308;
+      --yellow-bg: rgba(234, 179, 8, 0.1);
+      --yellow-border: rgba(234, 179, 8, 0.3);
+      --skip: #6b7280;
+      --skip-bg: rgba(107, 114, 128, 0.1);
+      --skip-border: rgba(107, 114, 128, 0.3);
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.6;
+    }
+
+    /* Header */
+    .header {
+      background: linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #1e1b4b 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 30px 20px;
+      text-align: center;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    .header h1 {
+      font-size: 1.8rem;
+      font-weight: 900;
+      background: linear-gradient(135deg, #c7d2fe, #818cf8, #6366f1);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 6px;
+    }
+    .header p { color: var(--text-muted); font-size: 0.9rem; }
+
+    /* Progress Bar */
+    .progress-bar-container {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      position: sticky;
+      top: 96px;
+      z-index: 99;
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+    .progress-track {
+      flex: 1;
+      height: 8px;
+      background: var(--border);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--green));
+      border-radius: 99px;
+      transition: width 0.5s ease;
+      width: 0%;
+    }
+    .progress-text {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      min-width: 80px;
+      text-align: right;
+    }
+    .stats-row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+    .stat-badge {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 99px;
+      border: 1px solid;
+    }
+    .stat-pass { background: var(--green-bg); border-color: var(--green-border); color: var(--green); }
+    .stat-fail { background: var(--red-bg); border-color: var(--red-border); color: var(--red); }
+    .stat-skip { background: var(--skip-bg); border-color: var(--skip-border); color: var(--skip); }
+
+    /* Main */
+    .main { max-width: 900px; margin: 0 auto; padding: 20px; }
+
+    /* Section */
+    .section {
+      margin-bottom: 24px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: var(--surface);
+    }
+    .section-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 20px;
+      background: linear-gradient(135deg, rgba(99,102,241,0.08), transparent);
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.2s;
+    }
+    .section-header:hover { background: rgba(99,102,241,0.12); }
+    .section-icon {
+      width: 36px; height: 36px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.2rem;
+      background: var(--accent-glow);
+      border: 1px solid rgba(99,102,241,0.3);
+      flex-shrink: 0;
+    }
+    .section-title {
+      font-size: 1rem;
+      font-weight: 700;
+      flex: 1;
+    }
+    .section-counter {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      padding: 3px 10px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.05);
+    }
+    .section-toggle {
+      color: var(--text-muted);
+      font-size: 0.8rem;
+      transition: transform 0.3s;
+    }
+    .section.collapsed .section-toggle { transform: rotate(-90deg); }
+    .section.collapsed .section-body { display: none; }
+
+    /* Test Item */
+    .test-item {
+      padding: 16px 20px;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      transition: background 0.2s;
+    }
+    .test-item:last-child { border-bottom: none; }
+    .test-item:hover { background: var(--surface-hover); }
+
+    .test-item.result-pass { border-left: 3px solid var(--green); }
+    .test-item.result-fail { border-left: 3px solid var(--red); }
+    .test-item.result-skip { border-left: 3px solid var(--skip); }
+
+    .test-top {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .test-number {
+      font-size: 0.7rem;
+      font-weight: 800;
+      color: var(--accent);
+      background: var(--accent-glow);
+      padding: 2px 8px;
+      border-radius: 6px;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .test-label {
+      font-size: 0.9rem;
+      font-weight: 600;
+      flex: 1;
+    }
+    .test-desc {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-left: 48px;
+      margin-bottom: 10px;
+      line-height: 1.5;
+    }
+    .test-actions {
+      display: flex;
+      gap: 8px;
+      margin-left: 48px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .btn {
+      font-family: 'Inter', sans-serif;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 6px 16px;
+      border-radius: 8px;
+      border: 1px solid;
+      cursor: pointer;
+      transition: all 0.2s;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .btn:active { transform: scale(0.96); }
+
+    .btn-pass {
+      background: var(--green-bg);
+      border-color: var(--green-border);
+      color: var(--green);
+    }
+    .btn-pass:hover, .btn-pass.active {
+      background: var(--green);
+      color: #fff;
+      border-color: var(--green);
+      box-shadow: 0 0 12px rgba(34, 197, 94, 0.3);
+    }
+
+    .btn-fail {
+      background: var(--red-bg);
+      border-color: var(--red-border);
+      color: var(--red);
+    }
+    .btn-fail:hover, .btn-fail.active {
+      background: var(--red);
+      color: #fff;
+      border-color: var(--red);
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.3);
+    }
+
+    .btn-skip {
+      background: var(--skip-bg);
+      border-color: var(--skip-border);
+      color: var(--skip);
+    }
+    .btn-skip:hover, .btn-skip.active {
+      background: var(--skip);
+      color: #fff;
+      border-color: var(--skip);
+    }
+
+    .note-input {
+      flex: 1;
+      min-width: 180px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-family: 'Inter', sans-serif;
+      font-size: 0.8rem;
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .note-input::placeholder { color: var(--text-muted); }
+    .note-input:focus { border-color: var(--accent); }
+
+    /* Report */
+    .report-section {
+      display: none;
+      margin: 30px auto;
+      max-width: 900px;
+      padding: 0 20px 40px;
+    }
+    .report-section.visible { display: block; }
+
+    .report-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 30px;
+    }
+    .report-card h2 {
+      font-size: 1.4rem;
+      font-weight: 800;
+      margin-bottom: 20px;
+      text-align: center;
+    }
+    .report-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .report-stat {
+      text-align: center;
+      padding: 16px;
+      border-radius: 10px;
+      border: 1px solid;
+    }
+    .report-stat-value {
+      font-size: 2rem;
+      font-weight: 900;
+    }
+    .report-stat-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-top: 4px;
+    }
+
+    .report-details { margin-top: 20px; }
+    .report-details h3 {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .report-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      margin-bottom: 4px;
+      font-size: 0.85rem;
+    }
+    .report-item.pass { background: var(--green-bg); }
+    .report-item.fail { background: var(--red-bg); color: var(--red); }
+    .report-item.skip { background: var(--skip-bg); color: var(--skip); }
+    .report-item .ri-icon { font-size: 0.9rem; }
+    .report-item .ri-note {
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      margin-left: auto;
+      font-style: italic;
+    }
+
+    /* Generate Button */
+    .generate-row {
+      text-align: center;
+      padding: 30px 20px;
+    }
+    .btn-generate {
+      font-family: 'Inter', sans-serif;
+      font-size: 1rem;
+      font-weight: 800;
+      padding: 14px 40px;
+      border-radius: 12px;
+      border: none;
+      background: linear-gradient(135deg, var(--accent), #8b5cf6);
+      color: #fff;
+      cursor: pointer;
+      transition: all 0.3s;
+      box-shadow: 0 4px 20px rgba(99, 102, 241, 0.3);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .btn-generate:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 30px rgba(99, 102, 241, 0.5);
+    }
+    .btn-generate:active { transform: translateY(0); }
+
+    .btn-reset {
+      font-family: 'Inter', sans-serif;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 10px 24px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      margin-left: 12px;
+      transition: all 0.2s;
+    }
+    .btn-reset:hover { border-color: var(--red); color: var(--red); }
+
+    .copy-btn {
+      font-family: 'Inter', sans-serif;
+      font-size: 0.8rem;
+      font-weight: 700;
+      padding: 10px 24px;
+      border-radius: 10px;
+      border: 1px solid var(--green-border);
+      background: var(--green-bg);
+      color: var(--green);
+      cursor: pointer;
+      margin-top: 16px;
+      transition: all 0.2s;
+    }
+    .copy-btn:hover { background: var(--green); color: #fff; }
+
+    /* Instruction Banner */
+    .instruction {
+      background: linear-gradient(135deg, rgba(234,179,8,0.08), rgba(234,179,8,0.02));
+      border: 1px solid var(--yellow-border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      margin-bottom: 24px;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .instruction-icon { font-size: 1.2rem; flex-shrink: 0; margin-top: 2px; }
+    .instruction p { font-size: 0.85rem; color: var(--yellow); line-height: 1.6; }
+    .instruction strong { color: #fbbf24; }
+
+    /* Priority Tags */
+    .priority {
+      font-size: 0.6rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+    .priority-critical { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); }
+    .priority-high { background: var(--yellow-bg); color: var(--yellow); border: 1px solid var(--yellow-border); }
+    .priority-medium { background: var(--accent-glow); color: var(--accent); border: 1px solid rgba(99,102,241,0.3); }
+
+    @media (max-width: 600px) {
+      .header h1 { font-size: 1.3rem; }
+      .test-actions { flex-direction: column; }
+      .note-input { min-width: 100%; }
+      .report-grid { grid-template-columns: 1fr; }
+      .stats-row { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🎱 Joy Bingo — QA Deep Test Suite</h1>
+  <p>Test every feature systematically. Mark each test as Pass, Fail, or Skip.</p>
+</div>
+
+<div class="progress-bar-container">
+  <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+  <div class="progress-text" id="progressText">0 / 0</div>
+  <div class="stats-row">
+    <span class="stat-badge stat-pass" id="statPass">✓ 0</span>
+    <span class="stat-badge stat-fail" id="statFail">✗ 0</span>
+    <span class="stat-badge stat-skip" id="statSkip">⊘ 0</span>
+  </div>
+</div>
+
+<div class="main" id="testContainer">
+
+  <div class="instruction">
+    <span class="instruction-icon">💡</span>
+    <p>
+      <strong>How to use:</strong> Open <a href="/" style="color: #818cf8;" target="_blank">Joy Bingo</a> in another tab. 
+      Go through each test step below. Click <strong>Pass</strong>, <strong>Fail</strong>, or <strong>Skip</strong> for each one. 
+      Add optional notes for failures. When done, click <strong>Generate Report</strong> at the bottom.
+    </p>
+  </div>
+
+</div>
+
+<div class="generate-row">
+  <button class="btn-generate" onclick="generateReport()">📋 Generate Report</button>
+  <button class="btn-reset" onclick="resetAll()">Reset All</button>
+</div>
+
+<div class="report-section" id="reportSection"></div>
+
+<script>
+const TEST_SECTIONS = [
+  {
+    id: 'landing',
+    icon: '🏠',
+    title: 'Landing Page & Navigation',
+    tests: [
+      { id: 'L1', label: 'Landing page loads correctly', desc: 'Open http://localhost:5173 — verify the logo, background animation, and PLAY NOW button are visible.', priority: 'critical' },
+      { id: 'L2', label: '"PLAY NOW" button navigates to Play view', desc: 'Click PLAY NOW. You should see the game lobby (WAITING or ACTIVE state).', priority: 'critical' },
+      { id: 'L3', label: 'Bottom navigation bar is visible', desc: 'Verify Play, Wallet, Transactions, and Profile tabs appear at the bottom.', priority: 'high' },
+      { id: 'L4', label: 'Tab switching works', desc: 'Click each tab (Wallet, Transactions, Profile) and back to Play. Each view should load without errors.', priority: 'high' },
+      { id: 'L5', label: 'Stats bar is visible', desc: 'Verify the top bar shows Players, Derash (Prize Pool), Wallet, and Called counts.', priority: 'high' },
+    ]
+  },
+  {
+    id: 'auth',
+    icon: '🔐',
+    title: 'Authentication & User',
+    tests: [
+      { id: 'A1', label: 'Telegram user is auto-registered', desc: 'On first load, the app should auto-create a user via x-telegram-id header. Profile tab should show your name.', priority: 'critical' },
+      { id: 'A2', label: 'Welcome bonus is credited', desc: 'New users should receive 10 ETB welcome bonus. Check Wallet balance shows 10.00 ETB.', priority: 'high' },
+      { id: 'A3', label: 'Profile tab shows correct info', desc: 'Verify username, Telegram ID, games played count, and role are displayed.', priority: 'medium' },
+    ]
+  },
+  {
+    id: 'waiting',
+    icon: '⏳',
+    title: 'Waiting Room (Pre-Game)',
+    tests: [
+      { id: 'W1', label: 'Countdown timer is visible and counting down', desc: 'When game status is WAITING, a MM:SS countdown should be ticking down.', priority: 'critical' },
+      { id: 'W2', label: 'Card selection grid (1-72) is displayed', desc: 'A grid of numbers from 1 to 72 should be visible. Available ones are clickable, taken ones are greyed out.', priority: 'critical' },
+      { id: 'W3', label: 'Selecting a card number highlights it', desc: 'Click a number — it should visually highlight and show "Selected Card: #X" text.', priority: 'high' },
+      { id: 'W4', label: 'Deselecting a card number works', desc: 'Click the same highlighted number again — it should deselect and show "Selected Card: None".', priority: 'medium' },
+      { id: 'W5', label: '"Buy Card" button purchases successfully', desc: 'Click Buy Card. A success toast should appear, the grid number should be marked taken, and 10 ETB should be deducted from wallet.', priority: 'critical' },
+      { id: 'W6', label: 'Card preview appears after purchase', desc: 'After buying, a 5x5 bingo card preview should appear below the grid with B-I-N-G-O headers.', priority: 'critical' },
+      { id: 'W7', label: 'Can buy a second card', desc: 'Select a different number and buy again. You should now have 2 cards with "Cartel A" and "Cartel B" tabs.', priority: 'high' },
+      { id: 'W8', label: 'Cannot buy more than max cards (2)', desc: 'After buying 2 cards, attempting to buy a 3rd should show an error toast.', priority: 'high' },
+      { id: 'W9', label: 'Taken cards are marked on the grid', desc: 'Numbers purchased by you or other players should appear greyed/crossed on the selection grid.', priority: 'high' },
+      { id: 'W10', label: 'Prize pool updates in real-time', desc: 'When you or another player buys a card, the "Derash" stat should increase by the card price.', priority: 'medium' },
+      { id: 'W11', label: 'Player count updates in real-time', desc: 'The "Players" stat should increment when a new player joins the game.', priority: 'medium' },
+    ]
+  },
+  {
+    id: 'active',
+    icon: '🎮',
+    title: 'Active Game (During Play)',
+    tests: [
+      { id: 'G1', label: 'Game transitions from WAITING to ACTIVE', desc: 'When the countdown reaches 00:00, the UI should switch to the active game layout with caller board and bingo card side-by-side.', priority: 'critical' },
+      { id: 'G2', label: 'Caller board is visible (left panel)', desc: 'A 15x5 grid showing all 75 numbers organized by B-I-N-G-O columns should appear on the left.', priority: 'critical' },
+      { id: 'G3', label: 'Your bingo card is visible (right panel)', desc: 'Your purchased 5x5 bingo card should appear on the right with the FREE space in the center.', priority: 'critical' },
+      { id: 'G4', label: 'Numbers are drawn and highlighted on caller board', desc: 'Every ~2 seconds, a new number should light up on the caller board with its column color (B=red, I=orange, N=yellow, G=green, O=blue).', priority: 'critical' },
+      { id: 'G5', label: '"Called" count increments with each draw', desc: 'The "Called" stat in the top bar should increase by 1 each time a number is drawn.', priority: 'high' },
+      { id: 'G6', label: 'Ball history shows recent draws', desc: 'A scrolling ball history section should show the most recently drawn numbers as colored circles.', priority: 'high' },
+      { id: 'G7', label: 'Auto Mode marks numbers on your card', desc: 'With Auto Mode ON, drawn numbers that appear on your card should be automatically highlighted/marked.', priority: 'critical' },
+      { id: 'G8', label: 'Auto Mode toggle works', desc: 'Turn Auto Mode OFF, then ON again. The toggle should respond immediately without freezing.', priority: 'high' },
+      { id: 'G9', label: 'Manual marking works when Auto Mode is OFF', desc: 'With Auto Mode OFF, click a drawn number on your card. It should mark. Click an undrawn number — it should show a warning toast.', priority: 'medium' },
+      { id: 'G10', label: 'Card tab switching works (if 2 cards)', desc: 'Click "Cartel A" and "Cartel B" tabs to switch between your cards. Each should display its own grid.', priority: 'high' },
+      { id: 'G11', label: 'Sound toggle works', desc: 'Click the sound toggle (🔊/🔇). Verify sounds can be muted and unmuted.', priority: 'medium' },
+      { id: 'G12', label: 'Spectator mode if no card', desc: 'If you didn\'t buy a card, you should see "WAIT UNTIL THIS GAME ENDS" message instead of a bingo card.', priority: 'medium' },
+      { id: 'G13', label: 'Layout is not clipped at bottom', desc: 'Scroll down — the BINGO button should be fully visible and not hidden behind the bottom nav bar.', priority: 'high' },
+      { id: 'G14', label: 'Side-by-side layout fills screen width', desc: 'The caller board and bingo card should use the full width of the screen with minimal white space on edges.', priority: 'high' },
+    ]
+  },
+  {
+    id: 'bingo',
+    icon: '🏆',
+    title: 'BINGO Call & Winning',
+    tests: [
+      { id: 'B1', label: 'BINGO button is visible and clickable', desc: 'A large red "BINGO!" button should be visible below your card during an active game.', priority: 'critical' },
+      { id: 'B2', label: 'False BINGO shows penalty error', desc: 'Click BINGO before completing a valid pattern. You should see "FALSE BINGO! You have been disqualified and fined 10 ETB!"', priority: 'critical' },
+      { id: 'B3', label: 'Disqualified state shows correctly', desc: 'After a false BINGO, the BINGO button should be replaced with a "DISQUALIFIED (Skip)" button.', priority: 'critical' },
+      { id: 'B4', label: '10 ETB penalty is deducted from wallet', desc: 'Check the Wallet tab — your balance should be reduced by 10 ETB after a false BINGO call.', priority: 'high' },
+      { id: 'B5', label: 'Valid BINGO shows "Validating Ties..." state', desc: 'If you have a valid winning pattern and click BINGO, the button should turn yellow and say "Validating Ties..."', priority: 'high' },
+      { id: 'B6', label: 'Winner popup appears at game end', desc: 'After the grace period, a winner announcement should be shown with the winner\'s name and prize.', priority: 'high' },
+    ]
+  },
+  {
+    id: 'wallet',
+    icon: '💰',
+    title: 'Wallet & Transactions',
+    tests: [
+      { id: 'F1', label: 'Wallet tab shows correct balance', desc: 'Navigate to Wallet. Verify the total balance = Welcome Bonus + Deposits + Winnings - Bets - Fees.', priority: 'critical' },
+      { id: 'F2', label: 'Deposit form is visible', desc: 'A deposit input field and "Deposit" button should be present.', priority: 'high' },
+      { id: 'F3', label: 'Deposit adds to balance', desc: 'Enter an amount and click Deposit. The wallet balance should increase accordingly.', priority: 'high' },
+      { id: 'F4', label: 'Withdrawal form is visible', desc: 'A withdrawal input field, phone number field, and "Withdraw" button should be present.', priority: 'high' },
+      { id: 'F5', label: 'Withdrawal validation works', desc: 'Try withdrawing more than your balance or below minimum. An error message should appear.', priority: 'medium' },
+      { id: 'F6', label: 'Transactions tab shows history', desc: 'Navigate to Transactions tab. Previous deposits, card purchases, and penalties should be listed.', priority: 'high' },
+      { id: 'F7', label: 'Transaction types are correct', desc: 'Verify each transaction shows the right type (DEPOSIT, BUY_CARD, FEE, WINNING) with proper amounts.', priority: 'medium' },
+    ]
+  },
+  {
+    id: 'gameloop',
+    icon: '🔄',
+    title: 'Game Loop & Transitions',
+    tests: [
+      { id: 'GL1', label: 'Game ends after a winner or all numbers drawn', desc: 'The game should transition from ACTIVE to FINISHED when someone wins or 75 numbers are drawn.', priority: 'critical' },
+      { id: 'GL2', label: 'New WAITING game starts after finished', desc: 'After a game ends, a new game in WAITING state should start automatically.', priority: 'critical' },
+      { id: 'GL3', label: 'Card selection resets for new game', desc: 'The number grid should be fresh (none marked as taken) for the new game.', priority: 'high' },
+      { id: 'GL4', label: 'Stats reset for new game', desc: 'Players, Prize Pool, and Called counts should reset to 0 for the new game.', priority: 'high' },
+      { id: 'GL5', label: 'Can buy cards in the new game', desc: 'After a game cycle completes, verify you can buy cards again for the next round.', priority: 'high' },
+    ]
+  },
+  {
+    id: 'edge',
+    icon: '⚡',
+    title: 'Edge Cases & Error Handling',
+    tests: [
+      { id: 'E1', label: 'Cannot buy card after game starts', desc: 'During an ACTIVE game, the card selection grid should not be present.', priority: 'high' },
+      { id: 'E2', label: 'Refresh page during ACTIVE game reconnects', desc: 'Refresh the browser during an active game. Your card and game state should be restored.', priority: 'critical' },
+      { id: 'E3', label: 'Insufficient balance shows error', desc: 'With 0 ETB balance, try buying a card. A clear error message about insufficient funds should appear.', priority: 'high' },
+      { id: 'E4', label: 'Double-clicking Buy Card doesn\'t double-buy', desc: 'Rapidly click Buy Card. Only one card should be purchased (button should disable during request).', priority: 'medium' },
+      { id: 'E5', label: 'Already taken card number shows error', desc: 'If another player already took a number, selecting and buying it should show an error.', priority: 'medium' },
+      { id: 'E6', label: 'Page is responsive on mobile viewport', desc: 'Resize the browser to ~390px width. The layout should stack vertically and remain usable.', priority: 'high' },
+    ]
+  },
+];
+
+// State
+const results = {};
+
+function renderTests() {
+  const container = document.getElementById('testContainer');
+  const instruction = container.querySelector('.instruction');
+  
+  let totalIdx = 0;
+  TEST_SECTIONS.forEach(section => {
+    const sectionEl = document.createElement('div');
+    sectionEl.className = 'section';
+    sectionEl.id = `section-${section.id}`;
+
+    let testsHTML = '';
+    section.tests.forEach(test => {
+      totalIdx++;
+      const priorityHTML = test.priority ? `<span class="priority priority-${test.priority}">${test.priority}</span>` : '';
+      testsHTML += `
+        <div class="test-item" id="item-${test.id}">
+          <div class="test-top">
+            <span class="test-number">#${totalIdx}</span>
+            <span class="test-label">${test.label} ${priorityHTML}</span>
+          </div>
+          <div class="test-desc">${test.desc}</div>
+          <div class="test-actions">
+            <button class="btn btn-pass" onclick="setResult('${test.id}', 'pass', this)">✓ Pass</button>
+            <button class="btn btn-fail" onclick="setResult('${test.id}', 'fail', this)">✗ Fail</button>
+            <button class="btn btn-skip" onclick="setResult('${test.id}', 'skip', this)">⊘ Skip</button>
+            <input class="note-input" id="note-${test.id}" placeholder="Optional note..." oninput="updateNote('${test.id}', this.value)">
+          </div>
+        </div>`;
+    });
+
+    sectionEl.innerHTML = `
+      <div class="section-header" onclick="toggleSection('${section.id}')">
+        <span class="section-icon">${section.icon}</span>
+        <span class="section-title">${section.title}</span>
+        <span class="section-counter" id="counter-${section.id}">0/${section.tests.length}</span>
+        <span class="section-toggle">▼</span>
+      </div>
+      <div class="section-body">${testsHTML}</div>`;
+
+    container.appendChild(sectionEl);
+  });
+
+  updateProgress();
+}
+
+function toggleSection(id) {
+  document.getElementById(`section-${id}`).classList.toggle('collapsed');
+}
+
+function getTotalTests() {
+  return TEST_SECTIONS.reduce((sum, s) => sum + s.tests.length, 0);
+}
+
+function setResult(testId, result, btn) {
+  results[testId] = { result, note: results[testId]?.note || '' };
+
+  const item = document.getElementById(`item-${testId}`);
+  item.className = `test-item result-${result}`;
+
+  item.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+
+  updateProgress();
+  saveState();
+}
+
+function updateNote(testId, note) {
+  if (!results[testId]) results[testId] = { result: null, note: '' };
+  results[testId].note = note;
+  saveState();
+}
+
+function updateProgress() {
+  const total = getTotalTests();
+  const done = Object.values(results).filter(r => r.result).length;
+  const passed = Object.values(results).filter(r => r.result === 'pass').length;
+  const failed = Object.values(results).filter(r => r.result === 'fail').length;
+  const skipped = Object.values(results).filter(r => r.result === 'skip').length;
+
+  const pct = total > 0 ? (done / total * 100) : 0;
+  document.getElementById('progressFill').style.width = pct + '%';
+  document.getElementById('progressText').textContent = `${done} / ${total}`;
+  document.getElementById('statPass').textContent = `✓ ${passed}`;
+  document.getElementById('statFail').textContent = `✗ ${failed}`;
+  document.getElementById('statSkip').textContent = `⊘ ${skipped}`;
+
+  // Update section counters
+  TEST_SECTIONS.forEach(section => {
+    const sectionDone = section.tests.filter(t => results[t.id]?.result).length;
+    document.getElementById(`counter-${section.id}`).textContent = `${sectionDone}/${section.tests.length}`;
+  });
+}
+
+function generateReport() {
+  const total = getTotalTests();
+  const passed = Object.values(results).filter(r => r.result === 'pass').length;
+  const failed = Object.values(results).filter(r => r.result === 'fail').length;
+  const skipped = Object.values(results).filter(r => r.result === 'skip').length;
+  const untested = total - passed - failed - skipped;
+
+  let failedItems = '';
+  let passedItems = '';
+  let skippedItems = '';
+
+  TEST_SECTIONS.forEach(section => {
+    section.tests.forEach(test => {
+      const r = results[test.id];
+      const noteHTML = r?.note ? `<span class="ri-note">${r.note}</span>` : '';
+      if (r?.result === 'fail') {
+        failedItems += `<div class="report-item fail"><span class="ri-icon">✗</span> ${test.label} ${noteHTML}</div>`;
+      } else if (r?.result === 'pass') {
+        passedItems += `<div class="report-item pass"><span class="ri-icon">✓</span> ${test.label} ${noteHTML}</div>`;
+      } else if (r?.result === 'skip') {
+        skippedItems += `<div class="report-item skip"><span class="ri-icon">⊘</span> ${test.label} ${noteHTML}</div>`;
+      }
+    });
+  });
+
+  const scoreColor = failed === 0 ? 'var(--green)' : failed <= 3 ? 'var(--yellow)' : 'var(--red)';
+
+  const reportEl = document.getElementById('reportSection');
+  reportEl.className = 'report-section visible';
+  reportEl.innerHTML = `
+    <div class="report-card">
+      <h2>📋 QA Test Report — Joy Bingo</h2>
+      <p style="text-align:center; color: var(--text-muted); margin-bottom: 20px; font-size: 0.85rem;">${new Date().toLocaleString()}</p>
+      <div class="report-grid">
+        <div class="report-stat" style="background: var(--green-bg); border-color: var(--green-border);">
+          <div class="report-stat-value" style="color: var(--green);">${passed}</div>
+          <div class="report-stat-label" style="color: var(--green);">Passed</div>
+        </div>
+        <div class="report-stat" style="background: var(--red-bg); border-color: var(--red-border);">
+          <div class="report-stat-value" style="color: var(--red);">${failed}</div>
+          <div class="report-stat-label" style="color: var(--red);">Failed</div>
+        </div>
+        <div class="report-stat" style="background: var(--skip-bg); border-color: var(--skip-border);">
+          <div class="report-stat-value" style="color: var(--skip);">${skipped + untested}</div>
+          <div class="report-stat-label" style="color: var(--skip);">Skipped</div>
+        </div>
+      </div>
+      <div style="text-align: center; margin-bottom: 20px;">
+        <span style="font-size: 2.5rem; font-weight: 900; color: ${scoreColor};">${total > 0 ? Math.round(passed / total * 100) : 0}%</span>
+        <span style="font-size: 0.9rem; color: var(--text-muted); display: block;">Pass Rate</span>
+      </div>
+      ${failedItems ? `<div class="report-details"><h3>❌ Failed Tests</h3>${failedItems}</div>` : ''}
+      ${skippedItems ? `<div class="report-details"><h3>⊘ Skipped</h3>${skippedItems}</div>` : ''}
+      ${passedItems ? `<div class="report-details"><h3>✅ Passed</h3>${passedItems}</div>` : ''}
+      <div style="text-align: center;">
+        <button class="copy-btn" onclick="copyReport()">📋 Copy Report as Text</button>
+      </div>
+    </div>`;
+
+  reportEl.scrollIntoView({ behavior: 'smooth' });
+}
+
+function copyReport() {
+  const total = getTotalTests();
+  const passed = Object.values(results).filter(r => r.result === 'pass').length;
+  const failed = Object.values(results).filter(r => r.result === 'fail').length;
+  const skipped = Object.values(results).filter(r => r.result === 'skip').length;
+
+  let text = `JOY BINGO QA TEST REPORT\n${'='.repeat(40)}\nDate: ${new Date().toLocaleString()}\nPass: ${passed} | Fail: ${failed} | Skip: ${skipped} | Total: ${total}\nPass Rate: ${Math.round(passed/total*100)}%\n\n`;
+
+  TEST_SECTIONS.forEach(section => {
+    text += `\n── ${section.title} ──\n`;
+    section.tests.forEach(test => {
+      const r = results[test.id];
+      const status = r?.result === 'pass' ? '✓ PASS' : r?.result === 'fail' ? '✗ FAIL' : '⊘ SKIP';
+      const note = r?.note ? ` (${r.note})` : '';
+      text += `  ${status}  ${test.label}${note}\n`;
+    });
+  });
+
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = document.querySelector('.copy-btn');
+    btn.textContent = '✅ Copied!';
+    setTimeout(() => btn.textContent = '📋 Copy Report as Text', 2000);
+  });
+}
+
+function resetAll() {
+  if (!confirm('Reset all test results? This cannot be undone.')) return;
+  Object.keys(results).forEach(k => delete results[k]);
+  document.querySelectorAll('.test-item').forEach(el => el.className = 'test-item');
+  document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.note-input').forEach(el => el.value = '');
+  document.getElementById('reportSection').className = 'report-section';
+  updateProgress();
+  localStorage.removeItem('joybingo_qa_state');
+}
+
+function saveState() {
+  localStorage.setItem('joybingo_qa_state', JSON.stringify(results));
+}
+
+function loadState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('joybingo_qa_state'));
+    if (!saved) return;
+    Object.entries(saved).forEach(([testId, data]) => {
+      results[testId] = data;
+      const item = document.getElementById(`item-${testId}`);
+      if (item && data.result) {
+        item.className = `test-item result-${data.result}`;
+        const btn = item.querySelector(`.btn-${data.result}`);
+        if (btn) btn.classList.add('active');
+      }
+      if (data.note) {
+        const noteEl = document.getElementById(`note-${testId}`);
+        if (noteEl) noteEl.value = data.note;
+      }
+    });
+    updateProgress();
+  } catch(e) {}
+}
+
+renderTests();
+loadState();
+</script>
+
+</body>
+</html>
