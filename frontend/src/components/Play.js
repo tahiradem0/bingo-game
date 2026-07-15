@@ -614,9 +614,14 @@ function startLocalTimer() {
         timerEl.innerText = `${m}:${s}`;
         
         const btnBuy = document.getElementById('btn-buy');
-        if (remainingSeconds === 0 && btnBuy && !btnBuy.disabled) {
-          btnBuy.disabled = true;
-          btnBuy.innerText = 'Game Starting...';
+        if (btnBuy) {
+          if (remainingSeconds === 0 && !btnBuy.disabled) {
+            btnBuy.disabled = true;
+            btnBuy.innerText = 'Game Starting...';
+          } else if (remainingSeconds > 0 && btnBuy.disabled && btnBuy.innerText === 'Game Starting...') {
+            btnBuy.disabled = false;
+            btnBuy.innerText = '✓ Accept & Buy';
+          }
         }
       } else {
         clearInterval(localTimerInterval);

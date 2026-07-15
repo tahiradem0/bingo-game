@@ -21,6 +21,13 @@ export const gameState = {
   isSpawningNewGame: false
 };
 
+export const getEngineDebugState = () => ({
+  serverId,
+  isEngineRunning,
+  gameState,
+  lastEmittedStartTime
+});
+
 export async function startEngine() {
   if (isEngineRunning) return;
   isEngineRunning = true;

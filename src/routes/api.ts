@@ -2,7 +2,7 @@ import express from 'express';
 import { prisma } from '../db';
 import { generateCardGrid, checkBingo } from '../gameEngine';
 import { io } from '../server';
-import { getSettings, invalidateGameCache, registerBingoCall } from '../game/engine';
+import { getSettings, invalidateGameCache, registerBingoCall, getEngineDebugState } from '../game/engine';
 import axios from 'axios';
 
 const router = express.Router();
@@ -115,6 +115,11 @@ router.get('/game/current', async (req, res) => {
   }
 });
 
+// Debug Engine
+router.get('/game/debug-engine', async (req, res) => {
+  res.json(getEngineDebugState());
+});
+
 // Get Taken Cards for Current Game (Issue #7: Parallelized)
 router.get('/game/current/cards', async (req, res) => {
   try {
@@ -153,6 +158,8 @@ router.post('/game/buy-card', async (req, res) => {
         orderBy: { createdAt: 'desc' }
       })
     ]);
+    
+    console.log('[DEBUG buy-card] user:', user?.id, 'game:', game?.id, 'status:', game?.status);
     
     if (!user) return res.status(404).json({ error: 'User not found' });
     const userId = user.id;
