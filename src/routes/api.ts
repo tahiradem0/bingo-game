@@ -22,6 +22,26 @@ router.get('/user/wallet', async (req, res) => {
   }
 });
 
+// Get User Transactions
+router.get('/user/transactions', async (req, res) => {
+  try {
+    const telegramId = req.headers['x-telegram-id'] as string;
+    if (!telegramId) return res.status(400).json({ error: 'Missing telegram id' });
+    const user = await prisma.user.findUnique({ where: { telegramId } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    
+    const transactions = await prisma.transaction.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 20
+    });
+    res.json(transactions);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // Get User Profile
 router.get('/user/:telegramId', async (req, res) => {
   try {

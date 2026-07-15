@@ -450,7 +450,7 @@ const attachEvents = (container) => {
         previewedCard = null;
         selectedCardNumber = null;
         showToast(`Card #${numToBuy} purchased successfully!`, 'success');
-        updatePlayUI(container, cachedGame);
+        renderPlay(container);
       } catch (e) {
         showToast(e.response?.data?.error || 'Failed to buy card', 'error');
         btnBuy.disabled = false;
@@ -458,7 +458,7 @@ const attachEvents = (container) => {
         if (e.response?.status === 400) {
            const takenArray = await getTakenCards();
            takenCardsList = new Set(takenArray);
-           updatePlayUI(container, cachedGame);
+           renderPlay(container);
         }
       }
     });
@@ -473,7 +473,7 @@ const attachEvents = (container) => {
          cachedGame.cards = [];
       }
       showToast('Skipping the rest of this game...', 'info');
-      updatePlayUI(container, cachedGame);
+      renderPlay(container);
     });
   }
 
@@ -612,6 +612,12 @@ function startLocalTimer() {
         const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
         const s = (remainingSeconds % 60).toString().padStart(2, '0');
         timerEl.innerText = `${m}:${s}`;
+        
+        const btnBuy = document.getElementById('btn-buy');
+        if (remainingSeconds === 0 && btnBuy && !btnBuy.disabled) {
+          btnBuy.disabled = true;
+          btnBuy.innerText = 'Game Starting...';
+        }
       } else {
         clearInterval(localTimerInterval);
         localTimerInterval = null;

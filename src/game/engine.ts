@@ -17,7 +17,8 @@ export const gameState = {
   waitingStartTime: null as Date | null,
   lastDrawTime: 0,
   finishingEndTime: 0, // 3-second grace period timer
-  pendingWinners: [] as { userId: string, cardId: string, username: string }[]
+  pendingWinners: [] as { userId: string, cardId: string, username: string }[],
+  isSpawningNewGame: false
 };
 
 export async function startEngine() {
@@ -96,14 +97,21 @@ async function processGameFinish(gameId: string) {
          data: { status: 'FINISHED', endTime: new Date() }
        });
      } catch(e) { /* already finished */ }
-     await spawnNewWaitingGame();
+     
+     gameState.isSpawningNewGame = true;
+     setTimeout(() => {
+        spawnNewWaitingGame().finally(() => { gameState.isSpawningNewGame = false; });
+     }, 7000);
      return;
    }
 
    try {
      const game = await prisma.game.findUnique({ where: { id: gameId }});
      if (!game || game.status !== 'ACTIVE') {
-       await spawnNewWaitingGame();
+       gameState.isSpawningNewGame = true;
+       setTimeout(() => {
+          spawnNewWaitingGame().finally(() => { gameState.isSpawningNewGame = false; });
+       }, 7000);
        return;
      }
 
@@ -169,7 +177,10 @@ async function processGameFinish(gameId: string) {
    }
 
    // Always spawn a new waiting game after finishing
-   await spawnNewWaitingGame();
+   gameState.isSpawningNewGame = true;
+   setTimeout(() => {
+      spawnNewWaitingGame().finally(() => { gameState.isSpawningNewGame = false; });
+   }, 7000);
 }
 
 async function spawnNewWaitingGame() {
@@ -246,7 +257,10 @@ async function engineLoop() {
     }
 
     if (!gameState.waitingGameId) {
-      await spawnNewWaitingGame();
+      if (!gameState.isSpawningNewGame) {
+         await spawnNewWaitingGame();
+      }
+      return;
     }
 
     if (!gameState.waitingGameId) return; // spawnNewWaitingGame failed
@@ -318,7 +332,11 @@ async function drawNumber(gameId: string) {
     });
     gameState.activeGameId = null;
     io.emit('game_ended', { gameId: freshGame.id, message: 'No more numbers to draw!', winners: [], prize: 0 });
-    await spawnNewWaitingGame();
+    
+    gameState.isSpawningNewGame = true;
+    setTimeout(() => {
+       spawnNewWaitingGame().finally(() => { gameState.isSpawningNewGame = false; });
+    }, 7000);
     return;
   }
   const randomIndex = Math.floor(Math.random() * availableNumbers.length);

@@ -19,6 +19,11 @@ export const getUser = async () => {
   return data;
 };
 
+export const getTransactions = async () => {
+  const { data } = await api.get('/user/transactions');
+  return data;
+};
+
 export const syncUser = async () => {
   const userData = {
     telegramId,
