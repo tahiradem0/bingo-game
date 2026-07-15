@@ -50,6 +50,11 @@ export const callBingo = async () => {
   return data;
 };
 
+export const previewCard = async (cardNumber) => {
+  const { data } = await api.post('/game/preview-card', { cardNumber });
+  return data;
+};
+
 export const deposit = async (amount, phoneNumber) => {
   const returnUrl = window.location.href;
   const { data } = await api.post('/wallet/deposit', { amount, phoneNumber, returnUrl });

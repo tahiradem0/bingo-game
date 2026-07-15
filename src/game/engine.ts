@@ -7,6 +7,7 @@ const serverId = crypto.randomUUID();
 const isProduction = process.env.NODE_ENV === 'production';
 
 const DRAW_INTERVAL_MS = 1000;
+let lastEmittedStartTime: string | null = null; // Track to avoid spamming game_sync
 
 let isEngineRunning = false;
 
@@ -29,7 +30,7 @@ export async function startEngine() {
 async function runLoop() {
   if (!isEngineRunning) return;
   await engineLoop();
-  setTimeout(runLoop, 1000); 
+  setTimeout(runLoop, 500); 
 }
 
 let cachedSettings: any = null;
@@ -87,11 +88,24 @@ async function processGameFinish(gameId: string) {
    gameState.pendingWinners = [];
    gameState.activeGameId = null; 
 
-   if (winners.length === 0) return; 
+   if (winners.length === 0) {
+     // No winners registered — just end the game and start a new one
+     try {
+       await prisma.game.update({
+         where: { id: gameId, status: 'ACTIVE' },
+         data: { status: 'FINISHED', endTime: new Date() }
+       });
+     } catch(e) { /* already finished */ }
+     await spawnNewWaitingGame();
+     return;
+   }
 
    try {
      const game = await prisma.game.findUnique({ where: { id: gameId }});
-     if (!game || game.status !== 'ACTIVE') return;
+     if (!game || game.status !== 'ACTIVE') {
+       await spawnNewWaitingGame();
+       return;
+     }
 
      const settings = await getSettings();
      const feePct = settings?.platformFeePct || 10;
@@ -131,7 +145,6 @@ async function processGameFinish(gameId: string) {
      const winnerNames = winners.map(w => w.username).join(' & ');
      const splitText = winners.length > 1 ? `(Split Pot! ${splitPrize.toFixed(2)} ETB each)` : `${splitPrize.toFixed(2)} ETB!`;
      
-     // Fetch the first winner's card to display it in the celebration UI
      const firstWinnerCard = winners.length > 0 && winners[0]?.cardId ? await prisma.card.findUnique({ where: { id: winners[0].cardId } }) : null;
      
      io.emit('game_ended', {
@@ -154,6 +167,33 @@ async function processGameFinish(gameId: string) {
        console.error('Failed to process game finish:', err);
      }
    }
+
+   // Always spawn a new waiting game after finishing
+   await spawnNewWaitingGame();
+}
+
+async function spawnNewWaitingGame() {
+  try {
+    const settings = await getSettings();
+    const intervalSecs = settings?.gameIntervalSec ?? 120;
+    const targetStart = new Date(Date.now() + intervalSecs * 1000);
+    
+    const newGame = await prisma.game.create({
+      data: { status: 'WAITING', prizePool: 0, drawnNumbers: [], startTime: targetStart }
+    });
+    gameState.waitingGameId = newGame.id;
+    gameState.waitingStartTime = targetStart;
+    lastEmittedStartTime = targetStart.toISOString();
+    
+    io.emit('new_game_waiting', { 
+      gameId: newGame.id, 
+      startTime: targetStart.toISOString(),
+      serverTime: Date.now()
+    });
+    console.log(`New WAITING game ${newGame.id} created, starts at ${targetStart.toISOString()}`);
+  } catch (err) {
+    console.error('Failed to spawn new waiting game:', err);
+  }
 }
 
 async function engineLoop() {
@@ -206,16 +246,13 @@ async function engineLoop() {
     }
 
     if (!gameState.waitingGameId) {
-      const newGame = await prisma.game.create({
-        data: { status: 'WAITING', prizePool: 0, drawnNumbers: [] }
-      });
-      gameState.waitingGameId = newGame.id;
-      gameState.waitingStartTime = null;
-      io.emit('new_game_waiting');
+      await spawnNewWaitingGame();
     }
 
+    if (!gameState.waitingGameId) return; // spawnNewWaitingGame failed
+
     const waitingSettings = await getSettings();
-    const intervalSecs = waitingSettings?.gameIntervalSec ?? 120; // Exact time requested by admin
+    const intervalSecs = waitingSettings?.gameIntervalSec ?? 120;
 
     if (!gameState.waitingStartTime) {
       const targetStart = new Date(Date.now() + intervalSecs * 1000);
@@ -224,11 +261,18 @@ async function engineLoop() {
         data: { startTime: targetStart }
       });
       gameState.waitingStartTime = targetStart;
-      io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: targetStart.toISOString() });
+      lastEmittedStartTime = targetStart.toISOString();
+      io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: targetStart.toISOString(), serverTime: Date.now() });
+    }
+
+    // Only emit game_sync if startTime changed (avoid spamming every tick)
+    const currentStartTimeISO = gameState.waitingStartTime!.toISOString();
+    if (lastEmittedStartTime !== currentStartTimeISO) {
+      lastEmittedStartTime = currentStartTimeISO;
+      io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: currentStartTimeISO, serverTime: Date.now() });
     }
 
     const remainingMs = gameState.waitingStartTime!.getTime() - Date.now();
-    io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: gameState.waitingStartTime.toISOString(), serverTime: Date.now() });
 
     if (remainingMs <= 0) {
       const cardCount = await prisma.card.count({ where: { gameId: gameState.waitingGameId! } });
@@ -239,6 +283,7 @@ async function engineLoop() {
           data: { startTime: targetStart }
         });
         gameState.waitingStartTime = targetStart;
+        lastEmittedStartTime = targetStart.toISOString();
         io.emit('game_sync', { gameId: gameState.waitingGameId, startTime: targetStart.toISOString(), serverTime: Date.now() });
         return;
       }
@@ -248,6 +293,8 @@ async function engineLoop() {
       });
       gameState.activeGameId = gameState.waitingGameId;
       gameState.waitingGameId = null;
+      gameState.waitingStartTime = null;
+      lastEmittedStartTime = null;
       gameState.lastDrawTime = Date.now();
       io.emit('game_started', { gameId: gameState.activeGameId });
     }
@@ -264,12 +311,14 @@ async function drawNumber(gameId: string) {
   }
   const availableNumbers = Array.from({ length: 75 }, (_, i) => i + 1).filter(n => !freshGame.drawnNumbers.includes(n));
   if (availableNumbers.length === 0) {
+    // All 75 numbers drawn — end the game and spawn a new one
     await prisma.game.update({
       where: { id: freshGame.id },
       data: { status: 'FINISHED', endTime: new Date() }
     });
     gameState.activeGameId = null;
-    io.emit('game_ended', { gameId: freshGame.id, message: 'No more numbers to draw!' });
+    io.emit('game_ended', { gameId: freshGame.id, message: 'No more numbers to draw!', winners: [], prize: 0 });
+    await spawnNewWaitingGame();
     return;
   }
   const randomIndex = Math.floor(Math.random() * availableNumbers.length);

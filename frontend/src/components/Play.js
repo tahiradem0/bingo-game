@@ -1,4 +1,4 @@
-import { getCurrentGame, buyCard, callBingo, getTakenCards } from '../api.js';
+import { getCurrentGame, buyCard, callBingo, getTakenCards, previewCard } from '../api.js';
 import { socket } from '../socket.js';
 import { showToast } from '../utils.js';
 import { renderCallerBoard, updateCallerBoard } from './CallerBoard.js';
@@ -15,6 +15,7 @@ let selectedCardNumber = null;
 let iAmWinner = false;
 let autoMarkEnabled = localStorage.getItem('joybingo_automark') !== 'false';
 let activeCardIndex = 0; // For switching between Card A / Card B
+let previewedCard = null; // { cardNumber, gridData } — card being previewed before purchase
 
 export const renderBingoCard = (cardData, drawnSet, isWinnerDisplay = false) => {
   const letters = ['B', 'I', 'N', 'G', 'O'];
@@ -197,7 +198,7 @@ const updatePlayUI = (container, game) => {
 
           <div style="background: rgba(0,0,0,0.3); border-radius: 12px; padding: 10px 5px; border: 1px solid rgba(255,255,255,0.1);">
             <div class="card-selection-grid">
-              ${Array.from({ length: 72 }, (_, i) => i + 1).map(num => { // Gebeta uses 72
+              ${Array.from({ length: 400 }, (_, i) => i + 1).map(num => {
                  const isTaken = takenCardsList.has(num);
                  return `<div class="select-card-cell ${isTaken ? 'taken' : 'available'}" id="select-card-${num}" data-num="${num}">${isTaken ? 'X' : num}</div>`;
               }).join('')}
@@ -206,7 +207,12 @@ const updatePlayUI = (container, game) => {
           
           <div style="margin-top: 20px;">
             <div id="selected-card-text" style="margin-bottom: 15px; font-weight: 800; color: #ffffff; font-size: 1.1rem; text-shadow: 0 2px 4px rgba(0,0,0,0.5);">Selected Card: None</div>
-            <button id="btn-buy" class="btn" style="width: 100%; font-size: 1.3rem; letter-spacing: 1px; text-transform: uppercase; padding: 16px;" disabled>Buy Card (10 ETB)</button>
+            <div id="card-preview-area"></div>
+            <button id="btn-preview" class="btn" style="width: 100%; font-size: 1.3rem; letter-spacing: 1px; text-transform: uppercase; padding: 16px; margin-bottom: 8px;" disabled>Preview Card</button>
+            <div id="btn-buy-row" style="display: none;">
+              <button id="btn-buy" class="btn" style="width: 48%; font-size: 1rem; padding: 14px; background: linear-gradient(to bottom, #50e372, #34c759); margin-right: 4%;">✓ Accept & Buy</button>
+              <button id="btn-decline" class="btn" style="width: 48%; font-size: 1rem; padding: 14px; background: linear-gradient(to bottom, #ff6b6b, #ff3b30);">✗ Decline</button>
+            </div>
           </div>
         </div>
       `;
@@ -333,10 +339,14 @@ const attachEvents = (container) => {
       if (selectedCardNumber === num) {
         e.target.classList.remove('selected');
         selectedCardNumber = null;
+        previewedCard = null;
         document.getElementById('selected-card-text').innerText = `Selected Card: None`;
-        const btnBuy = document.getElementById('btn-buy');
-        btnBuy.disabled = true;
-        btnBuy.innerText = `Buy Card (10 ETB)`;
+        const btnPreview = document.getElementById('btn-preview');
+        if (btnPreview) { btnPreview.disabled = true; btnPreview.innerText = 'Preview Card'; }
+        const buyRow = document.getElementById('btn-buy-row');
+        if (buyRow) buyRow.style.display = 'none';
+        const previewArea = document.getElementById('card-preview-area');
+        if (previewArea) previewArea.innerHTML = '';
         return;
       }
 
@@ -346,15 +356,69 @@ const attachEvents = (container) => {
       }
 
       selectedCardNumber = num;
+      previewedCard = null;
       e.target.classList.add('selected');
       
       document.getElementById('selected-card-text').innerText = `Selected Card: #${num}`;
       
-      const btnBuy = document.getElementById('btn-buy');
-      btnBuy.disabled = false;
-      btnBuy.innerText = `Buy Card #${num} (10 ETB)`;
+      const btnPreview = document.getElementById('btn-preview');
+      if (btnPreview) {
+        btnPreview.disabled = false;
+        btnPreview.innerText = `Preview Card #${num}`;
+      }
+      const buyRow = document.getElementById('btn-buy-row');
+      if (buyRow) buyRow.style.display = 'none';
+      const previewArea = document.getElementById('card-preview-area');
+      if (previewArea) previewArea.innerHTML = '';
     });
   });
+
+  // Preview Button
+  const btnPreview = document.getElementById('btn-preview');
+  if (btnPreview) {
+    btnPreview.addEventListener('click', async () => {
+      if (!selectedCardNumber) return;
+      btnPreview.disabled = true;
+      btnPreview.innerText = 'Loading preview...';
+      try {
+        const preview = await previewCard(selectedCardNumber);
+        previewedCard = preview;
+        const previewArea = document.getElementById('card-preview-area');
+        if (previewArea) {
+          previewArea.innerHTML = `
+            <div style="margin: 10px 0; text-align: center; color: var(--accent); font-weight: 700;">Card #${preview.cardNumber} Preview:</div>
+            ${renderBingoCard(preview.gridData, new Set())}
+          `;
+        }
+        btnPreview.style.display = 'none';
+        const buyRow = document.getElementById('btn-buy-row');
+        if (buyRow) buyRow.style.display = 'flex';
+      } catch (e) {
+        showToast(e.response?.data?.error || 'Failed to preview card', 'error');
+        btnPreview.disabled = false;
+        btnPreview.innerText = `Preview Card #${selectedCardNumber}`;
+      }
+    });
+  }
+
+  // Decline Button
+  const btnDecline = document.getElementById('btn-decline');
+  if (btnDecline) {
+    btnDecline.addEventListener('click', () => {
+      previewedCard = null;
+      const previewArea = document.getElementById('card-preview-area');
+      if (previewArea) previewArea.innerHTML = '';
+      const buyRow = document.getElementById('btn-buy-row');
+      if (buyRow) buyRow.style.display = 'none';
+      const btnPrev = document.getElementById('btn-preview');
+      if (btnPrev) {
+        btnPrev.style.display = 'block';
+        btnPrev.disabled = false;
+        btnPrev.innerText = `Preview Card #${selectedCardNumber}`;
+      }
+      showToast('Card declined. You can preview a different card.', 'info');
+    });
+  }
 
   const btnBuy = document.getElementById('btn-buy');
   if (btnBuy) {
@@ -378,12 +442,14 @@ const attachEvents = (container) => {
            cachedGame.user = buyRes.user;
         }
         
+        previewedCard = null;
+        selectedCardNumber = null;
         showToast(`Card #${numToBuy} purchased successfully!`, 'success');
         updatePlayUI(container, cachedGame);
       } catch (e) {
         showToast(e.response?.data?.error || 'Failed to buy card', 'error');
         btnBuy.disabled = false;
-        btnBuy.innerText = `Buy Card #${numToBuy} (10 ETB)`;
+        btnBuy.innerText = `✓ Accept & Buy`;
         if (e.response?.status === 400) {
            const takenArray = await getTakenCards();
            takenCardsList = new Set(takenArray);
@@ -551,7 +617,14 @@ socket.on('game_sync', (data) => {
 
 socket.on('game_started', (data) => {
   if (currentGameId === data.gameId) {
+    // Clear the local countdown timer immediately
+    if (localTimerInterval) {
+      clearInterval(localTimerInterval);
+      localTimerInterval = null;
+    }
     showToast('Game has started!', 'success');
+    // Update cached game status and re-render immediately
+    if (cachedGame) cachedGame.status = 'ACTIVE';
     const container = document.getElementById('view-play');
     if (container && container.classList.contains('active')) {
       renderPlay(container);
@@ -580,15 +653,37 @@ socket.on('card_purchased', (data) => {
   }
 });
 
-socket.on('new_game_waiting', () => {
-  currentGameId = null;
+socket.on('new_game_waiting', (data) => {
+  // Clear local timer
+  if (localTimerInterval) {
+    clearInterval(localTimerInterval);
+    localTimerInterval = null;
+  }
+  
+  currentGameId = data?.gameId || null;
   myCards = [];
   drawnNumbers = new Set();
   drawnHistory = [];
   takenCardsList = new Set();
   selectedCardNumber = null;
+  previewedCard = null;
   iAmWinner = false;
   activeCardIndex = 0;
+  
+  // Update server time offset if provided
+  if (data?.serverTime) {
+    serverTimeOffset = data.serverTime - Date.now();
+  }
+  
+  // If server sent startTime, cache it for immediate countdown
+  if (data?.startTime && cachedGame) {
+    cachedGame.startTime = data.startTime;
+    cachedGame.status = 'WAITING';
+    cachedGame.id = data.gameId;
+    cachedGame.drawnNumbers = [];
+    cachedGame.prizePool = 0;
+    cachedGame.playerCount = 0;
+  }
   
   const container = document.getElementById('view-play');
   if (container && container.classList.contains('active')) {

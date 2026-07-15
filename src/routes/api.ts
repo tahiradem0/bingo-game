@@ -82,7 +82,13 @@ router.get('/game/current', async (req, res) => {
         });
     }
     
-    res.json({ ...game, cards: userCards, user, serverTime: Date.now() });
+    const settings = await getSettings();
+    
+    res.json({ ...game, cards: userCards, user, serverTime: Date.now(), settings: {
+      maxCardsPerGame: settings?.maxCardsPerGame || 2,
+      cardPrice: settings?.cardPrice || 10,
+      gameIntervalSec: settings?.gameIntervalSec || 120
+    } });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: 'Internal server error' });
@@ -135,8 +141,8 @@ router.post('/game/buy-card', async (req, res) => {
       return res.status(400).json({ error: 'No game is available for buying cards' });
     }
     
-    if (game.startTime && game.startTime.getTime() - Date.now() < 1000) {
-      return res.status(400).json({ error: 'Game is starting, too late to buy!' });
+    if (game.startTime && game.startTime.getTime() - Date.now() < 0) {
+      return res.status(400).json({ error: 'Game has already started, too late to buy!' });
     }
 
     const gameId = game.id;
@@ -238,6 +244,21 @@ router.post('/game/buy-card', async (req, res) => {
     if (error.code === 'P2002') {
       return res.status(400).json({ error: 'Card already taken, or you already bought a card for this game!' });
     }
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Preview a card (see the grid before purchasing)
+router.post('/game/preview-card', async (req, res) => {
+  try {
+    const { cardNumber } = req.body;
+    if (!cardNumber || cardNumber < 1 || cardNumber > 400) {
+      return res.status(400).json({ error: 'Invalid card number.' });
+    }
+    const grid = generateCardGrid();
+    res.json({ cardNumber, gridData: grid });
+  } catch (error) {
+    console.error(error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
