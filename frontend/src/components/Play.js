@@ -462,8 +462,13 @@ const attachEvents = (container) => {
   const btnDisqualified = document.getElementById('btn-disqualified');
   if (btnDisqualified) {
     btnDisqualified.addEventListener('click', () => {
-      isFirstLoad = false;
-      renderPlay(container);
+      // Clear their cards locally so they become a spectator
+      myCards = [];
+      if (cachedGame) {
+         cachedGame.cards = [];
+      }
+      showToast('Skipping the rest of this game...', 'info');
+      updatePlayUI(container, cachedGame);
     });
   }
 
