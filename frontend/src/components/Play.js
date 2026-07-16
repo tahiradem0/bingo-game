@@ -609,9 +609,17 @@ function startLocalTimer() {
       const timerEl = document.getElementById('countdown-timer');
       
       if (timerEl) {
-        const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
-        const s = (remainingSeconds % 60).toString().padStart(2, '0');
-        timerEl.innerText = `${m}:${s}`;
+        if (remainingSeconds === 0) {
+          timerEl.innerText = 'Starting...';
+          timerEl.style.fontSize = '2.5rem';
+          timerEl.style.color = '#50e372';
+        } else {
+          const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
+          const s = (remainingSeconds % 60).toString().padStart(2, '0');
+          timerEl.innerText = `${m}:${s}`;
+          timerEl.style.fontSize = ''; // Reset
+          timerEl.style.color = ''; // Reset
+        }
         
         const btnBuy = document.getElementById('btn-buy');
         if (btnBuy) {

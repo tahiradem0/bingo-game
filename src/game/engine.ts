@@ -227,8 +227,10 @@ async function engineLoop() {
       const leaderIsDead = !leaderSettings.engineLeaderId || !leaderSettings.engineHeartbeat || (now.getTime() - leaderSettings.engineHeartbeat.getTime() > lockTimeout);
       
       if (leaderSettings.engineLeaderId === serverId) {
-        // We are the leader, keep heartbeat alive
-        await prisma.settings.update({ where: { id: 'singleton' }, data: { engineHeartbeat: now } });
+        // We are the leader, keep heartbeat alive, but only every 5 seconds to reduce DB load
+        if (now.getTime() - leaderSettings.engineHeartbeat.getTime() > 5000) {
+           await prisma.settings.update({ where: { id: 'singleton' }, data: { engineHeartbeat: now } });
+        }
       } else if (leaderIsDead) {
         // Claim leadership
         await prisma.settings.update({ where: { id: 'singleton' }, data: { engineLeaderId: serverId, engineHeartbeat: now } });
@@ -316,7 +318,8 @@ async function engineLoop() {
       gameState.waitingGameId = null;
       gameState.waitingStartTime = null;
       lastEmittedStartTime = null;
-      gameState.lastDrawTime = Date.now();
+      // Subtract 10 seconds to ensure the first number draws immediately on the next tick
+      gameState.lastDrawTime = Date.now() - 10000;
       io.emit('game_started', { gameId: gameState.activeGameId });
     }
   } catch (err) {
