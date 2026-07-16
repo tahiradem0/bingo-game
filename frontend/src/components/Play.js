@@ -721,9 +721,15 @@ const showWinnerCelebration = (data, isMe) => {
   overlay.className = 'celebration-overlay';
   
   const netPrize = parseFloat(data.prize).toFixed(2);
-  const isSplit = data.winners.length > 1;
+  const isSplit = data.winners && data.winners.length > 1;
   const splitMsg = isSplit ? `<div style="color: #ffcc00; font-size: 1.2rem; font-weight: bold; margin-bottom: 10px;">(Split Pot With Other Winners!)</div>` : '';
-  const titleText = isMe ? '🎉 YOU WON! 🎉' : `🎉 ${data.winners.join(' & ')} WON! 🎉`;
+  
+  let titleText = '';
+  if (!data.winners || data.winners.length === 0) {
+    titleText = `❌ ${data.message || 'Game Ended!'} ❌`;
+  } else {
+    titleText = isMe ? '🎉 YOU WON! 🎉' : `🎉 ${data.winners.join(' & ')} WON! 🎉`;
+  }
   
   let winnerCardHtml = '';
   let matchedNumbersHtml = '';
@@ -752,10 +758,12 @@ const showWinnerCelebration = (data, isMe) => {
     ${data.lastDrawnNumber ? `<div class="recent-ball" style="margin: 5px; width: 50px; height: 50px; font-size: 1.2rem;">${data.lastDrawnNumber}</div>` : ''}
     ${winnerCardHtml}
     ${matchedNumbersHtml}
-    <div class="celebration-box" style="padding: 15px; margin-top: 15px;">
-      ${splitMsg}
-      <div style="font-size: 2rem; font-weight: 900; color: #fff; text-shadow: 0 4px 10px rgba(0,0,0,0.5);">${netPrize} ETB</div>
-    </div>
+    ${data.winners && data.winners.length > 0 ? `
+      <div class="celebration-box" style="padding: 15px; margin-top: 15px;">
+        ${splitMsg}
+        <div style="font-size: 2rem; font-weight: 900; color: #fff; text-shadow: 0 4px 10px rgba(0,0,0,0.5);">${netPrize} ETB</div>
+      </div>
+    ` : ''}
     <div style="margin-top: 15px; font-size: 1rem; opacity: 0.8; animation: fadeIn 1s infinite alternate;">Next game starting soon...</div>
   `;
   

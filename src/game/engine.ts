@@ -331,14 +331,20 @@ async function drawNumber(gameId: string) {
     return;
   }
   const availableNumbers = Array.from({ length: 75 }, (_, i) => i + 1).filter(n => !freshGame.drawnNumbers.includes(n));
-  if (availableNumbers.length === 0) {
-    // All 75 numbers drawn — end the game and spawn a new one
+  
+  const qualifiedCardsCount = await prisma.card.count({
+    where: { gameId: freshGame.id, isDisqualified: false }
+  });
+
+  if (availableNumbers.length === 0 || qualifiedCardsCount === 0) {
+    // All 75 numbers drawn OR all players disqualified — end the game and spawn a new one
     await prisma.game.update({
       where: { id: freshGame.id },
       data: { status: 'FINISHED', endTime: new Date() }
     });
     gameState.activeGameId = null;
-    io.emit('game_ended', { gameId: freshGame.id, message: 'No more numbers to draw!', winners: [], prize: 0 });
+    const msg = qualifiedCardsCount === 0 ? 'All players disqualified!' : 'No more numbers to draw!';
+    io.emit('game_ended', { gameId: freshGame.id, message: msg, winners: [], prize: 0 });
     
     gameState.isSpawningNewGame = true;
     setTimeout(() => {
