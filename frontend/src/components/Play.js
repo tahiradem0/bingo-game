@@ -473,7 +473,7 @@ const attachEvents = (container) => {
          cachedGame.cards = [];
       }
       showToast('Skipping the rest of this game...', 'info');
-      renderPlay(container);
+      updatePlayUI(container, cachedGame);
     });
   }
 
