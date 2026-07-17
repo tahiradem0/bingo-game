@@ -597,6 +597,7 @@ socket.on('game_ended', (data) => {
 
 let localTimerInterval = null;
 let currentTargetTime = 0;
+let timeStuckOnZero = 0;
 
 function startLocalTimer() {
   if (!localTimerInterval) {
@@ -609,7 +610,14 @@ function startLocalTimer() {
           timerEl.innerText = 'Starting...';
           timerEl.style.fontSize = '2.5rem';
           timerEl.style.color = '#50e372';
+          
+          timeStuckOnZero += 100;
+          // If stuck on Starting for more than 2 seconds, Render is probably asleep! Wake it up.
+          if (timeStuckOnZero === 2000) {
+            fetch(import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL + '/api/game/current' : '/api/game/current').catch(e => console.error(e));
+          }
         } else {
+          timeStuckOnZero = 0;
           const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
           const s = (remainingSeconds % 60).toString().padStart(2, '0');
           timerEl.innerText = `${m}:${s}`;
@@ -619,13 +627,13 @@ function startLocalTimer() {
         
         const btnBuy = document.getElementById('btn-buy');
         if (btnBuy) {
-          if (remainingSeconds === 0 && !btnBuy.disabled) {
-            btnBuy.disabled = true;
+          if (remainingSeconds === 0) {
             btnBuy.innerText = 'Game Starting...';
-          } else if (remainingSeconds > 0 && btnBuy.disabled && btnBuy.innerText === 'Game Starting...') {
-            btnBuy.disabled = false;
+          } else {
             btnBuy.innerText = '✓ Accept & Buy';
           }
+          // Intentionally do NOT disable the button so players can wake Render up manually if needed
+          btnBuy.disabled = false;
         }
       } else {
         clearInterval(localTimerInterval);
