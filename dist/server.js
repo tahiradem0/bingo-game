@@ -111,15 +111,27 @@ else {
             }
         });
     });
-    bot.launch().then(() => {
-        console.log('Telegram Bot is running');
-    }).catch((err) => {
-        console.error('Failed to launch bot:', err);
-    });
+    const launchBot = () => {
+        bot.launch().then(() => {
+            console.log('Telegram Bot is running');
+        }).catch((err) => {
+            console.error('Failed to launch bot (likely 409 conflict during deploy):', err);
+            console.log('Retrying bot launch in 5 seconds...');
+            setTimeout(launchBot, 5000);
+        });
+    };
+    launchBot();
 }
 // Graceful Shutdown
 const shutdown = async (signal) => {
     console.log(`\n${signal} signal received: shutting down gracefully...`);
+    if (bot) {
+        try {
+            bot.stop(signal);
+            console.log('Telegram bot stopped.');
+        }
+        catch (e) { }
+    }
     server.close(() => {
         console.log('HTTP server closed.');
     });
