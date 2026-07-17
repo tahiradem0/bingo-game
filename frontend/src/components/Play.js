@@ -626,9 +626,9 @@ function startLocalTimer() {
         }
         
         const btnBuy = document.getElementById('btn-buy');
-        if (btnBuy) {
+        if (btnBuy && btnBuy.innerText !== 'Purchasing...') {
           if (remainingSeconds === 0) {
-            btnBuy.innerText = 'Game Starting...';
+            btnBuy.innerText = 'Wake Server & Buy';
           } else {
             btnBuy.innerText = '✓ Accept & Buy';
           }
