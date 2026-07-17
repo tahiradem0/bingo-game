@@ -66,8 +66,11 @@ router.get('/history', async (req, res) => {
     });
 
     const history = await Promise.all(games.map(async (game) => {
+      const winnerIds = game.winnerIds || [];
+      const drawnNumbers = game.drawnNumbers || [];
+      
       const winners = await prisma.user.findMany({
-        where: { id: { in: game.winnerIds } },
+        where: { id: { in: winnerIds } },
         select: { username: true, firstName: true, telegramId: true }
       });
 
@@ -75,14 +78,15 @@ router.get('/history', async (req, res) => {
         id: game.id,
         endTime: game.endTime,
         prizePool: game.prizePool,
-        drawnCount: game.drawnNumbers.length,
-        winningNumber: game.drawnNumbers.length > 0 ? game.drawnNumbers[game.drawnNumbers.length - 1] : null,
+        drawnCount: drawnNumbers.length,
+        winningNumber: drawnNumbers.length > 0 ? drawnNumbers[drawnNumbers.length - 1] : null,
         winners: winners
       };
     }));
 
     res.json(history);
   } catch (error) {
+    console.error('History fetch error:', error);
     res.status(500).json({ error: 'Failed to fetch history' });
   }
 });

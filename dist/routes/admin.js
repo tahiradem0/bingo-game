@@ -76,6 +76,7 @@ router.get('/history', async (req, res) => {
         res.json(history);
     }
     catch (error) {
+        console.error('History fetch error:', error);
         res.status(500).json({ error: 'Failed to fetch history' });
     }
 });
