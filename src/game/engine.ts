@@ -258,6 +258,48 @@ async function engineLoop() {
           cachedLeaderSettings.engineHeartbeat = now;
           console.log(`[Leader Election] Server ${serverId} claimed game engine leadership!`);
         }
+        
+        // Automated Daily Broadcast Logic (Only Leader executes this)
+        if (cachedLeaderSettings.engineLeaderId === serverId) {
+           if (cachedLeaderSettings.autoAdvertMessage && cachedLeaderSettings.autoAdvertTime) {
+             const nowStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+             const todayStr = now.toISOString().split('T')[0];
+             
+             if (nowStr === cachedLeaderSettings.autoAdvertTime && cachedLeaderSettings.lastAutoAdvertDate !== todayStr) {
+                // Update last run date immediately to prevent duplicate triggers
+                await prisma.settings.update({
+                   where: { id: 'singleton' },
+                   data: { lastAutoAdvertDate: todayStr }
+                });
+                cachedLeaderSettings.lastAutoAdvertDate = todayStr;
+                
+                // Trigger background broadcast
+                import('../server').then(({ bot }) => {
+                  if (bot) {
+                    prisma.user.findMany({ select: { telegramId: true } }).then(users => {
+                      let successCount = 0;
+                      (async () => {
+                        for (const user of users) {
+                          try {
+                            if (cachedLeaderSettings.autoAdvertVideoUrl) {
+                              await bot.telegram.sendVideo(user.telegramId, cachedLeaderSettings.autoAdvertVideoUrl, { caption: cachedLeaderSettings.autoAdvertMessage });
+                            } else if (cachedLeaderSettings.autoAdvertImageUrl) {
+                              await bot.telegram.sendPhoto(user.telegramId, cachedLeaderSettings.autoAdvertImageUrl, { caption: cachedLeaderSettings.autoAdvertMessage });
+                            } else {
+                              await bot.telegram.sendMessage(user.telegramId, cachedLeaderSettings.autoAdvertMessage!);
+                            }
+                            successCount++;
+                            await new Promise(r => setTimeout(r, 50));
+                          } catch (e) {}
+                        }
+                        console.log(`[Auto Broadcast] Sent to ${successCount} users.`);
+                      })();
+                    });
+                  }
+                });
+             }
+           }
+        }
       }
     }
     

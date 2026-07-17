@@ -67,7 +67,7 @@ io.on('connection', (socket) => {
 
 // Telegram Bot Setup
 const botToken = process.env.TELEGRAM_BOT_TOKEN;
-let bot: Telegraf | null = null;
+export let bot: Telegraf | null = null;
 if (!botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN_HERE') {
   console.warn('TELEGRAM_BOT_TOKEN is missing or invalid in .env. Telegram Bot will not start (API and Socket.io are still running).');
 } else {

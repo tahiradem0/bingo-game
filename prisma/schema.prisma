@@ -79,6 +79,11 @@ model Settings {
   engineLeaderId  String?
   engineHeartbeat DateTime?
   maxCardsPerGame Int      @default(2)
+  autoAdvertMessage String?  @db.Text
+  autoAdvertImageUrl String? @db.Text
+  autoAdvertVideoUrl String? @db.Text
+  autoAdvertTime    String?
+  lastAutoAdvertDate String?
 }
 
 enum GameStatus {

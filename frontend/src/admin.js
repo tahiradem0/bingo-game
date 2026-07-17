@@ -18,13 +18,58 @@ const init = async () => {
       }
     });
 
+    document.getElementById('btn-ping').addEventListener('click', async () => {
+      try {
+        const res = await api.get('/admin/ping');
+        showToast(res.data.message || 'Server awake!', 'success');
+      } catch (e) {
+        showToast('Failed to ping server', 'error');
+      }
+    });
+
+    document.getElementById('btn-broadcast').addEventListener('click', async (e) => {
+      const btn = e.target;
+      const msg = document.getElementById('broadcast-msg').value;
+      const img = document.getElementById('broadcast-img').value;
+      const vid = document.getElementById('broadcast-vid').value;
+
+      if (!msg && !img && !vid) {
+        return showToast('Please enter a message, image URL, or video URL.', 'error');
+      }
+
+      btn.disabled = true;
+      btn.innerText = 'Broadcasting...';
+      try {
+        const res = await api.post('/admin/broadcast', { message: msg, imageUrl: img, videoUrl: vid });
+        showToast(res.data.message, 'success');
+        document.getElementById('broadcast-msg').value = '';
+        document.getElementById('broadcast-img').value = '';
+        document.getElementById('broadcast-vid').value = '';
+      } catch (err) {
+        showToast(err.response?.data?.error || 'Failed to broadcast', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '🚀 Send Broadcast Now';
+      }
+    });
+
     document.getElementById('btn-save-settings').addEventListener('click', async () => {
       const val = document.getElementById('input-interval').value;
       const drawVal = document.getElementById('input-draw-interval').value;
+      
+      const autoMsg = document.getElementById('broadcast-msg').value;
+      const autoImg = document.getElementById('broadcast-img').value;
+      const autoVid = document.getElementById('broadcast-vid').value;
+      const autoTime = document.getElementById('input-auto-time').value;
+
       try {
         await api.post('/admin/settings', { 
           gameIntervalSec: val,
-          drawIntervalSec: drawVal
+          drawIntervalSec: drawVal,
+          autoAdvertMessage: autoMsg || null,
+          autoAdvertImageUrl: autoImg || null,
+          autoAdvertVideoUrl: autoVid || null,
+          autoAdvertTime: autoTime || null
         });
         showToast('Settings saved successfully', 'success');
       } catch (e) {
@@ -67,6 +112,18 @@ const renderStats = (data) => {
   }
   if (data.settings?.drawIntervalSec !== undefined) {
     document.getElementById('input-draw-interval').value = data.settings.drawIntervalSec;
+  }
+  if (data.settings?.autoAdvertMessage !== undefined) {
+    document.getElementById('broadcast-msg').value = data.settings.autoAdvertMessage || '';
+  }
+  if (data.settings?.autoAdvertImageUrl !== undefined) {
+    document.getElementById('broadcast-img').value = data.settings.autoAdvertImageUrl || '';
+  }
+  if (data.settings?.autoAdvertVideoUrl !== undefined) {
+    document.getElementById('broadcast-vid').value = data.settings.autoAdvertVideoUrl || '';
+  }
+  if (data.settings?.autoAdvertTime !== undefined) {
+    document.getElementById('input-auto-time').value = data.settings.autoAdvertTime || '';
   }
 };
 

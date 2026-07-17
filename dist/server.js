@@ -36,7 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.io = void 0;
+exports.bot = exports.io = void 0;
 const express_1 = __importDefault(require("express"));
 const http_1 = __importDefault(require("http"));
 const socket_io_1 = require("socket.io");
@@ -94,13 +94,13 @@ exports.io.on('connection', (socket) => {
 });
 // Telegram Bot Setup
 const botToken = process.env.TELEGRAM_BOT_TOKEN;
-let bot = null;
+exports.bot = null;
 if (!botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN_HERE') {
     console.warn('TELEGRAM_BOT_TOKEN is missing or invalid in .env. Telegram Bot will not start (API and Socket.io are still running).');
 }
 else {
-    bot = new telegraf_1.Telegraf(botToken);
-    bot.start((ctx) => {
+    exports.bot = new telegraf_1.Telegraf(botToken);
+    exports.bot.start((ctx) => {
         // You'd ideally put your Mini App URL here
         const webAppUrl = process.env.MINI_APP_URL || 'https://example.com';
         ctx.reply('Welcome to Relax Bingo! Click the button below to start playing.', {
@@ -112,7 +112,7 @@ else {
         });
     });
     const launchBot = () => {
-        bot.launch().then(() => {
+        exports.bot.launch().then(() => {
             console.log('Telegram Bot is running');
         }).catch((err) => {
             console.error('Failed to launch bot (likely 409 conflict during deploy):', err);
@@ -125,9 +125,9 @@ else {
 // Graceful Shutdown
 const shutdown = async (signal) => {
     console.log(`\n${signal} signal received: shutting down gracefully...`);
-    if (bot) {
+    if (exports.bot) {
         try {
-            bot.stop(signal);
+            exports.bot.stop(signal);
             console.log('Telegram bot stopped.');
         }
         catch (e) { }
@@ -136,8 +136,8 @@ const shutdown = async (signal) => {
         console.log('HTTP server closed.');
     });
     Promise.resolve().then(() => __importStar(require('./game/engine'))).then(({ stopEngine }) => stopEngine());
-    if (bot)
-        bot.stop(signal);
+    if (exports.bot)
+        exports.bot.stop(signal);
     await db_1.prisma.$disconnect();
     console.log('Database disconnected.');
     process.exit(0);
