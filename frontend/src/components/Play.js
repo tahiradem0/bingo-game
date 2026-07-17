@@ -249,10 +249,15 @@ const updatePlayUI = (container, game) => {
     // Right Panel (Cards / Spectator)
     ui += `<div class="right-panel">`;
     if (myCards.length === 0) {
-      const specName = game.user?.username || game.user?.firstName || 'Spectator';
+      let specName = 'Spectator';
+      if (game.user?.username) {
+        specName = '@' + game.user.username;
+      } else if (game.user?.firstName) {
+        specName = game.user.firstName;
+      }
       ui += `
-        <div class="glass wallet-card spectator-message" style="border: 2px solid var(--accent); text-align: center;">
-          <h3 style="color: var(--accent); margin-bottom: 10px;">${specName}</h3>
+        <div class="glass wallet-card spectator-message" style="border: 2px solid var(--accent); text-align: center; overflow: hidden;">
+          <h3 style="color: var(--accent); margin-bottom: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; display: block;" title="${specName}">${specName}</h3>
           <h2>WAIT UNTIL THIS GAME ENDS</h2>
           <p style="color: #4cd964; font-weight: bold; margin-top: 10px;">You'll join the next round.</p>
         </div>
