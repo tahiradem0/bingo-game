@@ -10,49 +10,49 @@
   <body>
     <div id="app" style="max-width: 800px; margin: 0 auto; padding: 20px; width: 100%;">
       <nav class="glass" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding: 15px 20px;">
-        <div style="font-size: 24px; font-weight: bold; color: var(--accent);">👑 Relax Bingo Admin</div>
-        <button id="btn-ping" class="btn" style="background: rgba(80, 227, 114, 0.2); border: 1px solid #50e372; color: #50e372;">⚡ Wake Server</button>
+        <div style="font-size: 24px; font-weight: 300; letter-spacing: 1px; color: #ffffff;">RELAX BINGO ADMIN</div>
+        <button id="btn-ping" class="btn">⚡ Wake Server</button>
       </nav>
       <main id="admin-main" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
         <div class="glass" id="stats-container" style="grid-column: 1 / -1; padding: 20px;">Loading stats...</div>
         
         <div class="glass" style="padding: 20px;">
-          <h3 style="margin-bottom: 10px;">Game Controls</h3>
-          <p style="color: var(--text-muted); margin-bottom: 15px;">Force the currently waiting game to start immediately instead of waiting for the timer.</p>
-          <button id="btn-force-start" class="btn" style="background: var(--accent); width: 100%;">Force Start Next Game</button>
+          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Game Controls</h3>
+          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Force the currently waiting game to start immediately instead of waiting for the timer.</p>
+          <button id="btn-force-start" class="btn" style="width: 100%;">Force Start Next Game</button>
         </div>
         
         <div class="glass" style="padding: 20px; grid-column: 1 / -1;">
-          <h3 style="margin-bottom: 10px;">Broadcast Advertisements (Telegram Bot)</h3>
-          <p style="color: var(--text-muted); margin-bottom: 15px;">Send a message to ALL registered users. Can include an image or video.</p>
+          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Broadcast Advertisements (Telegram Bot)</h3>
+          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Send a message to ALL registered users. Can include an image or video.</p>
           
           <div style="display: grid; gap: 15px; margin-bottom: 20px;">
-            <textarea id="broadcast-msg" rows="4" placeholder="Enter advertisement text here..." style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.5); color: var(--text-light);"></textarea>
-            <input type="url" id="broadcast-img" placeholder="Optional: Image URL (e.g. https://.../image.jpg)" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.5); color: var(--text-light);" />
-            <input type="url" id="broadcast-vid" placeholder="Optional: Video URL (e.g. https://.../video.mp4)" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.5); color: var(--text-light);" />
-            <button id="btn-broadcast" class="btn" style="background: #25a4ed;">🚀 Send Broadcast Now</button>
+            <textarea id="broadcast-msg" rows="4" placeholder="Enter advertisement text here..." style="width: 100%; padding: 10px;"></textarea>
+            <input type="url" id="broadcast-img" placeholder="Optional: Image URL (e.g. https://.../image.jpg)" style="width: 100%; padding: 10px;" />
+            <input type="url" id="broadcast-vid" placeholder="Optional: Video URL (e.g. https://.../video.mp4)" style="width: 100%; padding: 10px;" />
+            <button id="btn-broadcast" class="btn">Send Broadcast Now</button>
           </div>
 
-          <hr style="border: 1px solid var(--glass-border); margin: 20px 0;" />
+          <hr style="border: 1px solid #333333; margin: 20px 0;" />
 
-          <h4 style="margin-bottom: 10px;">Automated Daily Broadcast</h4>
-          <p style="color: var(--text-muted); margin-bottom: 10px;">Automatically send this message every day at a specific time (Server Time - UTC).</p>
+          <h4 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Automated Daily Broadcast</h4>
+          <p style="color: #888888; margin-bottom: 10px; font-size: 0.9rem;">Automatically send this message every day at a specific time (Server Time - UTC).</p>
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
-            <label>Time (HH:MM):</label>
-            <input type="time" id="input-auto-time" style="padding: 8px; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.5); color: var(--text-light);" />
+            <label style="color: #ffffff;">Time (HH:MM):</label>
+            <input type="time" id="input-auto-time" style="padding: 8px;" />
           </div>
         </div>
 
         <div class="glass" style="padding: 20px;">
-          <h3 style="margin-bottom: 10px;">Platform Settings</h3>
-          <p style="color: var(--text-muted); margin-bottom: 15px;">Configure the automated game loop timer.</p>
+          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Platform Settings</h3>
+          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Configure the automated game loop timer.</p>
           <div style="display: flex; align-items: center; gap: 10px;">
-            <label>Countdown Timer (Seconds):</label>
-            <input type="number" id="input-interval" style="width: 80px; padding: 8px; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.5); color: var(--text-light);" />
+            <label style="color: #ffffff;">Countdown Timer (Seconds):</label>
+            <input type="number" id="input-interval" style="width: 80px; padding: 8px;" />
           </div>
           <div style="display: flex; align-items: center; gap: 10px; margin-top: 10px;">
-            <label>Draw Interval (Seconds):</label>
-            <input type="number" id="input-draw-interval" style="width: 80px; padding: 8px; border-radius: 8px; border: 1px solid var(--glass-border); background: rgba(0,0,0,0.5); color: var(--text-light);" />
+            <label style="color: #ffffff;">Draw Interval (Seconds):</label>
+            <input type="number" id="input-draw-interval" style="width: 80px; padding: 8px;" />
           </div>
           <button id="btn-save-settings" class="btn" style="margin-top: 15px;">Save Settings</button>
         </div>
