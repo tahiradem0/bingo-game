@@ -555,6 +555,18 @@ socket.on('player_count_updated', (data) => {
   }
 });
 
+socket.on('card_purchased', (data) => {
+  if (!currentGameId || data.gameId === currentGameId) {
+    takenCardsList.add(data.cardNumber);
+    const cell = document.getElementById(`select-card-${data.cardNumber}`);
+    if (cell) {
+      cell.classList.remove('available');
+      cell.classList.add('taken');
+      cell.innerText = 'X';
+    }
+  }
+});
+
 socket.on('number_drawn', (data) => {
   if (currentGameId === data.gameId) {
     playSound('ballCall');

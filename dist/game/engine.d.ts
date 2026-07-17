@@ -33,9 +33,9 @@ export declare function startEngine(): Promise<void>;
 export declare function stopEngine(): void;
 export declare function getSettings(): Promise<any>;
 export declare function invalidateGameCache(): void;
-export declare function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): {
+export declare function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): Promise<{
     success: boolean;
     reason?: string;
-};
+}>;
 export declare function createNewGame(): Promise<void>;
 //# sourceMappingURL=engine.d.ts.map

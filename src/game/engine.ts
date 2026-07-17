@@ -75,9 +75,12 @@ export function invalidateGameCache() {
    gameState.waitingGameId = null;
 }
 
-export function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): { success: boolean, reason?: string } {
+export async function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): Promise<{ success: boolean, reason?: string }> {
    if (gameState.activeGameId !== gameId) {
-      return { success: false, reason: 'Game engine is currently synchronizing or this game is no longer active. Please try again in a few seconds.' };
+      await syncCacheFromDB();
+      if (gameState.activeGameId !== gameId) {
+         return { success: false, reason: 'Game engine is currently synchronizing or this game is no longer active. Please try again in a few seconds.' };
+      }
    }
    
    if (gameState.finishingEndTime === 0) {

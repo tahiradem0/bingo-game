@@ -77,9 +77,12 @@ function invalidateGameCache() {
     exports.gameState.activeGameId = null;
     exports.gameState.waitingGameId = null;
 }
-function registerBingoCall(gameId, userId, cardId, username) {
+async function registerBingoCall(gameId, userId, cardId, username) {
     if (exports.gameState.activeGameId !== gameId) {
-        return { success: false, reason: 'Game engine is currently synchronizing or this game is no longer active. Please try again in a few seconds.' };
+        await syncCacheFromDB();
+        if (exports.gameState.activeGameId !== gameId) {
+            return { success: false, reason: 'Game engine is currently synchronizing or this game is no longer active. Please try again in a few seconds.' };
+        }
     }
     if (exports.gameState.finishingEndTime === 0) {
         exports.gameState.finishingEndTime = Date.now() + 3000; // 3-second grace window

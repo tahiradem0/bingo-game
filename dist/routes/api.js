@@ -359,7 +359,7 @@ router.post('/game/bingo', async (req, res) => {
         }
         // 2. Delegate to Engine for Grace Period Processing
         const winnerName = user.username || user.firstName || 'A Player';
-        const result = (0, engine_1.registerBingoCall)(game.id, user.id, validCard.id, winnerName);
+        const result = await (0, engine_1.registerBingoCall)(game.id, user.id, validCard.id, winnerName);
         if (!result.success) {
             return res.status(400).json({ error: result.reason });
         }
