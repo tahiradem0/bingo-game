@@ -233,15 +233,8 @@ const updatePlayUI = (container, game) => {
     
     // Show card previews for already purchased cards in WAITING state!
     if (myCards.length > 0) {
-      // Show tabs if multiple cards
-      if (myCards.length > 1) {
-        ui += `<div class="card-tabs" style="margin-top: 15px;">
-          ${myCards.map((c, i) => `<div class="card-tab ${i === activeCardIndex ? 'active' : ''}" data-index="${i}">Card A</div>`.replace('Card A', 'Cartel ' + String.fromCharCode(65+i))).join('')}
-        </div>`;
-      } else {
-        ui += `<div style="text-align: center; margin: 15px 0 5px; font-weight: bold; color: var(--accent);">Your Card:</div>`;
-      }
-      ui += myCards.map((c, i) => `<div class="card-container ${i === activeCardIndex ? 'active' : ''}" id="card-container-${i}">${renderBingoCard(c.gridData, drawnNumbers)}</div>`).join('');
+      ui += `<div style="text-align: center; margin: 15px 0 5px; font-weight: bold; color: var(--accent);">Your Cards:</div>`;
+      ui += myCards.map((c, i) => `<div class="card-container" id="card-container-${i}"><div style="text-align: center; color: var(--accent); font-weight: bold; margin-bottom: 5px;">Cartel ${String.fromCharCode(65+i)}</div>${renderBingoCard(c.gridData, drawnNumbers)}</div>`).join('');
     }
   } else if (game.status === 'ACTIVE') {
     ui += renderBallHistory();
@@ -265,19 +258,14 @@ const updatePlayUI = (container, game) => {
         </div>
       `;
     } else {
-      if (myCards.length > 1) {
-        ui += `<div class="card-tabs">
-          ${myCards.map((c, i) => `<div class="card-tab ${i === activeCardIndex ? 'active' : ''}" data-index="${i}">Card A</div>`.replace('Card A', 'Cartel ' + String.fromCharCode(65+i))).join('')}
-        </div>`;
-      }
-      
       // Auto-mark check for all cards
+      ui += `<div style="text-align: center; margin: 5px 0; font-weight: bold; color: var(--accent);">Your Cards:</div>`;
       ui += myCards.map((c, i) => {
          let drawnSet = drawnNumbers;
          if (!autoMarkEnabled) {
              drawnSet = new Set();
          }
-         return `<div class="card-container ${i === activeCardIndex ? 'active' : ''}" id="card-container-${i}">${renderBingoCard(c.gridData, drawnSet)}</div>`;
+         return `<div class="card-container" id="card-container-${i}"><div style="text-align: center; color: var(--accent); font-weight: bold; margin-bottom: 5px;">Cartel ${String.fromCharCode(65+i)}</div>${renderBingoCard(c.gridData, drawnSet)}</div>`;
       }).join('');
       
       const allDisqualified = myCards.every(c => c.isDisqualified);
@@ -309,16 +297,7 @@ const attachEvents = (container) => {
   }
 
   // Card Tabs
-  container.querySelectorAll('.card-tab').forEach(tab => {
-    tab.addEventListener('click', (e) => {
-      const idx = parseInt(e.target.dataset.index);
-      activeCardIndex = idx;
-      container.querySelectorAll('.card-tab').forEach(t => t.classList.remove('active'));
-      container.querySelectorAll('.card-container').forEach(c => c.classList.remove('active'));
-      e.target.classList.add('active');
-      document.getElementById(`card-container-${idx}`).classList.add('active');
-    });
-  });
+  // Card tabs have been removed for a vertical layout.
 
   // Manual Marking Logic
   if (!autoMarkEnabled) {

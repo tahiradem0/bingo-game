@@ -867,10 +867,11 @@ h2 {
   color: #fff;
 }
 .card-container {
-  display: none;
-}
-.card-container.active {
   display: block;
+  margin-bottom: 20px;
+}
+.card-container:last-child {
+  margin-bottom: 0;
 }
 
 /* Winner Card Display */
