@@ -90,7 +90,8 @@ async function registerBingoCall(gameId, userId, cardId, username) {
     if (exports.gameState.activeGameId !== gameId) {
         await syncCacheFromDB();
         if (exports.gameState.activeGameId !== gameId) {
-            return { success: false, reason: 'Game engine is currently synchronizing or this game is no longer active. Please try again in a few seconds.' };
+            console.warn(`[Engine] Forcing activeGameId to ${gameId} to accept BINGO call!`);
+            exports.gameState.activeGameId = gameId; // Force it to accept
         }
     }
     if (exports.gameState.finishingEndTime === 0) {
