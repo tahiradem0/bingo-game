@@ -595,6 +595,38 @@ socket.on('game_ended', (data) => {
   }
 });
 
+socket.on('new_game_waiting', (data) => {
+  currentGameId = data.gameId;
+  myCards = [];
+  drawnNumbers = new Set();
+  drawnHistory = [];
+  takenCardsList = new Set();
+  selectedCardNumber = null;
+  iAmWinner = false;
+  
+  if (data.serverTime) serverTimeOffset = data.serverTime - Date.now();
+  currentTargetTime = new Date(data.startTime).getTime();
+  
+  if (cachedGame) {
+    cachedGame.id = data.gameId;
+    cachedGame.status = 'WAITING';
+    cachedGame.startTime = data.startTime;
+    cachedGame.drawnNumbers = [];
+    cachedGame.prizePool = 0;
+    cachedGame.playerCount = 0;
+  }
+  
+  startLocalTimer();
+  
+  // Only auto-render if the celebration is NOT currently showing
+  if (!document.querySelector('.celebration-overlay')) {
+     const container = document.getElementById('view-play');
+     if (container && container.classList.contains('active')) {
+       renderPlay(container);
+     }
+  }
+});
+
 let localTimerInterval = null;
 let currentTargetTime = 0;
 let timeStuckOnZero = 0;
