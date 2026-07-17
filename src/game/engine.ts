@@ -35,6 +35,11 @@ export async function startEngine() {
   runLoop();
 }
 
+export function stopEngine() {
+  isEngineRunning = false;
+  console.log('Engine stopped cleanly.');
+}
+
 async function runLoop() {
   if (!isEngineRunning) return;
   await engineLoop();
@@ -228,7 +233,7 @@ async function engineLoop() {
       
       if (leaderSettings.engineLeaderId === serverId) {
         // We are the leader, keep heartbeat alive, but only every 5 seconds to reduce DB load
-        if (now.getTime() - leaderSettings.engineHeartbeat.getTime() > 5000) {
+        if (!leaderSettings.engineHeartbeat || now.getTime() - leaderSettings.engineHeartbeat.getTime() > 5000) {
            await prisma.settings.update({ where: { id: 'singleton' }, data: { engineHeartbeat: now } });
         }
       } else if (leaderIsDead) {

@@ -3,6 +3,7 @@ import axios from 'axios';
 // Get Telegram initData
 const tg = window.Telegram?.WebApp;
 const telegramId = tg?.initDataUnsafe?.user?.id?.toString() || '123456789'; // Mock ID for testing if outside TG
+const telegramInitData = tg?.initData || '';
 
 const BACKEND_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 const API_BASE_URL = `${BACKEND_URL}/api`;
@@ -10,7 +11,8 @@ const API_BASE_URL = `${BACKEND_URL}/api`;
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
-    'x-telegram-id': telegramId
+    'x-telegram-id': telegramId,
+    'x-telegram-init-data': telegramInitData
   }
 });
 

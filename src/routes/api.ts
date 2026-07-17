@@ -4,9 +4,19 @@ import { generateCardGrid, checkBingo } from '../gameEngine';
 import { io } from '../server';
 import { getSettings, invalidateGameCache, registerBingoCall, getEngineDebugState } from '../game/engine';
 import axios from 'axios';
+import { verifyTelegramWebAppData } from '../middleware/telegramAuth';
 
 const router = express.Router();
 const CHAPA_SECRET_KEY = process.env.CHAPA_SECRET_KEY || 'CHASECK_TEST-xxxx';
+
+// Apply telegram auth to protected routes
+router.use('/user/wallet', verifyTelegramWebAppData);
+router.use('/user/transactions', verifyTelegramWebAppData);
+router.use('/user/sync', verifyTelegramWebAppData);
+router.use('/game/buy-card', verifyTelegramWebAppData);
+router.use('/game/bingo', verifyTelegramWebAppData);
+router.use('/wallet/deposit', verifyTelegramWebAppData);
+router.use('/wallet/withdraw', verifyTelegramWebAppData);
 
 // Get User Wallet (Uses x-telegram-id header)
 router.get('/user/wallet', async (req, res) => {
