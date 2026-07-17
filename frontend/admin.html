@@ -8,7 +8,18 @@
     <link rel="stylesheet" href="/src/admin.css">
   </head>
   <body>
-    <div id="app" style="max-width: 800px; margin: 0 auto; padding: 20px; width: 100%;">
+    <!-- Login Screen -->
+    <div id="login-screen" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: #0a0a0a;">
+      <div class="glass" style="padding: 40px; text-align: center; width: 100%; max-width: 400px;">
+        <h2 style="color: #ffffff; margin-bottom: 20px; font-weight: 300; letter-spacing: 2px;">ADMIN ACCESS</h2>
+        <input type="password" id="input-admin-secret" placeholder="Enter Admin Password" style="width: 100%; padding: 12px; margin-bottom: 20px; background: #111111; border: 1px solid #333333; color: #ffffff; text-align: center;" />
+        <button id="btn-login" class="btn" style="width: 100%;">Authenticate</button>
+        <div id="login-error" style="color: #ff4444; margin-top: 15px; font-size: 0.9rem; display: none;">Invalid Password</div>
+      </div>
+    </div>
+
+    <!-- Main Dashboard -->
+    <div id="app" style="display: none; max-width: 800px; margin: 0 auto; padding: 20px; width: 100%;">
       <nav class="glass" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding: 15px 20px;">
         <div style="font-size: 24px; font-weight: 300; letter-spacing: 1px; color: #ffffff;">RELAX BINGO ADMIN</div>
         <button id="btn-ping" class="btn">⚡ Wake Server</button>
@@ -72,6 +83,26 @@
             <input type="number" id="input-draw-interval" style="width: 80px; padding: 8px;" />
           </div>
           <button id="btn-save-settings" class="btn" style="margin-top: 15px;">Save Settings</button>
+        </div>
+
+        <div class="glass" style="grid-column: 1 / -1; padding: 20px;">
+          <h3 style="margin-bottom: 15px; font-weight: 400; letter-spacing: 1px;">Recent Game History</h3>
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; text-align: left; color: #f5f5f5;">
+              <thead>
+                <tr style="border-bottom: 1px solid #333333; color: #888888;">
+                  <th style="padding: 10px;">Game ID</th>
+                  <th style="padding: 10px;">Ended At</th>
+                  <th style="padding: 10px;">Winning #</th>
+                  <th style="padding: 10px;">Prize Pool</th>
+                  <th style="padding: 10px;">Winners</th>
+                </tr>
+              </thead>
+              <tbody id="history-table-body">
+                <tr><td colspan="5" style="padding: 10px; text-align: center; color: #888;">Loading history...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </main>
     </div>

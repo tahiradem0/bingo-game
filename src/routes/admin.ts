@@ -11,24 +11,25 @@ const upload = multer({
 
 // Middleware to check admin role
 router.use(async (req: any, res, next) => {
-  const telegramId = req.headers['x-telegram-id'] as string;
-  if (!telegramId) return res.status(401).json({ error: 'Unauthorized' });
+  const adminSecret = req.headers['x-admin-secret'] as string;
+  const configuredPassword = process.env.ADMIN_PASSWORD;
 
-  const user = await prisma.user.findUnique({ where: { telegramId } });
-  if (!user) return res.status(404).json({ error: 'User not found' });
-
-  if (user.role !== 'ADMIN') {
-    // TEMPORARY: If there are no admins at all, let this user claim it
-    const adminCount = await prisma.user.count({ where: { role: 'ADMIN' } });
-    if (adminCount === 0) {
-      await prisma.user.update({ where: { id: user.id }, data: { role: 'ADMIN' } });
-      req.user = { ...user, role: 'ADMIN' };
-      return next();
-    }
-    return res.status(403).json({ error: 'Forbidden: Admin only' });
+  if (!configuredPassword) {
+    return res.status(500).json({ error: 'ADMIN_PASSWORD environment variable is not configured on the server.' });
   }
 
-  req.user = user;
+  if (!adminSecret || adminSecret !== configuredPassword) {
+    return res.status(401).json({ error: 'Unauthorized: Invalid Admin Password' });
+  }
+
+  // Find an admin user to act as the "target" for quiet bot messages like file uploads
+  let adminUser = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
+  if (!adminUser) adminUser = await prisma.user.findFirst();
+  
+  if (adminUser) {
+    req.user = adminUser;
+  }
+  
   next();
 });
 
@@ -53,6 +54,36 @@ router.get('/stats', async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch stats' });
+  }
+});
+
+router.get('/history', async (req, res) => {
+  try {
+    const games = await prisma.game.findMany({
+      where: { status: 'COMPLETED' as any },
+      orderBy: { createdAt: 'desc' },
+      take: 50
+    });
+
+    const history = await Promise.all(games.map(async (game) => {
+      const winners = await prisma.user.findMany({
+        where: { id: { in: game.winnerIds } },
+        select: { username: true, firstName: true, telegramId: true }
+      });
+
+      return {
+        id: game.id,
+        endTime: game.endTime,
+        prizePool: game.prizePool,
+        drawnCount: game.drawnNumbers.length,
+        winningNumber: game.drawnNumbers.length > 0 ? game.drawnNumbers[game.drawnNumbers.length - 1] : null,
+        winners: winners
+      };
+    }));
+
+    res.json(history);
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch history' });
   }
 });
 

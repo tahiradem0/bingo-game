@@ -16,6 +16,14 @@ const api = axios.create({
   }
 });
 
+api.interceptors.request.use((config) => {
+  const adminSecret = localStorage.getItem('ADMIN_SECRET');
+  if (adminSecret) {
+    config.headers['x-admin-secret'] = adminSecret;
+  }
+  return config;
+});
+
 export const getUser = async () => {
   const { data } = await api.get('/user/wallet');
   return data;

@@ -1,14 +1,35 @@
 import api from './api.js';
 import { showToast } from './utils.js';
 
-const init = async () => {
+let controlsBound = false;
+
+const attemptLogin = async (secret) => {
+  localStorage.setItem('ADMIN_SECRET', secret);
   try {
-    // Fetch stats (This will automatically grant ADMIN to the first user if there are no admins)
     const { data: stats } = await api.get('/admin/stats');
     
+    document.getElementById('login-screen').style.display = 'none';
+    document.getElementById('app').style.display = 'block';
+    
     renderStats(stats);
+    fetchHistory();
+    if (!controlsBound) bindControls();
+  } catch (error) {
+    localStorage.removeItem('ADMIN_SECRET');
+    document.getElementById('login-screen').style.display = 'flex';
+    document.getElementById('app').style.display = 'none';
+    
+    if (error.response?.status === 401) {
+      document.getElementById('login-error').style.display = 'block';
+    } else {
+      document.getElementById('login-error').innerText = 'Server Error. Check console.';
+      document.getElementById('login-error').style.display = 'block';
+    }
+  }
+};
 
-    // Bind controls
+const bindControls = () => {
+  controlsBound = true;
     document.getElementById('btn-force-start').addEventListener('click', async () => {
       try {
         await api.post('/admin/force-start');
@@ -109,14 +130,43 @@ const init = async () => {
       }
     });
 
-  } catch (error) {
-    console.error(error);
-    if (error.response?.status === 403) {
-      document.getElementById('admin-main').innerHTML = `<h2>Forbidden: You are not an admin.</h2>`;
-    } else {
-      document.getElementById('admin-main').innerHTML = `<h2>Failed to load admin data. Check if server is running.</h2>`;
+};
+
+const fetchHistory = async () => {
+  try {
+    const { data: history } = await api.get('/admin/history');
+    const tbody = document.getElementById('history-table-body');
+    if (!history || history.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="padding: 10px; text-align: center; color: #888;">No games played yet.</td></tr>';
+      return;
     }
+    
+    tbody.innerHTML = history.map(game => `
+      <tr style="border-bottom: 1px solid #222;">
+        <td style="padding: 10px; font-family: monospace; color: #888;">#${game.id.split('-')[0]}</td>
+        <td style="padding: 10px;">${new Date(game.endTime).toLocaleString()}</td>
+        <td style="padding: 10px; font-weight: bold; color: #fff;">${game.winningNumber !== null ? game.winningNumber : '-'}</td>
+        <td style="padding: 10px; color: #4ade80;">${game.prizePool.toFixed(2)} ETB</td>
+        <td style="padding: 10px;">
+          ${game.winners.map(w => `<span style="background: #333; padding: 2px 6px; border-radius: 4px; font-size: 0.8rem; margin-right: 4px;">@${w.username || w.firstName}</span>`).join('') || '-'}
+        </td>
+      </tr>
+    `).join('');
+  } catch (e) {
+    console.error('Failed to fetch history', e);
   }
+};
+
+const init = async () => {
+  const storedSecret = localStorage.getItem('ADMIN_SECRET');
+  if (storedSecret) {
+    await attemptLogin(storedSecret);
+  }
+
+  document.getElementById('btn-login').addEventListener('click', () => {
+    const secret = document.getElementById('input-admin-secret').value;
+    if (secret) attemptLogin(secret);
+  });
 };
 
 const renderStats = (data) => {
