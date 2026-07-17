@@ -1,8 +1,17 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const db_1 = require("../db");
+const server_1 = require("../server");
+const multer_1 = __importDefault(require("multer"));
 const router = (0, express_1.Router)();
+const upload = (0, multer_1.default)({
+    storage: multer_1.default.memoryStorage(),
+    limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
+});
 // Middleware to check admin role
 router.use(async (req, res, next) => {
     const telegramId = req.headers['x-telegram-id'];
@@ -45,7 +54,7 @@ router.get('/stats', async (req, res) => {
         res.status(500).json({ error: 'Failed to fetch stats' });
     }
 });
-router.post('/settings', async (req, res) => {
+router.post('/settings', upload.single('file'), async (req, res) => {
     try {
         const { gameIntervalSec, drawIntervalSec, maxCardsPerGame, autoAdvertMessage, autoAdvertImageUrl, autoAdvertVideoUrl, autoAdvertTime } = req.body;
         const updateData = {};
@@ -63,6 +72,20 @@ router.post('/settings', async (req, res) => {
             updateData.autoAdvertVideoUrl = autoAdvertVideoUrl;
         if (autoAdvertTime !== undefined)
             updateData.autoAdvertTime = autoAdvertTime;
+        if (req.file && server_1.bot) {
+            // Upload to telegram to get file_id
+            const telegramId = req.user.telegramId;
+            if (req.file.mimetype.startsWith('video/')) {
+                const msg = await server_1.bot.telegram.sendVideo(telegramId, { source: req.file.buffer });
+                updateData.autoAdvertVideoUrl = msg.video.file_id;
+                updateData.autoAdvertImageUrl = null;
+            }
+            else {
+                const msg = await server_1.bot.telegram.sendPhoto(telegramId, { source: req.file.buffer });
+                updateData.autoAdvertImageUrl = msg.photo[msg.photo.length - 1].file_id;
+                updateData.autoAdvertVideoUrl = null;
+            }
+        }
         const settings = await db_1.prisma.settings.upsert({
             where: { id: 'singleton' },
             update: updateData,
@@ -96,13 +119,12 @@ router.post('/force-start', async (req, res) => {
         res.status(500).json({ error: 'Failed to force start game' });
     }
 });
-const server_1 = require("../server");
-router.post('/broadcast', async (req, res) => {
+router.post('/broadcast', upload.single('file'), async (req, res) => {
     try {
         if (!server_1.bot)
             return res.status(503).json({ error: 'Telegram Bot is not running on this server instance.' });
         const { message, imageUrl, videoUrl } = req.body;
-        if (!message && !imageUrl && !videoUrl)
+        if (!message && !imageUrl && !videoUrl && !req.file)
             return res.status(400).json({ error: 'Message, Image, or Video is required.' });
         const users = await db_1.prisma.user.findMany({ select: { telegramId: true } });
         if (users.length === 0)
@@ -112,9 +134,30 @@ router.post('/broadcast', async (req, res) => {
         (async () => {
             let successCount = 0;
             let failCount = 0;
+            let cachedFileId = null;
             for (const user of users) {
                 try {
-                    if (videoUrl) {
+                    if (req.file) {
+                        if (req.file.mimetype.startsWith('video/')) {
+                            if (cachedFileId) {
+                                await server_1.bot.telegram.sendVideo(user.telegramId, cachedFileId, { caption: message });
+                            }
+                            else {
+                                const msg = await server_1.bot.telegram.sendVideo(user.telegramId, { source: req.file.buffer }, { caption: message });
+                                cachedFileId = msg.video.file_id;
+                            }
+                        }
+                        else {
+                            if (cachedFileId) {
+                                await server_1.bot.telegram.sendPhoto(user.telegramId, cachedFileId, { caption: message });
+                            }
+                            else {
+                                const msg = await server_1.bot.telegram.sendPhoto(user.telegramId, { source: req.file.buffer }, { caption: message });
+                                cachedFileId = msg.photo[msg.photo.length - 1].file_id;
+                            }
+                        }
+                    }
+                    else if (videoUrl) {
                         await server_1.bot.telegram.sendVideo(user.telegramId, videoUrl, { caption: message });
                     }
                     else if (imageUrl) {

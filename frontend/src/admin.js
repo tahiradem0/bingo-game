@@ -33,14 +33,29 @@ const init = async () => {
       const img = document.getElementById('broadcast-img').value;
       const vid = document.getElementById('broadcast-vid').value;
 
-      if (!msg && !img && !vid) {
-        return showToast('Please enter a message, image URL, or video URL.', 'error');
+      const fileInput = document.getElementById('broadcast-file');
+      const file = fileInput.files[0];
+
+      if (!msg && !img && !vid && !file) {
+        return showToast('Please enter a message, upload a file, or provide a URL.', 'error');
       }
 
       btn.disabled = true;
       btn.innerText = 'Broadcasting...';
       try {
-        const res = await api.post('/admin/broadcast', { message: msg, imageUrl: img, videoUrl: vid });
+        let payload, headers = {};
+        if (file) {
+          payload = new FormData();
+          if (msg) payload.append('message', msg);
+          if (img) payload.append('imageUrl', img);
+          if (vid) payload.append('videoUrl', vid);
+          payload.append('file', file);
+          headers = { 'Content-Type': 'multipart/form-data' };
+        } else {
+          payload = { message: msg, imageUrl: img, videoUrl: vid };
+        }
+
+        const res = await api.post('/admin/broadcast', payload, { headers });
         showToast(res.data.message, 'success');
         document.getElementById('broadcast-msg').value = '';
         document.getElementById('broadcast-img').value = '';
@@ -61,17 +76,34 @@ const init = async () => {
       const autoImg = document.getElementById('auto-broadcast-img').value;
       const autoVid = document.getElementById('auto-broadcast-vid').value;
       const autoTime = document.getElementById('input-auto-time').value;
+      const autoFileInput = document.getElementById('auto-broadcast-file');
+      const autoFile = autoFileInput.files[0];
 
       try {
-        await api.post('/admin/settings', { 
-          gameIntervalSec: val,
-          drawIntervalSec: drawVal,
-          autoAdvertMessage: autoMsg || null,
-          autoAdvertImageUrl: autoImg || null,
-          autoAdvertVideoUrl: autoVid || null,
-          autoAdvertTime: autoTime || null
-        });
-        showToast('Settings saved successfully', 'success');
+        let payload, headers = {};
+        if (autoFile) {
+          payload = new FormData();
+          payload.append('gameIntervalSec', val);
+          payload.append('drawIntervalSec', drawVal);
+          if (autoMsg) payload.append('autoAdvertMessage', autoMsg);
+          if (autoImg) payload.append('autoAdvertImageUrl', autoImg);
+          if (autoVid) payload.append('autoAdvertVideoUrl', autoVid);
+          if (autoTime) payload.append('autoAdvertTime', autoTime);
+          payload.append('file', autoFile);
+          headers = { 'Content-Type': 'multipart/form-data' };
+        } else {
+          payload = { 
+            gameIntervalSec: val,
+            drawIntervalSec: drawVal,
+            autoAdvertMessage: autoMsg || null,
+            autoAdvertImageUrl: autoImg || null,
+            autoAdvertVideoUrl: autoVid || null,
+            autoAdvertTime: autoTime || null
+          };
+        }
+
+        const res = await api.post('/admin/settings', payload, { headers });
+        showToast(res.data.message || 'Settings saved successfully', 'success');
       } catch (e) {
         showToast('Failed to save settings', 'error');
       }

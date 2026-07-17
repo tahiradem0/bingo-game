@@ -1,8 +1,13 @@
 import { Router } from 'express';
 import { prisma } from '../db';
-import { io } from '../server';
+import { io, bot } from '../server';
+import multer from 'multer';
 
 const router = Router();
+const upload = multer({ 
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
+});
 
 // Middleware to check admin role
 router.use(async (req: any, res, next) => {
@@ -51,7 +56,7 @@ router.get('/stats', async (req, res) => {
   }
 });
 
-router.post('/settings', async (req, res) => {
+router.post('/settings', upload.single('file'), async (req: any, res) => {
   try {
     const { gameIntervalSec, drawIntervalSec, maxCardsPerGame, autoAdvertMessage, autoAdvertImageUrl, autoAdvertVideoUrl, autoAdvertTime } = req.body;
     const updateData: any = {};
@@ -62,6 +67,20 @@ router.post('/settings', async (req, res) => {
     if (autoAdvertImageUrl !== undefined) updateData.autoAdvertImageUrl = autoAdvertImageUrl;
     if (autoAdvertVideoUrl !== undefined) updateData.autoAdvertVideoUrl = autoAdvertVideoUrl;
     if (autoAdvertTime !== undefined) updateData.autoAdvertTime = autoAdvertTime;
+
+    if (req.file && bot) {
+      // Upload to telegram to get file_id
+      const telegramId = (req as any).user.telegramId;
+      if (req.file.mimetype.startsWith('video/')) {
+        const msg = await bot!.telegram.sendVideo(telegramId, { source: req.file.buffer });
+        updateData.autoAdvertVideoUrl = (msg as any).video.file_id;
+        updateData.autoAdvertImageUrl = null;
+      } else {
+        const msg = await bot!.telegram.sendPhoto(telegramId, { source: req.file.buffer });
+        updateData.autoAdvertImageUrl = (msg as any).photo[(msg as any).photo.length - 1].file_id;
+        updateData.autoAdvertVideoUrl = null;
+      }
+    }
 
     const settings = await prisma.settings.upsert({
       where: { id: 'singleton' },
@@ -97,14 +116,12 @@ router.post('/force-start', async (req, res) => {
   }
 });
 
-import { bot } from '../server';
-
-router.post('/broadcast', async (req, res) => {
+router.post('/broadcast', upload.single('file'), async (req: any, res) => {
   try {
     if (!bot) return res.status(503).json({ error: 'Telegram Bot is not running on this server instance.' });
     
     const { message, imageUrl, videoUrl } = req.body;
-    if (!message && !imageUrl && !videoUrl) return res.status(400).json({ error: 'Message, Image, or Video is required.' });
+    if (!message && !imageUrl && !videoUrl && !req.file) return res.status(400).json({ error: 'Message, Image, or Video is required.' });
 
     const users = await prisma.user.findMany({ select: { telegramId: true } });
     if (users.length === 0) return res.status(400).json({ error: 'No registered users to broadcast to.' });
@@ -115,9 +132,27 @@ router.post('/broadcast', async (req, res) => {
     (async () => {
       let successCount = 0;
       let failCount = 0;
+      let cachedFileId: string | null = null;
+
       for (const user of users) {
         try {
-          if (videoUrl) {
+          if (req.file) {
+            if (req.file.mimetype.startsWith('video/')) {
+              if (cachedFileId) {
+                await bot!.telegram.sendVideo(user.telegramId, cachedFileId, { caption: message });
+              } else {
+                const msg = await bot!.telegram.sendVideo(user.telegramId, { source: req.file.buffer }, { caption: message });
+                cachedFileId = (msg as any).video.file_id;
+              }
+            } else {
+              if (cachedFileId) {
+                await bot!.telegram.sendPhoto(user.telegramId, cachedFileId, { caption: message });
+              } else {
+                const msg = await bot!.telegram.sendPhoto(user.telegramId, { source: req.file.buffer }, { caption: message });
+                cachedFileId = (msg as any).photo[(msg as any).photo.length - 1].file_id;
+              }
+            }
+          } else if (videoUrl) {
             await bot.telegram.sendVideo(user.telegramId, videoUrl, { caption: message });
           } else if (imageUrl) {
             await bot.telegram.sendPhoto(user.telegramId, imageUrl, { caption: message });

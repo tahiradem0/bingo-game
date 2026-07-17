@@ -28,6 +28,11 @@
           
           <div style="display: grid; gap: 15px; margin-bottom: 20px;">
             <textarea id="broadcast-msg" rows="4" placeholder="Enter advertisement text here..." style="width: 100%; padding: 10px;"></textarea>
+            <div>
+              <label style="color: #ffffff; display: block; margin-bottom: 5px;">Upload Image/Video (Max 50MB):</label>
+              <input type="file" id="broadcast-file" accept="image/*,video/mp4" style="width: 100%; padding: 10px;" />
+            </div>
+            <div style="text-align: center; color: #888888;">OR use a URL directly:</div>
             <input type="url" id="broadcast-img" placeholder="Optional: Image URL (e.g. https://.../image.jpg)" style="width: 100%; padding: 10px;" />
             <input type="url" id="broadcast-vid" placeholder="Optional: Video URL (e.g. https://.../video.mp4)" style="width: 100%; padding: 10px;" />
             <button id="btn-broadcast" class="btn">Send Broadcast Now</button>
@@ -40,6 +45,11 @@
           
           <div style="display: grid; gap: 10px; margin-bottom: 15px;">
             <textarea id="auto-broadcast-msg" rows="3" placeholder="Automated message text..." style="width: 100%; padding: 10px;"></textarea>
+            <div>
+              <label style="color: #ffffff; display: block; margin-bottom: 5px;">Upload Image/Video (Max 50MB):</label>
+              <input type="file" id="auto-broadcast-file" accept="image/*,video/mp4" style="width: 100%; padding: 10px;" />
+            </div>
+            <div style="text-align: center; color: #888888;">OR use a URL directly:</div>
             <input type="url" id="auto-broadcast-img" placeholder="Optional: Image URL" style="width: 100%; padding: 10px;" />
             <input type="url" id="auto-broadcast-vid" placeholder="Optional: Video URL" style="width: 100%; padding: 10px;" />
           </div>
