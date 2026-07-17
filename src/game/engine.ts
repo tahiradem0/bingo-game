@@ -40,6 +40,14 @@ export function stopEngine() {
   console.log('Engine stopped cleanly.');
 }
 
+export function sendSyncToSocket(socket: any) {
+  if (gameState.activeGameId) {
+    socket.emit('game_started', { gameId: gameState.activeGameId });
+  } else if (gameState.waitingGameId && gameState.waitingStartTime) {
+    socket.emit('game_sync', { gameId: gameState.waitingGameId, startTime: gameState.waitingStartTime.toISOString(), serverTime: Date.now() });
+  }
+}
+
 async function runLoop() {
   if (!isEngineRunning) return;
   await engineLoop();

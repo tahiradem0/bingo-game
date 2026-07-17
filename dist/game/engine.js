@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.getEngineDebugState = exports.gameState = void 0;
 exports.startEngine = startEngine;
 exports.stopEngine = stopEngine;
+exports.sendSyncToSocket = sendSyncToSocket;
 exports.getSettings = getSettings;
 exports.invalidateGameCache = invalidateGameCache;
 exports.registerBingoCall = registerBingoCall;
@@ -45,6 +46,14 @@ async function startEngine() {
 function stopEngine() {
     isEngineRunning = false;
     console.log('Engine stopped cleanly.');
+}
+function sendSyncToSocket(socket) {
+    if (exports.gameState.activeGameId) {
+        socket.emit('game_started', { gameId: exports.gameState.activeGameId });
+    }
+    else if (exports.gameState.waitingGameId && exports.gameState.waitingStartTime) {
+        socket.emit('game_sync', { gameId: exports.gameState.waitingGameId, startTime: exports.gameState.waitingStartTime.toISOString(), serverTime: Date.now() });
+    }
 }
 async function runLoop() {
     if (!isEngineRunning)

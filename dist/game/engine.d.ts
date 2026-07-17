@@ -31,6 +31,7 @@ export declare const getEngineDebugState: () => {
 };
 export declare function startEngine(): Promise<void>;
 export declare function stopEngine(): void;
+export declare function sendSyncToSocket(socket: any): void;
 export declare function getSettings(): Promise<any>;
 export declare function invalidateGameCache(): void;
 export declare function registerBingoCall(gameId: string, userId: string, cardId: string, username: string): Promise<{

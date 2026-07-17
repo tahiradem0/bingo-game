@@ -29,7 +29,7 @@ export const io = new SocketIOServer(server, {
   cors: corsOptions
 });
 
-import { startEngine } from './game/engine';
+import { startEngine, sendSyncToSocket } from './game/engine';
 
 app.use(helmet());
 app.use(cors(corsOptions));
@@ -58,6 +58,7 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 // Socket.io connection handling
 io.on('connection', (socket) => {
   console.log('A user connected:', socket.id);
+  sendSyncToSocket(socket);
 
   socket.on('disconnect', () => {
     console.log('User disconnected:', socket.id);

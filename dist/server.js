@@ -87,6 +87,7 @@ app.use((err, req, res, next) => {
 // Socket.io connection handling
 exports.io.on('connection', (socket) => {
     console.log('A user connected:', socket.id);
+    (0, engine_1.sendSyncToSocket)(socket);
     socket.on('disconnect', () => {
         console.log('User disconnected:', socket.id);
     });
