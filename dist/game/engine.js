@@ -218,31 +218,35 @@ async function spawnNewWaitingGame() {
         console.error('Failed to spawn new waiting game:', err);
     }
 }
+let lastLeaderCheckTime = 0;
+let cachedLeaderSettings = null;
 async function engineLoop() {
     try {
-        // Read directly from DB to avoid 60-second cache stale data
-        const leaderSettings = await db_1.prisma.settings.findUnique({ where: { id: 'singleton' } });
-        if (leaderSettings) {
-            const now = new Date();
-            // If we are NOT the leader, check if the leader has died (no heartbeat for 15s)
-            // Production instances claim immediately if free. Dev instances wait an extra 5s to let Prod claim it first.
-            const lockTimeout = isProduction ? 15000 : 20000;
-            const leaderIsDead = !leaderSettings.engineLeaderId || !leaderSettings.engineHeartbeat || (now.getTime() - leaderSettings.engineHeartbeat.getTime() > lockTimeout);
-            if (leaderSettings.engineLeaderId === serverId) {
-                // We are the leader, keep heartbeat alive, but only every 5 seconds to reduce DB load
-                if (!leaderSettings.engineHeartbeat || now.getTime() - leaderSettings.engineHeartbeat.getTime() > 5000) {
+        const now = new Date();
+        // Only check DB for leadership every 5 seconds to drastically reduce latency
+        if (!cachedLeaderSettings || now.getTime() - lastLeaderCheckTime > 5000) {
+            cachedLeaderSettings = await db_1.prisma.settings.findUnique({ where: { id: 'singleton' } });
+            lastLeaderCheckTime = now.getTime();
+            if (cachedLeaderSettings) {
+                const lockTimeout = isProduction ? 15000 : 20000;
+                const leaderIsDead = !cachedLeaderSettings.engineLeaderId || !cachedLeaderSettings.engineHeartbeat || (now.getTime() - cachedLeaderSettings.engineHeartbeat.getTime() > lockTimeout);
+                if (cachedLeaderSettings.engineLeaderId === serverId) {
+                    // We are the leader, keep heartbeat alive
                     await db_1.prisma.settings.update({ where: { id: 'singleton' }, data: { engineHeartbeat: now } });
+                    cachedLeaderSettings.engineHeartbeat = now;
+                }
+                else if (leaderIsDead) {
+                    // Claim leadership
+                    await db_1.prisma.settings.update({ where: { id: 'singleton' }, data: { engineLeaderId: serverId, engineHeartbeat: now } });
+                    cachedLeaderSettings.engineLeaderId = serverId;
+                    cachedLeaderSettings.engineHeartbeat = now;
+                    console.log(`[Leader Election] Server ${serverId} claimed game engine leadership!`);
                 }
             }
-            else if (leaderIsDead) {
-                // Claim leadership
-                await db_1.prisma.settings.update({ where: { id: 'singleton' }, data: { engineLeaderId: serverId, engineHeartbeat: now } });
-                console.log(`[Leader Election] Server ${serverId} claimed game engine leadership!`);
-            }
-            else {
-                // We are not the leader, do absolutely nothing!
-                return;
-            }
+        }
+        if (cachedLeaderSettings?.engineLeaderId !== serverId) {
+            // We are not the leader, do absolutely nothing!
+            return;
         }
         if (!exports.gameState.activeGameId && !exports.gameState.waitingGameId) {
             await syncCacheFromDB();
@@ -328,18 +332,14 @@ async function drawNumber(gameId) {
         return;
     }
     const availableNumbers = Array.from({ length: 75 }, (_, i) => i + 1).filter(n => !freshGame.drawnNumbers.includes(n));
-    const qualifiedCardsCount = await db_1.prisma.card.count({
-        where: { gameId: freshGame.id, isDisqualified: false }
-    });
-    if (availableNumbers.length === 0 || qualifiedCardsCount === 0) {
-        // All 75 numbers drawn OR all players disqualified — end the game and spawn a new one
+    if (availableNumbers.length === 0) {
+        // All 75 numbers drawn — end the game and spawn a new one
         await db_1.prisma.game.update({
             where: { id: freshGame.id },
             data: { status: 'FINISHED', endTime: new Date() }
         });
         exports.gameState.activeGameId = null;
-        const msg = qualifiedCardsCount === 0 ? 'All players disqualified!' : 'No more numbers to draw!';
-        server_1.io.emit('game_ended', { gameId: freshGame.id, message: msg, winners: [], prize: 0 });
+        server_1.io.emit('game_ended', { gameId: freshGame.id, message: 'No more numbers to draw!', winners: [], prize: 0 });
         exports.gameState.isSpawningNewGame = true;
         setTimeout(() => {
             spawnNewWaitingGame().finally(() => { exports.gameState.isSpawningNewGame = false; });
