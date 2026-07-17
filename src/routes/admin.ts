@@ -60,7 +60,7 @@ router.get('/stats', async (req, res) => {
 router.get('/history', async (req, res) => {
   try {
     const games = await prisma.game.findMany({
-      where: { status: 'COMPLETED' as any },
+      where: { status: 'FINISHED' as any },
       orderBy: { createdAt: 'desc' },
       take: 50
     });
