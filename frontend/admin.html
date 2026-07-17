@@ -37,6 +37,13 @@
 
           <h4 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Automated Daily Broadcast</h4>
           <p style="color: #888888; margin-bottom: 10px; font-size: 0.9rem;">Automatically send this message every day at a specific time (Server Time - UTC).</p>
+          
+          <div style="display: grid; gap: 10px; margin-bottom: 15px;">
+            <textarea id="auto-broadcast-msg" rows="3" placeholder="Automated message text..." style="width: 100%; padding: 10px;"></textarea>
+            <input type="url" id="auto-broadcast-img" placeholder="Optional: Image URL" style="width: 100%; padding: 10px;" />
+            <input type="url" id="auto-broadcast-vid" placeholder="Optional: Video URL" style="width: 100%; padding: 10px;" />
+          </div>
+
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
             <label style="color: #ffffff;">Time (HH:MM):</label>
             <input type="time" id="input-auto-time" style="padding: 8px;" />

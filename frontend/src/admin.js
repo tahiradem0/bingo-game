@@ -57,9 +57,9 @@ const init = async () => {
       const val = document.getElementById('input-interval').value;
       const drawVal = document.getElementById('input-draw-interval').value;
       
-      const autoMsg = document.getElementById('broadcast-msg').value;
-      const autoImg = document.getElementById('broadcast-img').value;
-      const autoVid = document.getElementById('broadcast-vid').value;
+      const autoMsg = document.getElementById('auto-broadcast-msg').value;
+      const autoImg = document.getElementById('auto-broadcast-img').value;
+      const autoVid = document.getElementById('auto-broadcast-vid').value;
       const autoTime = document.getElementById('input-auto-time').value;
 
       try {
@@ -114,13 +114,13 @@ const renderStats = (data) => {
     document.getElementById('input-draw-interval').value = data.settings.drawIntervalSec;
   }
   if (data.settings?.autoAdvertMessage !== undefined) {
-    document.getElementById('broadcast-msg').value = data.settings.autoAdvertMessage || '';
+    document.getElementById('auto-broadcast-msg').value = data.settings.autoAdvertMessage || '';
   }
   if (data.settings?.autoAdvertImageUrl !== undefined) {
-    document.getElementById('broadcast-img').value = data.settings.autoAdvertImageUrl || '';
+    document.getElementById('auto-broadcast-img').value = data.settings.autoAdvertImageUrl || '';
   }
   if (data.settings?.autoAdvertVideoUrl !== undefined) {
-    document.getElementById('broadcast-vid').value = data.settings.autoAdvertVideoUrl || '';
+    document.getElementById('auto-broadcast-vid').value = data.settings.autoAdvertVideoUrl || '';
   }
   if (data.settings?.autoAdvertTime !== undefined) {
     document.getElementById('input-auto-time').value = data.settings.autoAdvertTime || '';
