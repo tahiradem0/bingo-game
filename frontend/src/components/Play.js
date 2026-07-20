@@ -382,6 +382,10 @@ const attachEvents = (container) => {
         btnPreview.style.display = 'none';
         const buyRow = document.getElementById('btn-buy-row');
         if (buyRow) buyRow.style.display = 'flex';
+        const btnBuy = document.getElementById('btn-buy');
+        if (btnBuy) {
+          btnBuy.innerText = `✓ Buy #${preview.cardNumber} (10 ETB)`;
+        }
       } catch (e) {
         showToast(e.response?.data?.error || 'Failed to preview card', 'error');
         btnPreview.disabled = false;
@@ -438,7 +442,7 @@ const attachEvents = (container) => {
       } catch (e) {
         showToast(e.response?.data?.error || 'Failed to buy card', 'error');
         btnBuy.disabled = false;
-        btnBuy.innerText = `✓ Accept & Buy`;
+        btnBuy.innerText = `✓ Buy #${numToBuy} (10 ETB)`;
         if (e.response?.status === 400) {
            const takenArray = await getTakenCards();
            takenCardsList = new Set(takenArray);
