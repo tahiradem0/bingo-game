@@ -26,8 +26,11 @@ export const setupBot = (bot: Telegraf) => {
         },
       });
 
-      const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
-
+      // Telegram requires HTTPS for Web Apps. Fallback to MINI_APP_URL if FRONTEND_URL is http
+      let frontendUrl = process.env.FRONTEND_URL || 'https://example.com';
+      if (frontendUrl.startsWith('http://') && process.env.MINI_APP_URL) {
+        frontendUrl = process.env.MINI_APP_URL;
+      }
       await ctx.reply(
         `Welcome to Relax Bingo, ${firstName}! 🎉\n\nYou've received a 10 ETB Welcome Bonus to start playing right away.`,
         {
