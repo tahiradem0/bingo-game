@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { prisma } from './db';
+import { setupBot } from './bot';
 
 dotenv.config({ override: true });
 
@@ -73,17 +74,8 @@ if (!botToken || botToken === 'YOUR_TELEGRAM_BOT_TOKEN_HERE') {
 } else {
   bot = new Telegraf(botToken);
   
-  bot.start((ctx) => {
-    // You'd ideally put your Mini App URL here
-    const webAppUrl = process.env.MINI_APP_URL || 'https://example.com';
-    ctx.reply('Welcome to Relax Bingo! Click the button below to start playing.', {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: 'Play Relax Bingo', web_app: { url: webAppUrl } }]
-        ]
-      }
-    });
-  });
+  // Initialize all bot commands from src/bot/index.ts
+  setupBot(bot);
 
   const launchBot = () => {
     bot!.launch().then(() => {
