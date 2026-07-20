@@ -9,6 +9,11 @@ export const setupBot = (bot: Telegraf) => {
     const lastName = ctx.from.last_name;
 
     try {
+      // Check if user already exists
+      const existingUser = await prisma.user.findUnique({
+        where: { telegramId }
+      });
+
       // Upsert user to ensure they are registered
       const user = await prisma.user.upsert({
         where: { telegramId },
@@ -22,7 +27,6 @@ export const setupBot = (bot: Telegraf) => {
           username,
           firstName,
           lastName,
-          // Welcome bonus is 10.0 by default in Prisma schema
         },
       });
 
@@ -31,8 +35,12 @@ export const setupBot = (bot: Telegraf) => {
       if (frontendUrl.startsWith('http://') && process.env.MINI_APP_URL) {
         frontendUrl = process.env.MINI_APP_URL;
       }
+      const messageText = existingUser 
+        ? `Welcome back to Relax Bingo, ${firstName}! 🎉\n\nClick below to resume your game.`
+        : `Welcome to Relax Bingo, ${firstName}! 🎉\n\nYou've received a 10 ETB Welcome Bonus to start playing right away.`;
+
       await ctx.reply(
-        `Welcome to Relax Bingo, ${firstName}! 🎉\n\nYou've received a 10 ETB Welcome Bonus to start playing right away.`,
+        messageText,
         {
           reply_markup: {
             inline_keyboard: [
