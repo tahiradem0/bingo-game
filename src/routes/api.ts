@@ -31,19 +31,47 @@ class ApiError extends Error {
   }
 }
 
+// Prisma codes raised when the database is slow, the connection pool is full,
+// or a transaction waited too long. They are temporary, not bugs.
+const DB_BUSY_CODES = new Set(['P1001', 'P1002', 'P1017', 'P2024', 'P2028']);
+
+function isDatabaseBusy(error: any): boolean {
+  return DB_BUSY_CODES.has(error?.code);
+}
+
 function sendError(res: express.Response, error: unknown) {
   if (error instanceof ApiError) {
     return res.status(error.status).json({ error: error.message, code: error.code });
   }
-  console.error(error);
+  // Name the route in the log so the failing endpoint is visible on Render.
+  console.error(`[api] ${res.req?.method} ${res.req?.originalUrl} failed:`, error);
+  if (isDatabaseBusy(error)) {
+    res.setHeader('Retry-After', '3');
+    return res.status(503).json({ error: 'Server is busy. Please try again.', code: 'SERVER_BUSY' });
+  }
   return res.status(500).json({ error: 'Internal server error' });
+}
+
+// Retry work that never reached the database because it was unavailable or the
+// pool was full. A purchase that already committed is safe: the retry then sees
+// the card as taken and returns 409 instead of charging twice.
+async function withDbRetry<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error: any) {
+    if (!isDatabaseBusy(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return work();
+  }
 }
 
 async function runSerializable<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       return await prisma.$transaction(work, {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        maxWait: 10000,
+        timeout: 20000
       });
     } catch (error: any) {
       if (error?.code === 'P2034' && attempt < 2) continue;
@@ -57,8 +85,13 @@ async function runSerializable<T>(work: (tx: Prisma.TransactionClient) => Promis
 // and ReadCommitted guarantees later statements see the previous commit (a
 // Serializable snapshot taken before the lock could miss a just-inserted card).
 async function runLocked<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  // maxWait/timeout are raised from the defaults (2 s / 5 s): on a small free
+  // database a query can take 2 s, so the default limits turned a normal card
+  // purchase into a P2028 timeout and a 500 error.
   return prisma.$transaction(work, {
-    isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted
+    isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+    maxWait: 10000,
+    timeout: 20000
   });
 }
 
@@ -332,7 +365,7 @@ router.post('/game/buy-card', async (req, res) => {
     const cardPrice = settings?.cardPrice ?? 10;
     const maxCards = settings?.maxCardsPerGame ?? 2;
 
-    const result = await runLocked(async (tx) => {
+    const result = await withDbRetry(() => runLocked(async (tx) => {
       const game = await tx.game.findFirst({
         where: { status: 'WAITING' },
         orderBy: { createdAt: 'desc' }
@@ -432,7 +465,7 @@ router.post('/game/buy-card', async (req, res) => {
       });
 
       return { card, user: updatedUser, game: updatedGame, isNewPlayer: existingUserCards === 0 };
-    });
+    }));
 
     io.emit('card_purchased', { gameId: result.game.id, cardNumber });
     io.emit('prize_pool_updated', { gameId: result.game.id, prizePool: result.game.prizePool });
