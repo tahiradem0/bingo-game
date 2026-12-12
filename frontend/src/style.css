@@ -1256,3 +1256,73 @@ h2 {
 .txn-note:empty {
   display: none;
 }
+
+/* Rules page — clear, compact cards in Amharic */
+.rules-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px 16px;
+  font-family: 'Noto Sans Ethiopic', system-ui, -apple-system, sans-serif;
+}
+
+.rules-title {
+  margin: 6px 0 2px;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 0.01em;
+}
+
+.rule-card {
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 14px;
+  border-left: 4px solid #4cd964;
+  padding: 11px 13px;
+  color: #111111;
+}
+
+.rule-how { border-left-color: #ffcc00; }
+.rule-ok  { border-left-color: #4cd964; }
+.rule-no  { border-left-color: #ff3b30; }
+.rule-tip { border-left-color: #5ac8fa; }
+
+.rule-card h3 {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #1e7d34;
+  line-height: 1.3;
+}
+
+.rule-how h3 { color: #8a6d00; }
+.rule-no h3  { color: #d92b21; }
+.rule-tip h3 { color: #00739a; }
+
+.rule-card p {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: #333333;
+}
+
+.rule-card ul,
+.rule-card ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rule-card li {
+  font-size: 0.8rem;
+  line-height: 1.7;
+  color: #222222;
+}
+
+.rule-card li + li {
+  margin-top: 2px;
+}
+
+.rule-card b {
+  font-weight: 800;
+}

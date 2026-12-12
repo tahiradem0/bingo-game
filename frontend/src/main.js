@@ -70,36 +70,46 @@ const init = async () => {
 
     // Initialize Rules View
     views.rules.innerHTML = `
-      <div class="glass wallet-card" style="text-align: left;">
-        <h2 style="text-align: center; color: var(--text-dark);">Game Rules</h2>
-        
-        <div style="background: rgba(255, 255, 255, 0.5); padding: 15px; border-radius: 12px; margin-bottom: 15px; border: 2px solid #4cd964;">
-          <h3 style="color: #248a3d; margin-bottom: 10px;">✅ Valid BINGO Conditions</h3>
-          <ul style="color: var(--text-dark); margin-left: 20px; line-height: 1.6; font-weight: 600;">
-            <li>Complete horizontal line (5 numbers)</li>
-            <li>Complete vertical line (5 numbers)</li>
-            <li>Complete diagonal line (5 numbers)</li>
-            <li>All four corners marked</li>
+      <div class="rules-page">
+        <h2 class="rules-title">የጨዋታ ህጎች</h2>
+
+        <div class="rule-card rule-how">
+          <h3>🎯 እንዴት እንደሚጫወቱ</h3>
+          <ol>
+            <li>የካርድ ዋጋ ይክፈዱ።</li>
+            <li>ቁጥሮች ሲጠሩ በካርድዎ ላይ ምልክት ያድርጉ።</li>
+            <li>መስመር ሲሞላ <b>BINGO</b> የሚለውን ቁልፍ ይጫኑ።</li>
+          </ol>
+        </div>
+
+        <div class="rule-card rule-ok">
+          <h3>✅ ትክክለኛ ቢንጎ (BINGO)</h3>
+          <p>ከሚከተሉት አንዱ ሲሟላ ቢንጎ ማለት ይችላሉ፦</p>
+          <ul>
+            <li>አግድም መስመር ሙሉ ሆኖ (5 ቁጥሮች)</li>
+            <li>ቁመት መስመር ሙሉ ሆኖ (5 ቁጥሮች)</li>
+            <li>ሰያፍ መስመር ሙሉ ሆኖ (5 ቁጥሮች)</li>
+            <li>አራቱም ማዕዘኖች ምልክት ሲደረግባቸው</li>
           </ul>
         </div>
 
-        <div style="background: rgba(255, 59, 48, 0.1); padding: 15px; border-radius: 12px; margin-bottom: 15px; border: 2px solid #ff3b30;">
-          <h3 style="color: #ff3b30; margin-bottom: 10px;">⚠️ False BINGO Penalty</h3>
-          <p style="color: var(--text-dark); font-weight: 600; margin-bottom: 10px;">If you call BINGO without completing a valid pattern, you will be penalized:</p>
-          <ul style="color: var(--text-dark); margin-left: 20px; line-height: 1.6; font-weight: 600;">
-            <li>Immediate removal from current game</li>
-            <li>Loss of the card entry fee</li>
-            <li>BINGO button will be disabled for the round</li>
+        <div class="rule-card rule-no">
+          <h3>⚠️ የተሳሳተ ቢንጎ ቅጣት</h3>
+          <p>መስመር ሳይሞላ ቢንጎ ብለው ካሉ፦</p>
+          <ul>
+            <li>ከጨዋታው ወዲያውኑ ይወገዳሉ።</li>
+            <li>የካርዱ ክፍያ ይጠፋል።</li>
+            <li>የቢንጎ ቁልፍ ለዚህ ዙር ይዘጋል።</li>
           </ul>
         </div>
-        
-        <div style="background: rgba(90, 200, 250, 0.2); padding: 15px; border-radius: 12px; border: 2px solid #5ac8fa;">
-          <h3 style="color: #0083b0; margin-bottom: 10px;">✨ Pro Tips to Avoid Penalties</h3>
-          <ul style="color: var(--text-dark); margin-left: 20px; line-height: 1.6; font-weight: 600;">
-            <li>Double-check your pattern before clicking BINGO!</li>
-            <li>Make sure you have exactly 5 numbers in a line.</li>
-            <li>Verify all four corners are marked for corner wins.</li>
-            <li>There's no rush! Take your time to verify.</li>
+
+        <div class="rule-card rule-tip">
+          <h3>💡 ቅጣትን ለማስወገድ ምክሮች</h3>
+          <ul>
+            <li>ቢንጎ ከመጫንዎ በፊት ካርድዎን በደንብ ይመልከቱ።</li>
+            <li>በመስመሩ ላይ በትክክል 5 ቁጥሮች መሆናቸውን ያረጋግጡ።</li>
+            <li>በማዕዘን ለማሸነፍ አራቱም ማዕዘኖች ምልክት መደረጋቸውን ያረጋግጡ።</li>
+            <li>ግጧሪ የለም። በሰከናውነት ያረጋግጡ።</li>
           </ul>
         </div>
       </div>
