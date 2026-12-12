@@ -7,9 +7,12 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 // Give production environments a head start to claim leadership.
 const LEADER_STALE_MS = isProduction ? 15000 : 20000;
-const LOOP_MS = 500;
-const GRACE_MS = 3000;
-const NEW_GAME_DELAY_MS = 4000;
+const LOOP_MS = 250;
+// Kept short so a winner announcement (game_ended broadcast) reaches players
+// immediately after the BINGO/grace window closes.
+const GRACE_MS = 1000;
+// Short so a newly waiting game becomes playable quickly.
+const NEW_GAME_DELAY_MS = 1500;
 
 let isEngineRunning = false;
 let lastEmittedStartTime: string | null = null;

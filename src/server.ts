@@ -1,5 +1,7 @@
 import express from 'express';
 import http from 'http';
+import path from 'path';
+import fs from 'fs';
 import { Server as SocketIOServer } from 'socket.io';
 import { Telegraf } from 'telegraf';
 import cors from 'cors';
@@ -21,13 +23,30 @@ const server = http.createServer(app);
 
 app.set('trust proxy', 1);
 
-const allowedOrigins = [...config.allowedOrigins];
+// ALLOWED_ORIGINS is the explicit allowlist, but the Mini App origin is also
+// derived from MINI_APP_URL/FRONTEND_URL/BACKEND_URL. Those are required for
+// the bot and for payment callbacks anyway, so a deployment that forgot to set
+// ALLOWED_ORIGINS still works instead of failing every browser request.
+const allowedOrigins = new Set<string>();
+const addOrigin = (value: string) => {
+  if (!value) return;
+  try {
+    allowedOrigins.add(new URL(value).origin);
+  } catch {
+    allowedOrigins.add(value);
+  }
+};
+config.allowedOrigins.forEach(addOrigin);
+addOrigin(config.frontendUrl);
+addOrigin(config.miniAppUrl);
+addOrigin(config.backendUrl);
+
 const devOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 const corsOptions: cors.CorsOptions = {
   origin(origin, callback) {
     if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
+    if (allowedOrigins.has(origin)) return callback(null, true);
     if (!config.isProduction && devOrigin.test(origin)) return callback(null, true);
     return callback(new Error('Not allowed by CORS'));
   },
@@ -53,7 +72,30 @@ io.use((socket, next) => {
   next();
 });
 
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    // Telegram Web embeds the Mini App in an iframe; X-Frame-Options would
+    // block it. CSP frame-ancestors below is the equivalent allowlist.
+    frameguard: false,
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://telegram.org'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        mediaSrc: ["'self'", 'blob:', 'https:'],
+        connectSrc: ["'self'", 'https:', 'wss:'],
+        frameAncestors: ["'self'", 'https://web.telegram.org', 'https://*.telegram.org'],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        objectSrc: ["'none'"]
+      }
+    }
+  })
+);
 app.use(compression());
 app.use(cors(corsOptions));
 app.use(
@@ -87,7 +129,6 @@ app.use('/api', apiLimiter);
 app.use(
   [
     '/api/game/buy-card',
-    '/api/game/preview-card',
     '/api/game/bingo',
     '/api/wallet/deposit',
     '/api/wallet/withdraw'
@@ -101,9 +142,30 @@ app.get('/healthz', (_req, res) => {
   res.json({ ok: true, uptime: process.uptime(), timestamp: Date.now() });
 });
 
-app.get('/', (_req, res) => {
-  res.send('Relax Bingo API is running');
-});
+// Serve the built Mini App from the API server when a frontend build is
+// present. This makes single-URL deployments work (the Mini App and the API
+// share an origin), which removes CORS and baked-in API-URL mismatches. If
+// there is no build (backend-only deployment), keep the plain health message.
+const frontendDist = path.resolve(__dirname, '..', 'frontend', 'dist');
+const frontendIndex = path.join(frontendDist, 'index.html');
+const hasFrontendBuild = fs.existsSync(frontendIndex);
+
+if (hasFrontendBuild) {
+  console.log(`Serving Mini App from ${frontendDist}`);
+  app.use(express.static(frontendDist, { index: false, maxAge: '1h' }));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET') return next();
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) return next();
+    const file = req.path === '/admin' ? path.join(frontendDist, 'admin.html') : frontendIndex;
+    res.sendFile(file, (error) => {
+      if (error) next(error);
+    });
+  });
+} else {
+  app.get('/', (_req, res) => {
+    res.send('Relax Bingo API is running');
+  });
+}
 
 // Error handler must be registered last.
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

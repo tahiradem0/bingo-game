@@ -1,4 +1,4 @@
-import { getCurrentGame, getTakenCards, buyCard, callBingo, previewCard, getConfig, getUser } from '../api.js';
+import { getCurrentGame, getTakenCards, buyCard, callBingo, getConfig, getUser } from '../api.js';
 import { socket } from '../socket.js';
 import { showToast, escapeHtml } from '../utils.js';
 import { renderCallerBoard, updateCallerBoard } from './CallerBoard.js';
@@ -11,8 +11,6 @@ let myCards = [];
 let drawnNumbers = new Set();
 let drawnHistory = [];
 let takenCardsList = new Set();
-let selectedCardNumber = null;
-let previewedCard = null;
 let autoMarkEnabled = localStorage.getItem('joybingo_automark') !== 'false';
 let runtimeConfig = { cardPrice: 10, maxCardsPerGame: 2 };
 let playContainer = null;
@@ -133,8 +131,6 @@ export const renderPlay = async (container) => {
     drawnHistory = [...(game.drawnNumbers || [])];
     myCards = game.cards || [];
     takenCardsList = new Set(game.takenCardNumbers || []);
-    selectedCardNumber = null;
-    previewedCard = null;
 
     if (game.serverTime) serverTimeOffset = game.serverTime - Date.now();
 
@@ -223,14 +219,8 @@ const updatePlayUI = (container, game) => {
             </div>
           </div>
 
-          <div style="margin-top: 20px;">
-            <div id="selected-card-text" style="margin-bottom: 15px; font-weight: 800; color: #ffffff; font-size: 1.1rem; text-shadow: 0 2px 4px rgba(0,0,0,0.5);">Selected Card: None</div>
-            <div id="card-preview-area"></div>
-            <button id="btn-preview" class="btn" style="width: 100%; font-size: 1.3rem; letter-spacing: 1px; text-transform: uppercase; padding: 16px; margin-bottom: 8px;" disabled>Preview Card</button>
-            <div id="btn-buy-row" style="display: none;">
-              <button id="btn-buy" class="btn" style="width: 48%; font-size: 1rem; padding: 14px; background: linear-gradient(to bottom, #50e372, #34c759); margin-right: 4%;">✓ Accept & Buy</button>
-              <button id="btn-decline" class="btn" style="width: 48%; font-size: 1rem; padding: 14px; background: linear-gradient(to bottom, #ff6b6b, #ff3b30);">✗ Decline</button>
-            </div>
+          <div style="margin-top: 20px; font-size: 0.9rem; color: var(--text-muted);">
+            Tap an available card number to buy it immediately.
           </div>
         </div>
       `;
@@ -329,92 +319,19 @@ const updateBingoButton = () => {
   if (hint) hint.style.display = hasBingo ? 'none' : 'block';
 };
 
-const selectCard = (cell) => {
-  const num = Number(cell.dataset.num);
-  if (!num || takenCardsList.has(num)) return;
-
-  if (selectedCardNumber) {
-    const oldCell = document.querySelector(`.select-card-cell.selected[data-num="${selectedCardNumber}"]`);
-    if (oldCell) oldCell.classList.remove('selected');
-  }
-
-  selectedCardNumber = num;
-  previewedCard = null;
-  cell.classList.add('selected');
-
-  const selectedText = document.getElementById('selected-card-text');
-  if (selectedText) selectedText.innerText = `Selected Card: #${num}`;
-
-  const previewButton = document.getElementById('btn-preview');
-  if (previewButton) {
-    previewButton.disabled = false;
-    previewButton.innerText = `Preview Card #${num} (optional)`;
-    previewButton.style.display = 'block';
-  }
-
-  // Buy is available immediately; the preview is optional because the server
-  // generates the same deterministic grid either way.
-  const buyRow = document.getElementById('btn-buy-row');
-  if (buyRow) buyRow.style.display = 'flex';
-  const buyButton = document.getElementById('btn-buy');
-  if (buyButton) {
-    buyButton.disabled = false;
-    buyButton.innerText = `✓ Buy #${num} (${runtimeConfig.cardPrice ?? 10} ETB)`;
-  }
-
-  const previewArea = document.getElementById('card-preview-area');
-  if (previewArea) previewArea.innerHTML = '';
-};
-
-const handlePreview = async () => {
-  if (!selectedCardNumber) return;
-  const previewButton = document.getElementById('btn-preview');
-  if (!previewButton) return;
-  previewButton.disabled = true;
-  previewButton.innerText = 'Loading preview...';
+// One-tap buy: tapping an available card number buys it immediately.
+const buyCardNow = async (num) => {
+  if (takenCardsList.has(num)) return;
 
   try {
-    const preview = await previewCard(selectedCardNumber);
-    previewedCard = preview;
-    const previewArea = document.getElementById('card-preview-area');
-    if (previewArea) {
-      previewArea.innerHTML = `
-        <div style="margin: 10px 0; text-align: center; color: var(--accent); font-weight: 700;">Card #${preview.cardNumber} Preview:</div>
-        ${renderBingoCard(preview.gridData, new Set())}
-      `;
-    }
-    previewButton.style.display = 'none';
-    const buyRow = document.getElementById('btn-buy-row');
-    if (buyRow) buyRow.style.display = 'flex';
-    const buyButton = document.getElementById('btn-buy');
-    if (buyButton) buyButton.innerText = `✓ Buy #${preview.cardNumber} (${runtimeConfig.cardPrice ?? 10} ETB)`;
-  } catch (error) {
-    showToast(error?.response?.data?.error || 'Failed to preview card', 'error');
-    previewButton.disabled = false;
-    previewButton.innerText = `Preview Card #${selectedCardNumber}`;
-  }
-};
-
-const handleBuy = async () => {
-  if (!selectedCardNumber) return;
-  const numToBuy = selectedCardNumber;
-  const buyButton = document.getElementById('btn-buy');
-  if (!buyButton || buyButton.disabled) return;
-
-  buyButton.disabled = true;
-  buyButton.innerText = 'Buying...';
-
-  try {
-    const result = await buyCard(numToBuy);
+    const result = await buyCard(num);
     playSound('purchase');
 
     if (result.card) myCards.push(result.card);
-    takenCardsList.add(numToBuy);
+    takenCardsList.add(num);
     if (result.user && cachedGame) cachedGame.user = result.user;
 
-    selectedCardNumber = null;
-    previewedCard = null;
-    showToast(`Card #${numToBuy} purchased successfully!`, 'success');
+    showToast(`Card #${num} purchased successfully!`, 'success');
 
     if (playContainer) {
       if (cachedGame) {
@@ -426,16 +343,13 @@ const handleBuy = async () => {
   } catch (error) {
     const message = error?.response?.data?.error || 'Failed to buy card';
     showToast(message, 'error');
-    buyButton.disabled = false;
-    buyButton.innerText = `✓ Buy #${numToBuy} (${runtimeConfig.cardPrice ?? 10} ETB)`;
 
     if (error?.response?.status === 409) {
-      takenCardsList.add(numToBuy);
+      takenCardsList.add(num);
       if (playContainer) renderPlay(playContainer);
     }
   }
 };
-
 const handleBingo = async () => {
   const button = document.getElementById('btn-bingo');
   if (!button || button.disabled) return;
@@ -468,7 +382,7 @@ const bindStaticEvents = (container) => {
 
     const selectCell = target.closest('.select-card-cell');
     if (selectCell && !selectCell.classList.contains('taken')) {
-      selectCard(selectCell);
+      buyCardNow(Number(selectCell.dataset.num));
       return;
     }
 
@@ -487,26 +401,7 @@ const bindStaticEvents = (container) => {
     const id = target.closest('button')?.id;
     if (!id) return;
 
-    if (id === 'btn-preview') handlePreview();
-    else if (id === 'btn-buy') handleBuy();
-    else if (id === 'btn-decline') {
-      selectedCardNumber = null;
-      previewedCard = null;
-      document.querySelectorAll('.select-card-cell.selected').forEach((cell) => cell.classList.remove('selected'));
-      const selectedText = document.getElementById('selected-card-text');
-      if (selectedText) selectedText.innerText = 'Selected Card: None';
-      const previewArea = document.getElementById('card-preview-area');
-      if (previewArea) previewArea.innerHTML = '';
-      const buyRow = document.getElementById('btn-buy-row');
-      if (buyRow) buyRow.style.display = 'none';
-      const previewButton = document.getElementById('btn-preview');
-      if (previewButton) {
-        previewButton.style.display = 'block';
-        previewButton.disabled = true;
-        previewButton.innerText = 'Preview Card';
-      }
-      showToast('Card selection cleared.', 'info');
-    } else if (id === 'btn-bingo') handleBingo();
+    if (id === 'btn-bingo') handleBingo();
     else if (id === 'btn-disqualified') {
       myCards = [];
       if (cachedGame) cachedGame.cards = [];
@@ -598,15 +493,6 @@ socket.on('card_purchased', (data) => {
       cell.classList.add('taken');
       cell.innerText = 'X';
     }
-    if (selectedCardNumber === data.cardNumber) {
-      selectedCardNumber = null;
-      const selectedText = document.getElementById('selected-card-text');
-      if (selectedText) selectedText.innerText = 'Selected Card: None';
-      const buyRow = document.getElementById('btn-buy-row');
-      if (buyRow) buyRow.style.display = 'none';
-      const previewButton = document.getElementById('btn-preview');
-      if (previewButton) previewButton.disabled = true;
-    }
   }
 });
 
@@ -666,8 +552,6 @@ socket.on('new_game_waiting', (data) => {
   drawnNumbers = new Set();
   drawnHistory = [];
   takenCardsList = new Set();
-  selectedCardNumber = null;
-  previewedCard = null;
   timeStuckOnZero = 0;
   currentTargetTime = data?.startTime ? new Date(data.startTime).getTime() : 0;
   if (data?.serverTime) serverTimeOffset = data.serverTime - Date.now();

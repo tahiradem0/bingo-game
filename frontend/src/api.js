@@ -1,20 +1,20 @@
 import axios from 'axios';
 
-const tg = window.Telegram?.WebApp;
-const telegramId = tg?.initDataUnsafe?.user?.id?.toString() || '123456789';
-const telegramInitData = tg?.initData || '';
+// Read Telegram state at request time: the WebApp object can populate initData
+// slightly after the module is evaluated, and stale capture caused 401s.
+const getTelegramWebApp = () => window.Telegram?.WebApp;
+const getTelegramId = () => getTelegramWebApp()?.initDataUnsafe?.user?.id?.toString() || '123456789';
+const getInitData = () => getTelegramWebApp()?.initData || '';
 
 const BACKEND_URL =
   import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:3000' : window.location.origin);
 const API_BASE_URL = `${BACKEND_URL}/api`;
 
+export const getApiBaseUrl = () => API_BASE_URL;
+
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 20000,
-  headers: {
-    'x-telegram-id': telegramId,
-    'x-telegram-init-data': telegramInitData
-  }
+  timeout: 20000
 });
 
 let sessionPromise = null;
@@ -23,7 +23,8 @@ let sessionPromise = null;
 // app authenticated after initData becomes older than the server's max age.
 const ensureSession = () => {
   if (sessionStorage.getItem('AUTH_TOKEN')) return Promise.resolve();
-  if (!telegramInitData) return Promise.resolve();
+  const initData = getInitData();
+  if (!initData) return Promise.resolve();
   if (!sessionPromise) {
     sessionPromise = axios
       .post(
@@ -31,8 +32,8 @@ const ensureSession = () => {
         {},
         {
           headers: {
-            'x-telegram-id': telegramId,
-            'x-telegram-init-data': telegramInitData
+            'x-telegram-id': getTelegramId(),
+            'x-telegram-init-data': initData
           },
           timeout: 15000
         }
@@ -54,6 +55,8 @@ api.interceptors.request.use(async (config) => {
   if (authToken) config.headers['x-session-token'] = authToken;
   const adminToken = sessionStorage.getItem('ADMIN_TOKEN');
   if (adminToken) config.headers['x-admin-token'] = adminToken;
+  config.headers['x-telegram-id'] = getTelegramId();
+  config.headers['x-telegram-init-data'] = getInitData();
   return config;
 });
 
@@ -103,7 +106,7 @@ export const syncUser = async () => {
   // Only send fields we actually have. Sending placeholder values would
   // overwrite a real profile when the request is authenticated by a session
   // token (which has no Telegram profile attached).
-  const tgUser = tg?.initDataUnsafe?.user;
+  const tgUser = getTelegramWebApp()?.initDataUnsafe?.user;
   const userData = {};
   if (tgUser?.username) userData.username = tgUser.username;
   if (tgUser?.first_name) userData.firstName = tgUser.first_name;
@@ -141,11 +144,6 @@ export const buyCard = async (cardNumber) => {
 
 export const callBingo = async () => {
   const { data } = await api.post('/game/bingo');
-  return data;
-};
-
-export const previewCard = async (cardNumber) => {
-  const { data } = await api.post('/game/preview-card', { cardNumber });
   return data;
 };
 

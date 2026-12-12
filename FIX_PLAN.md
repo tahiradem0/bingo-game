@@ -10,13 +10,18 @@ Phases 0–3 and the core of Phase 4 are implemented in this repository:
 - Backend: signed Telegram identity + session tokens, mock-deposit lockout, raw-body Chapa webhook
   verification, atomic purchases/withdrawals, per-game BINGO grace state, atomic draw SQL, delta
   socket broadcasts, payout queue, admin session tokens, full settings validation, indexes.
-- Frontend: deterministic preview = purchase, server-driven price/limits, BINGO gated by a local
-  win check, one-tap buy with optional preview, single delegated event handlers, reconnect/resync,
+- Frontend: one-tap card buying (the preview/review step was removed), server-driven price/limits,
+  BINGO gated by a local win check, single delegated event handlers, reconnect/resync,
   dynamic deposit/withdraw forms, pending-withdrawal UI, dismissible celebration, admin payout queue.
 - Hardening extras: gzip compression, stricter limiter on money mutations, escaped player names in
-  the UI, atomic false-BINGO claims, settlement guarded by `ACTIVE → FINISHED`, a 3-second
+  the UI, atomic false-BINGO claims, settlement guarded by `ACTIVE → FINISHED`, a 1-second
   final-number BINGO window so the 75th draw cannot discard a valid call, secure post-payment
   return URLs, and grace-state restore if a settlement transaction fails so no winner is lost.
+- Latency tuning: the engine tick is 250 ms, the BINGO grace window is 1 s (so the winner
+  announcement is immediate), and the next waiting game starts after a 1.5 s delay. The backend
+  also serves `frontend/dist` when present, so the Mini App and the API share one origin and the
+  frontend loads from the same host (assets are cached for 1 h). The preview/review endpoint and
+  UI were removed; tapping a card number buys it in one tap.
 - Payouts: the queue shows the **net** amount to send (gross minus fee) plus gross/fee details, and
   approve/reject pushes a live `payout_updated` socket event to the affected player (reject refreshes
   the refunded balance).
@@ -242,7 +247,7 @@ Each phase is independently shippable and testable.
 - [x] P1-2 BINGO gated by local check
 - [x] P1-4 dynamic price/limits/fees in UI + full admin settings
 - [x] P1-8 pending withdrawal UI + wallet status
-- [x] P1-9 one-tap buy (preview is optional)
+- [x] P1-9 one-tap buy (no preview step)
 - [x] P1-6 deposit return/auto-verify
 - [x] P1-5 dismissible celebration
 - [x] P1-10 reconnect/resync
@@ -310,7 +315,7 @@ model Card {
 | Webhook delivered twice / replayed | Credit once |
 | Webhook with tampered amount | Rejected |
 | False BINGO twice in one round | First disqualifies + fines; second returns 409 cleanly |
-| Preview then buy | Identical 25 cells |
+| Tap a card number | Card bought in one tap; grid matches purchase |
 | BINGO with no line | Button disabled |
 | Withdraw with phone | PENDING record with phone; admin sees it; balance held once |
 | Two engines / restart mid-game | No duplicate draws; clients resync |
@@ -341,3 +346,25 @@ model Card {
    spoofable. Use a strong `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET`.
 5. **Deployment:** Single backend instance assumed for in-memory BINGO grace. Leader election still
    prevents duplicate draws if a second instance is started, but BINGO calls should reach the leader.
+
+---
+
+## 9. Troubleshooting: "Failed to connect to server" in the Mini App
+
+That screen means the frontend's request to the API failed (network, CORS, wrong URL, or the API is
+down) — it is not a game-engine bug.
+
+1. Check the API is reachable: `GET https://<api-host>/healthz` should return `{"ok":true,...}`.
+2. Open devtools inside the Telegram Desktop Mini App and check the failing request URL. The app now
+   shows the API base URL and the server's error message on the failure screen.
+3. `VITE_API_URL` is baked in at **build** time. If the API host or tunnel URL changed, rebuild the
+   frontend (`cd frontend && npm run build`) and redeploy it.
+4. If the frontend and API use different origins, the API must allow the frontend origin. Set
+   `ALLOWED_ORIGINS`, or `FRONTEND_URL`/`MINI_APP_URL` (the server derives allowed origins from
+   them).
+5. Simplest deployment: let the backend serve the built frontend. Build the frontend, run the
+   backend, point `MINI_APP_URL` at the **backend** URL, and leave `VITE_API_URL` empty. The backend
+   serves `frontend/dist` and `/api` from one origin.
+6. After pulling, run the schema migration (`npx prisma migrate deploy`, or `npx prisma db push` if
+   the database was created that way). The payout columns are new.
+7. Telegram requires an HTTPS `web_app` URL; `http://` or `localhost` will not open inside Telegram.

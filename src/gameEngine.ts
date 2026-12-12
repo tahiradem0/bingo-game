@@ -1,8 +1,9 @@
 // Bingo card generation and validation.
 //
 // Cards are generated deterministically from a seed so that the card a player
-// previews is exactly the card they buy. In production the seed is the game id
-// plus the card number, which nobody can predict before the round is created.
+// The grid a card purchase is exactly the card bought: in production the seed
+// is the game id plus the card number, which nobody can predict before the
+// round is created.
 
 function xmur3(seed: string): () => number {
   let h = 1779033703 ^ seed.length;
@@ -73,7 +74,7 @@ export function generateCardGrid(seed?: string): number[][] {
   return grid;
 }
 
-/** The grid a player previews and buys for a given game + card number. */
+/** The grid a card purchase creates for a given game + card number. */
 export function generateCardGridFor(gameId: string, cardNumber: number): number[][] {
   return generateCardGrid(`${gameId}:${cardNumber}`);
 }

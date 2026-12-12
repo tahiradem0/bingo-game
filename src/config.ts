@@ -62,8 +62,16 @@ export function validateConfig() {
   if (!config.miniAppUrl && !config.frontendUrl) {
     warnings.push('MINI_APP_URL/FRONTEND_URL are not set: the bot cannot open the Mini App.');
   }
-  if (config.isProduction && config.allowedOrigins.length === 0) {
-    warnings.push('ALLOWED_ORIGINS is empty in production: all cross-origin browser requests will be rejected.');
+  if (
+    config.isProduction &&
+    config.allowedOrigins.length === 0 &&
+    !config.frontendUrl &&
+    !config.miniAppUrl &&
+    !config.backendUrl
+  ) {
+    warnings.push(
+      'No ALLOWED_ORIGINS/FRONTEND_URL/MINI_APP_URL/BACKEND_URL is set: cross-origin browser requests will be rejected.'
+    );
   }
 
   for (const warning of warnings) console.warn(`[config] ${warning}`);

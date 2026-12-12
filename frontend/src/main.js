@@ -1,7 +1,7 @@
 import './style.css';
-import { syncUser, verifyDeposit } from './api.js';
+import { syncUser, verifyDeposit, errorMessage, getApiBaseUrl } from './api.js';
 import { socket, refreshSocketAuth } from './socket.js';
-import { showToast } from './utils.js';
+import { showToast, escapeHtml } from './utils.js';
 import { renderNavigation } from './components/Navigation.js';
 import { renderPlay } from './components/Play.js';
 import { renderWallet } from './components/Wallet.js';
@@ -120,10 +120,17 @@ const init = async () => {
 
   } catch (error) {
     console.error('Initialization error:', error);
+    const detail = errorMessage(error, 'The game server did not respond.');
     app.innerHTML = `
-      <div style="text-align:center; margin-top:50px;">
+      <div style="text-align:center; margin-top:40px; padding: 0 20px;">
         <h2>Failed to connect to server.</h2>
-        <p>The database might be waking up from sleep mode.</p>
+        <p style="margin-top: 12px; color: #ffb3ad; font-weight: 600;">${escapeHtml(detail)}</p>
+        <p style="margin-top: 12px; font-size: 0.9rem; color: var(--text-muted);">
+          If the server is starting up, wait a few seconds and tap retry.
+        </p>
+        <p style="margin-top: 12px; font-size: 0.7rem; color: var(--text-muted); opacity: 0.7; word-break: break-all;">
+          ${escapeHtml(getApiBaseUrl())}
+        </p>
         <button class="btn" onclick="window.location.reload()" style="margin-top: 20px;">Retry Connection</button>
       </div>
     `;

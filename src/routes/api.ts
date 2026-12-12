@@ -67,7 +67,6 @@ const protectedRoutes = [
   '/user/transactions',
   '/user/sync',
   '/game/buy-card',
-  '/game/preview-card',
   '/game/bingo',
   '/wallet/deposit',
   '/wallet/verify',
@@ -317,33 +316,6 @@ router.get('/game/current/cards', optionalTelegramAuth, async (_req, res) => {
 router.get('/game/debug-engine', async (_req, res) => {
   if (config.isProduction) return res.status(404).json({ error: 'Not found' });
   res.json(getEngineDebugState());
-});
-
-router.post('/game/preview-card', async (req, res) => {
-  try {
-    const cardNumber = Number(req.body?.cardNumber);
-    if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > 400) {
-      return res.status(400).json({ error: 'Card number must be between 1 and 400.' });
-    }
-
-    const game = await prisma.game.findFirst({
-      where: { status: 'WAITING' },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, startTime: true }
-    });
-    if (!game) return res.status(400).json({ error: 'No game is currently open for buying cards.' });
-    if (game.startTime && game.startTime.getTime() <= Date.now()) {
-      return res.status(400).json({ error: 'This round has already started.' });
-    }
-
-    res.json({
-      cardNumber,
-      gridData: generateCardGridFor(game.id, cardNumber),
-      gameId: game.id
-    });
-  } catch (error) {
-    sendError(res, error);
-  }
 });
 
 router.post('/game/buy-card', async (req, res) => {
