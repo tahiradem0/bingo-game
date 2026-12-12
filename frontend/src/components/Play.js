@@ -21,6 +21,8 @@ let localTimerInterval = null;
 let currentTargetTime = 0;
 let serverTimeOffset = 0;
 let timeStuckOnZero = 0;
+let autoBingoPending = false;
+let lastAutoBingoCount = -1;
 
 export const renderBingoCard = (cardData, drawnSet, isWinnerDisplay = false) => {
   const letters = ['B', 'I', 'N', 'G', 'O'];
@@ -244,9 +246,9 @@ const updatePlayUI = (container, game) => {
     }
 
     if (myCards.length > 0) {
-      ui += `<div style="text-align: center; margin: 15px 0 5px; font-weight: bold; color: var(--accent);">Your Cards:</div>`;
+      ui += `<div style="text-align: center; margin: 12px 0 5px; font-weight: 600; font-size: 0.9rem; color: var(--accent);">Your Cards:</div>`;
       ui += myCards
-        .map((card, index) => `<div class="card-container"><div style="text-align: center; color: var(--accent); font-weight: bold; margin-bottom: 5px;">Cartel ${String.fromCharCode(65 + index)}</div>${renderBingoCard(card.gridData, drawnNumbers)}</div>`)
+        .map((card, index) => `<div class="card-container"><div style="text-align: center; color: var(--accent); font-weight: 600; font-size: 0.85rem; margin-bottom: 4px;">Cartel ${String.fromCharCode(65 + index)}</div>${renderBingoCard(card.gridData, drawnNumbers)}</div>`)
         .join('');
     }
   } else if (game.status === 'ACTIVE') {
@@ -267,17 +269,16 @@ const updatePlayUI = (container, game) => {
         </div>
       `;
     } else {
-      ui += `<div style="text-align: center; margin: 5px 0; font-weight: bold; color: var(--accent);">Your Cards:</div>`;
+      ui += `<div style="text-align: center; margin: 5px 0; font-weight: 600; font-size: 0.9rem; color: var(--accent);">Your Cards:</div>`;
       ui += myCards
-        .map((card, index) => `<div class="card-container"><div style="text-align: center; color: var(--accent); font-weight: bold; margin-bottom: 5px;">Cartel ${String.fromCharCode(65 + index)}</div>${renderBingoCard(card.gridData, autoMarkEnabled ? drawnNumbers : new Set())}</div>`)
+        .map((card, index) => `<div class="card-container"><div style="text-align: center; color: var(--accent); font-weight: 600; font-size: 0.85rem; margin-bottom: 4px;">Cartel ${String.fromCharCode(65 + index)}</div>${renderBingoCard(card.gridData, autoMarkEnabled ? drawnNumbers : new Set())}</div>`)
         .join('');
 
       const allDisqualified = myCards.every((card) => card.isDisqualified);
       if (allDisqualified) {
         ui += `<button id="btn-disqualified" class="btn" style="margin-top: 5px; background: #ff3b30; box-shadow: 0 4px 0 #cc2922;">DISQUALIFIED (Skip)</button>`;
       } else {
-        ui += `<button id="btn-bingo" class="btn" style="margin-top: 15px; width: 100%; font-size: 1.5rem; letter-spacing: 2px; background: #ff3b30; box-shadow: 0 8px 0 #cc2922; border-color: #ff9500;" disabled>BINGO!</button>`;
-        ui += `<div id="bingo-hint" style="text-align: center; color: var(--text-muted); font-size: 0.85rem; margin-top: 8px;">Complete a line to enable BINGO.</div>`;
+        ui += `<div style="text-align: center; color: var(--text-muted); font-size: 0.8rem; margin-top: 8px;">The win is claimed for you automatically.</div>`;
       }
     }
     ui += `</div></div>`;
@@ -286,7 +287,7 @@ const updatePlayUI = (container, game) => {
   container.innerHTML = ui;
   bindStaticEvents(container);
   attachSoundToggleEvent();
-  updateBingoButton();
+  autoCallBingo();
 };
 
 const checkBingoOnCard = (grid) => {
@@ -316,16 +317,26 @@ const checkBingoOnCard = (grid) => {
   return drawn.has(grid[0][0]) && drawn.has(grid[0][4]) && drawn.has(grid[4][0]) && drawn.has(grid[4][4]);
 };
 
-const updateBingoButton = () => {
-  const button = document.getElementById('btn-bingo');
-  if (!button) return;
-  const hint = document.getElementById('bingo-hint');
-
+// No BINGO button: claim the win automatically. The server still validates
+// the card, so a wrong claim is rejected. After a rejected claim, wait for the
+// next drawn number before trying again.
+const autoCallBingo = async () => {
+  if (autoBingoPending) return;
   const hasBingo = myCards.some((card) => !card.isDisqualified && checkBingoOnCard(card.gridData));
-  button.disabled = !hasBingo;
-  button.style.opacity = hasBingo ? '1' : '0.45';
-  button.style.cursor = hasBingo ? 'pointer' : 'not-allowed';
-  if (hint) hint.style.display = hasBingo ? 'none' : 'block';
+  if (!hasBingo) return;
+  if (drawnNumbers.size === lastAutoBingoCount) return;
+
+  lastAutoBingoCount = drawnNumbers.size;
+  autoBingoPending = true;
+  try {
+    showToast('BINGO! Checking your card...', 'success');
+    await callBingo();
+  } catch (error) {
+    const message = error?.response?.data?.error || 'Your card is not a valid BINGO yet.';
+    showToast(message, 'error');
+  } finally {
+    autoBingoPending = false;
+  }
 };
 
 // One-tap buy: tapping an available card number buys it immediately.
@@ -359,30 +370,6 @@ const buyCardNow = async (num) => {
     }
   }
 };
-const handleBingo = async () => {
-  const button = document.getElementById('btn-bingo');
-  if (!button || button.disabled) return;
-
-  button.disabled = true;
-  button.innerText = 'Checking...';
-
-  try {
-    await callBingo();
-    button.innerText = 'Validating ties...';
-    button.style.background = '#ffcc00';
-    button.style.boxShadow = '0 4px 0 #cc9900';
-    button.style.color = '#000';
-  } catch (error) {
-    const message = error?.response?.data?.error || 'Invalid BINGO call';
-    showToast(message, 'error');
-    button.disabled = false;
-    button.innerText = 'BINGO!';
-    if (error?.response?.data?.code === 'FALSE_BINGO' && playContainer) {
-      renderPlay(playContainer);
-    }
-  }
-};
-
 const bindStaticEvents = (container) => {
   // Single delegated click handler per render (replaces hundreds of listeners).
   container.onclick = (event) => {
@@ -400,7 +387,7 @@ const bindStaticEvents = (container) => {
       const num = Number(bingoCell.dataset.num);
       if (drawnNumbers.has(num)) {
         bingoCell.classList.toggle('marked');
-        updateBingoButton();
+        autoCallBingo();
       } else {
         showToast('That number has not been drawn yet!', 'warning');
       }
@@ -410,8 +397,7 @@ const bindStaticEvents = (container) => {
     const id = target.closest('button')?.id;
     if (!id) return;
 
-    if (id === 'btn-bingo') handleBingo();
-    else if (id === 'btn-disqualified') {
+    if (id === 'btn-disqualified') {
       myCards = [];
       if (cachedGame) cachedGame.cards = [];
       showToast('Skipping the rest of this game...', 'info');
@@ -431,7 +417,7 @@ const bindStaticEvents = (container) => {
         const num = Number(cell.dataset.num);
         cell.classList.toggle('marked', autoMarkEnabled && drawnNumbers.has(num));
       });
-      updateBingoButton();
+      autoCallBingo();
     }
   };
 };
@@ -531,7 +517,7 @@ socket.on('number_drawn', (data) => {
     });
   }
 
-  updateBingoButton();
+  autoCallBingo();
 });
 
 socket.on('game_ended', async (data) => {
@@ -562,6 +548,8 @@ socket.on('new_game_waiting', (data) => {
   drawnHistory = [];
   takenCardsList = new Set();
   timeStuckOnZero = 0;
+  lastAutoBingoCount = -1;
+  autoBingoPending = false;
   currentTargetTime = data?.startTime ? new Date(data.startTime).getTime() : 0;
   if (data?.serverTime) serverTimeOffset = data.serverTime - Date.now();
 
