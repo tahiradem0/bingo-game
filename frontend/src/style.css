@@ -121,11 +121,13 @@ h2 {
   bottom: 0;
   left: 0;
   width: 100%;
-  height: 70px;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(15px);
-  -webkit-backdrop-filter: blur(15px);
-  border-top: 2px solid rgba(255, 255, 255, 0.1);
+  height: 72px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(6, 26, 46, 0.92), rgba(3, 15, 28, 0.98));
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
   display: flex;
   justify-content: space-around;
   align-items: center;
@@ -133,25 +135,64 @@ h2 {
 }
 
 .nav-item {
-  color: rgba(255, 255, 255, 0.5);
+  position: relative;
+  flex: 1;
+  max-width: 88px;
+  color: rgba(255, 255, 255, 0.55);
   text-decoration: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  font-size: 0.75rem;
-  font-weight: 600;
-  transition: color 0.3s;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 4px 5px;
+  border-radius: 14px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.3px;
   cursor: pointer;
+  transition: color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+
+.nav-item .nav-icon {
+  font-size: 1.35rem;
+  line-height: 1;
+  margin: 0;
+  width: 34px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: grayscale(0.35);
+  transition: transform 0.2s, filter 0.2s;
 }
 
 .nav-item.active {
   color: var(--accent);
-  transform: scale(1.1);
+  background: linear-gradient(180deg, rgba(52, 199, 89, 0.28), rgba(52, 199, 89, 0.08));
+  box-shadow: inset 0 0 0 1px rgba(76, 217, 100, 0.45), 0 4px 14px rgba(52, 199, 89, 0.25);
 }
 
-.nav-icon {
-  font-size: 1.5rem;
-  margin-bottom: 4px;
+.nav-item.active::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 20px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(255, 204, 0, 0.9);
+}
+
+.nav-item.active .nav-icon {
+  filter: none;
+  transform: translateY(-1px) scale(1.12);
+}
+
+.nav-item:active .nav-icon {
+  transform: scale(0.92);
 }
 
 /* Theme Toggle Button */
