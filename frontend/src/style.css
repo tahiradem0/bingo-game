@@ -847,9 +847,9 @@ h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  margin-bottom: 15px;
-  height: 60px;
+  gap: 8px;
+  margin-bottom: 8px;
+  height: 44px;
 }
 
 .ball-history-item {
@@ -865,11 +865,11 @@ h2 {
 }
 
 /* Size based on recency */
-.ball-history-item.recent-0 { width: 50px; height: 50px; font-size: 1.2rem; transform: scale(1.1); z-index: 5; border: 3px solid #fff; }
-.ball-history-item.recent-1 { width: 40px; height: 40px; font-size: 1rem; opacity: 0.9; z-index: 4; border: 2px solid rgba(255,255,255,0.8); }
-.ball-history-item.recent-2 { width: 35px; height: 35px; font-size: 0.9rem; opacity: 0.7; z-index: 3; border: 2px solid rgba(255,255,255,0.6); }
-.ball-history-item.recent-3 { width: 30px; height: 30px; font-size: 0.8rem; opacity: 0.5; z-index: 2; border: 1px solid rgba(255,255,255,0.4); }
-.ball-history-item.recent-4 { width: 25px; height: 25px; font-size: 0.7rem; opacity: 0.3; z-index: 1; border: 1px solid rgba(255,255,255,0.2); }
+.ball-history-item.recent-0 { width: 38px; height: 38px; font-size: 1rem; z-index: 5; border: 2px solid #fff; }
+.ball-history-item.recent-1 { width: 32px; height: 32px; font-size: 0.88rem; opacity: 0.9; z-index: 4; border: 2px solid rgba(255,255,255,0.7); }
+.ball-history-item.recent-2 { width: 27px; height: 27px; font-size: 0.78rem; opacity: 0.65; z-index: 3; border: 1px solid rgba(255,255,255,0.5); }
+.ball-history-item.recent-3 { width: 23px; height: 23px; font-size: 0.7rem; opacity: 0.45; z-index: 2; border: 1px solid rgba(255,255,255,0.35); }
+.ball-history-item.recent-4 { width: 20px; height: 20px; font-size: 0.62rem; opacity: 0.3; z-index: 1; border: 1px solid rgba(255,255,255,0.2); }
 
 .ball-col-0 { background: radial-gradient(circle at 30% 30%, #ff6b6b, var(--color-b)); }
 .ball-col-1 { background: radial-gradient(circle at 30% 30%, #ffb347, var(--color-i)); }
@@ -1016,19 +1016,43 @@ h2 {
   border-radius: 4px;
 }
 
+/* My cards stack: both cards fit on one screen, no crop */
+.my-cards-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.my-cards-stack .card-container {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0;
+}
+
 /* Adjust bingo card for the new space */
 .right-panel .bingo-card {
-  border-width: 4px; 
+  width: 100%;
+  max-width: 195px;
+  margin: 0;
+  border-width: 3px;
+  border-radius: 12px;
+  box-shadow: 0 0 12px rgba(255, 204, 0, 0.35), 0 4px 12px rgba(0,0,0,0.45);
 }
 .right-panel .bingo-header span { 
-  font-size: 1rem; 
-  padding: 5px 0;
+  font-size: 0.8rem; 
+  padding: 3px 0;
 }
 .right-panel .bingo-cell { 
-  font-size: 1rem; 
+  font-size: 0.85rem; 
+  border-radius: 5px;
 }
 .right-panel .bingo-cell.marked {
   transform: scale(0.92);
+  border-width: 1.5px;
+  border-radius: 8px;
 }
 
 .right-panel .btn {

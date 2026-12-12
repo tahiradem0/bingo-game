@@ -246,10 +246,11 @@ const updatePlayUI = (container, game) => {
     }
 
     if (myCards.length > 0) {
-      ui += `<div style="text-align: center; margin: 12px 0 5px; font-weight: 600; font-size: 0.9rem; color: var(--accent);">Your Cards:</div>`;
+      ui += `<div class="my-cards-stack">`;
       ui += myCards
-        .map((card, index) => `<div class="card-container"><div style="text-align: center; color: var(--accent); font-weight: 600; font-size: 0.85rem; margin-bottom: 4px;">Cartel ${String.fromCharCode(65 + index)}</div>${renderBingoCard(card.gridData, drawnNumbers)}</div>`)
+        .map((card) => `<div class="card-container">${renderBingoCard(card.gridData, drawnNumbers)}</div>`)
         .join('');
+      ui += `</div>`;
     }
   } else if (game.status === 'ACTIVE') {
     ui += renderBallHistory();
@@ -269,16 +270,13 @@ const updatePlayUI = (container, game) => {
         </div>
       `;
     } else {
-      ui += `<div style="text-align: center; margin: 5px 0; font-weight: 600; font-size: 0.9rem; color: var(--accent);">Your Cards:</div>`;
       ui += myCards
-        .map((card, index) => `<div class="card-container"><div style="text-align: center; color: var(--accent); font-weight: 600; font-size: 0.85rem; margin-bottom: 4px;">Cartel ${String.fromCharCode(65 + index)}</div>${renderBingoCard(card.gridData, autoMarkEnabled ? drawnNumbers : new Set())}</div>`)
+        .map((card) => `<div class="card-container">${renderBingoCard(card.gridData, autoMarkEnabled ? drawnNumbers : new Set())}</div>`)
         .join('');
 
       const allDisqualified = myCards.every((card) => card.isDisqualified);
       if (allDisqualified) {
         ui += `<button id="btn-disqualified" class="btn" style="margin-top: 5px; background: #ff3b30; box-shadow: 0 4px 0 #cc2922;">DISQUALIFIED (Skip)</button>`;
-      } else {
-        ui += `<div style="text-align: center; color: var(--text-muted); font-size: 0.8rem; margin-top: 8px;">The win is claimed for you automatically.</div>`;
       }
     }
     ui += `</div></div>`;
