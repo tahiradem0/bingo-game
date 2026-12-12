@@ -13,6 +13,7 @@ import { prisma } from './db';
 import { setupBot } from './bot';
 import { config, validateConfig } from './config';
 import { startEngine, sendSyncToSocket, stopEngine } from './game/engine';
+import { ensureSchema } from './schemaSync';
 import { verifySession } from './session';
 import apiRouter from './routes/api';
 import adminRouter from './routes/admin';
@@ -236,8 +237,17 @@ const shutdown = async (signal: string) => {
 process.once('SIGINT', () => shutdown('SIGINT'));
 process.once('SIGTERM', () => shutdown('SIGTERM'));
 
-server.listen(config.port, () => {
+server.listen(config.port, async () => {
   console.log(`Server is running on port ${config.port}`);
+
+  // The deployed database can be older than prisma/schema.prisma. Add the
+  // missing columns before the engine or a request tries to use them.
+  try {
+    await ensureSchema();
+  } catch (error) {
+    console.error('[schema] could not update database columns:', error);
+  }
+
   startEngine();
 
   // Render's Free plan spins a web service down after 15 minutes without
