@@ -187,10 +187,24 @@ h2 {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  padding: 12px;
+  overflow-y: auto;
+  box-sizing: border-box;
   color: white;
   text-align: center;
   animation: fadeIn 0.5s ease-out;
+}
+
+.celebration-panel {
+  width: 100%;
+  max-width: 320px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
 }
 
 .rocket {
@@ -200,22 +214,99 @@ h2 {
 }
 
 .celebration-title {
-  font-size: 3.5rem;
+  font-size: 1.6rem;
+  line-height: 1.2;
   font-weight: 900;
   color: #ffcc00;
-  text-shadow: 0 4px 15px rgba(255, 204, 0, 0.8);
-  margin-bottom: 20px;
-  animation: pulse 1s infinite alternate;
+  text-shadow: 0 2px 10px rgba(255, 204, 0, 0.7);
+  margin-bottom: 2px;
+  animation: pulse 1.2s infinite alternate;
 }
 
-.celebration-box {
+.celebration-last-ball {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+}
+
+.celebration-last-ball .recent-ball {
+  width: 34px;
+  height: 34px;
+  font-size: 0.95rem;
+  margin: 0;
+}
+
+.celebration-card {
+  width: 100%;
+  max-width: 270px;
+}
+
+.celebration-card .bingo-card {
+  margin-bottom: 0;
+}
+
+.celebration-card .winner-card-display {
+  transform: none;
+  margin: 0;
+}
+
+.celebration-card .bingo-header span {
+  font-size: 1rem;
+  padding: 4px 0;
+}
+
+.celebration-card .bingo-cell {
+  font-size: 0.95rem;
+}
+
+.celebration-panel .matched-numbers-bar {
+  font-size: 0.8rem;
+  letter-spacing: 1px;
+  padding: 4px 12px;
+  margin-top: 0;
+}
+
+.celebration-prize {
+  width: 100%;
+  max-width: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   background: linear-gradient(135deg, #34c759, #248a3d);
-  padding: 30px;
-  border-radius: 24px;
-  border: 4px solid #ffcc00;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-  margin: 10px;
-  animation: popIn 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  border: 3px solid #ffcc00;
+  border-radius: 14px;
+  padding: 8px 14px;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+  animation: popIn 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.celebration-prize .prize-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #eaffea;
+}
+
+.celebration-prize .prize-amount {
+  font-size: 1.6rem;
+  line-height: 1.1;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 2px 6px rgba(0,0,0,0.45);
+}
+
+.celebration-split {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #ffcc00;
+}
+
+.celebration-continue {
+  width: 100%;
+  max-width: 260px;
+  margin-top: 2px;
 }
 
 @keyframes flyUp {

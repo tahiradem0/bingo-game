@@ -598,9 +598,7 @@ const showWinnerCelebration = (data, isMe) => {
 
   const netPrize = parseFloat(data.prize || 0).toFixed(2);
   const isSplit = data.winners && data.winners.length > 1;
-  const splitMessage = isSplit
-    ? `<div style="color: #ffcc00; font-size: 1.2rem; font-weight: bold; margin-bottom: 10px;">(Split pot with other winners!)</div>`
-    : '';
+  const splitMessage = isSplit ? `<div class="celebration-split">Split pot with other winners</div>` : '';
 
   let titleText = '';
   if (!data.winners || data.winners.length === 0) titleText = `❌ ${data.message || 'Game Ended!'} ❌`;
@@ -627,19 +625,22 @@ const showWinnerCelebration = (data, isMe) => {
   }
 
   overlay.innerHTML = `
-    <div class="celebration-title" style="font-size: 2.5rem; margin-top: 20px;">${titleText}</div>
-    ${data.lastDrawnNumber ? `<div class="recent-ball" style="margin: 5px; width: 50px; height: 50px; font-size: 1.2rem;">${data.lastDrawnNumber}</div>` : ''}
-    ${winnerCardHtml}
-    ${matchedNumbersHtml}
-    ${
-      data.winners && data.winners.length > 0
-        ? `<div class="celebration-box" style="padding: 15px; margin-top: 15px;">
-             ${splitMessage}
-             <div style="font-size: 2rem; font-weight: 900; color: #fff; text-shadow: 0 4px 10px rgba(0,0,0,0.5);">${netPrize} ETB</div>
-           </div>`
-        : ''
-    }
-    <button id="btn-close-celebration" class="btn" style="margin-top: 15px; width: 70%;">Continue</button>
+    <div class="celebration-panel">
+      <div class="celebration-title">${titleText}</div>
+      ${data.lastDrawnNumber ? `<div class="celebration-last-ball"><span>Last ball</span><span class="recent-ball">${data.lastDrawnNumber}</span></div>` : ''}
+      ${winnerCardHtml ? `<div class="celebration-card">${winnerCardHtml}</div>` : ''}
+      ${matchedNumbersHtml}
+      ${
+        data.winners && data.winners.length > 0
+          ? `<div class="celebration-prize">
+               <span class="prize-label">${isMe ? 'You won' : 'Prize'}</span>
+               <span class="prize-amount">${netPrize} ETB</span>
+               ${splitMessage}
+             </div>`
+          : ''
+      }
+      <button id="btn-close-celebration" class="btn celebration-continue">Continue</button>
+    </div>
   `;
 
   document.body.appendChild(overlay);
