@@ -11,6 +11,36 @@ import api, {
 import { showToast } from './utils.js';
 
 let controlsBound = false;
+let liveTimer = null;
+let refreshing = false;
+
+// Live dashboard: pull fresh numbers every few seconds, but never while the
+// page is hidden or while a previous refresh is still running.
+const refreshDashboard = async () => {
+  if (refreshing) return;
+  if (document.getElementById('app')?.style.display === 'none') return;
+  if (document.hidden) return;
+  refreshing = true;
+  try {
+    const stats = await getAdminStats();
+    renderStats(stats);
+    await Promise.allSettled([fetchHistory(), fetchPayouts()]);
+  } catch {
+    // Keep the last good numbers on screen.
+  } finally {
+    refreshing = false;
+  }
+};
+
+const startLive = () => {
+  stopLive();
+  liveTimer = setInterval(refreshDashboard, 8000);
+};
+
+const stopLive = () => {
+  if (liveTimer) clearInterval(liveTimer);
+  liveTimer = null;
+};
 
 const escapeHtml = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -22,6 +52,7 @@ const escapeHtml = (value) =>
   })[char]);
 
 const showLogin = (message) => {
+  stopLive();
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
   const passwordInput = document.getElementById('input-admin-secret');
@@ -50,6 +81,7 @@ const attemptLogin = async (password) => {
     fetchHistory();
     fetchPayouts();
     if (!controlsBound) bindControls();
+    startLive();
   } catch (loginError) {
     adminLogout();
     showLogin(errorMessage(loginError, 'Invalid admin password.'));
@@ -202,41 +234,49 @@ const fetchHistory = async () => {
 };
 
 const fetchPayouts = async () => {
-  const tbody = document.getElementById('payouts-table-body');
-  if (!tbody) return;
+  const list = document.getElementById('payouts-list');
+  if (!list) return;
 
   try {
     const payouts = await getAdminPayouts('PENDING');
-    if (payouts.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" style="padding: 10px; text-align: center; color: #888;">No pending withdrawals.</td></tr>';
+    if (!payouts || payouts.length === 0) {
+      list.innerHTML = '<div class="payout-empty">No pending withdrawals.</div>';
       return;
     }
 
-    tbody.innerHTML = payouts.map((payout) => {
+    list.innerHTML = payouts.map((payout) => {
       const user = payout.user || {};
-      const name = user.username ? `@${user.username}` : [user.firstName, user.lastName].filter(Boolean).join(' ') || user.telegramId;
+      const name =
+        (user.username ? `@${user.username}` : [user.firstName, user.lastName].filter(Boolean).join(' ')) ||
+        user.telegramId ||
+        'Player';
+      const net = Number(payout.netAmount ?? payout.amount).toFixed(2);
+      const gross = Number(payout.amount).toFixed(2);
+      const fee = Number(payout.fee || 0).toFixed(2);
       return `
-        <tr style="border-bottom: 1px solid #222;" data-payout-id="${escapeHtml(payout.id)}">
-          <td style="padding: 10px;">${escapeHtml(name)}</td>
-          <td style="padding: 10px; color: #4ade80; font-weight: bold;">
-            ${Number(payout.netAmount ?? payout.amount).toFixed(2)} ETB
-            <div style="font-size: 0.75rem; color: #888;">gross ${Number(payout.amount).toFixed(2)} · fee ${Number(payout.fee || 0).toFixed(2)}</div>
-          </td>
-          <td style="padding: 10px;">${escapeHtml(payout.payoutPhone || '-')}</td>
-          <td style="padding: 10px;">${escapeHtml(payout.payoutName || '-')}</td>
-          <td style="padding: 10px; font-size: 0.85rem;">${new Date(payout.createdAt).toLocaleString()}</td>
-          <td style="padding: 10px;">
-            <button class="btn btn-approve" style="width: auto; padding: 6px 10px; background: #2e9e4f; font-size: 0.8rem;">Mark paid</button>
-            <button class="btn btn-reject" style="width: auto; padding: 6px 10px; background: #a33; font-size: 0.8rem;">Reject</button>
-          </td>
-        </tr>
+        <div class="payout-card" data-payout-id="${escapeHtml(payout.id)}">
+          <div class="payout-top">
+            <span class="payout-user">${escapeHtml(name)}</span>
+            <span class="payout-amount">${net} ETB</span>
+          </div>
+          <div class="payout-meta">
+            <span>Phone: <b>${escapeHtml(payout.payoutPhone || '-')}</b></span>
+            <span>Name: <b>${escapeHtml(payout.payoutName || '-')}</b></span>
+            <span>${new Date(payout.createdAt).toLocaleString()}</span>
+          </div>
+          <div class="payout-fee">Gross ${gross} ETB · Fee ${fee} ETB</div>
+          <div class="payout-actions">
+            <button class="btn btn-paid">Mark paid</button>
+            <button class="btn btn-reject">Reject</button>
+          </div>
+        </div>
       `;
     }).join('');
 
-    tbody.querySelectorAll('.btn-approve').forEach((button) => {
+    list.querySelectorAll('.btn-paid').forEach((button) => {
       button.addEventListener('click', async () => {
-        const row = button.closest('tr');
-        const id = row?.getAttribute('data-payout-id');
+        const card = button.closest('.payout-card');
+        const id = card?.getAttribute('data-payout-id');
         if (!id) return;
         if (!confirm('Confirm that you have sent the NET amount to this Telebirr number.')) return;
         button.disabled = true;
@@ -251,10 +291,10 @@ const fetchPayouts = async () => {
       });
     });
 
-    tbody.querySelectorAll('.btn-reject').forEach((button) => {
+    list.querySelectorAll('.btn-reject').forEach((button) => {
       button.addEventListener('click', async () => {
-        const row = button.closest('tr');
-        const id = row?.getAttribute('data-payout-id');
+        const card = button.closest('.payout-card');
+        const id = card?.getAttribute('data-payout-id');
         if (!id) return;
         if (!confirm('Reject this withdrawal and return the funds to the user?')) return;
         button.disabled = true;
@@ -269,11 +309,16 @@ const fetchPayouts = async () => {
       });
     });
   } catch (error) {
-    tbody.innerHTML = `<tr><td colspan="6" style="padding: 10px; text-align: center; color: #ff6666;">${escapeHtml(errorMessage(error, 'Failed to load payouts.'))}</td></tr>`;
+    list.innerHTML = `<div class="payout-empty payout-error">${escapeHtml(errorMessage(error, 'Failed to load payouts.'))}</div>`;
   }
 };
 
 const init = async () => {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshDashboard();
+  });
+  window.addEventListener('focus', refreshDashboard);
+
   // Show the API address, so a wrong build setting is easy to see.
   const apiLabel = document.getElementById('login-api');
   if (apiLabel) apiLabel.textContent = `API: ${getApiBaseUrl()}`;
@@ -303,6 +348,7 @@ const init = async () => {
       fetchHistory();
       fetchPayouts();
       if (!controlsBound) bindControls();
+      startLive();
     } catch {
       adminLogout();
       showLogin();
@@ -315,7 +361,10 @@ const renderStats = (data) => {
   if (!container) return;
 
   container.innerHTML = `
-    <h3>Platform Statistics</h3>
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;">
+      <h3 style="margin: 0;">Platform Statistics</h3>
+      <span class="live-tag">● Live · ${new Date().toLocaleTimeString()}</span>
+    </div>
     <div class="stat-grid">
       <div class="stat-card">
         <div class="stat-value">${data.totalUsers}</div>
@@ -339,7 +388,10 @@ const renderStats = (data) => {
   const settings = data.settings || {};
   const setValue = (id, value) => {
     const input = document.getElementById(id);
-    if (input && value !== undefined && value !== null) input.value = value;
+    if (!input || value === undefined || value === null) return;
+    // Do not overwrite a field while the admin is typing in it.
+    if (document.activeElement === input) return;
+    input.value = value;
   };
 
   setValue('input-interval', settings.gameIntervalSec);
