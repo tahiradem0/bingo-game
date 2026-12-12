@@ -199,6 +199,11 @@ const updatePlayUI = (container, game) => {
     }
     const countdownUI = `<div class="countdown" id="countdown-timer" style="font-size: 2.5rem; color: #ffcc00; margin: 10px 0 15px 0; font-weight: 900; text-shadow: 0 0 10px rgba(255, 204, 0, 0.8), 0 4px 0 rgba(0,0,0,0.3); font-variant-numeric: tabular-nums;">${initialTimer}</div>`;
 
+    // Taken numbers are removed from the grid, not shown as black cells.
+    const availableNumbers = Array.from({ length: 400 }, (_, i) => i + 1).filter(
+      (num) => !takenCardsList.has(num)
+    );
+
     if (myCards.length < maxCards) {
       ui += `
         <div style="background: linear-gradient(145deg, #16213e, #0f3460); border: 2px solid #4a69bd; box-shadow: 0 15px 35px rgba(0,0,0,0.5), inset 0 0 25px rgba(74, 105, 189, 0.3); border-radius: 24px; overflow: hidden; padding: 25px 10px; margin: 0 -10px; text-align: center;">
@@ -216,11 +221,11 @@ const updatePlayUI = (container, game) => {
 
           <div style="background: rgba(0,0,0,0.3); border-radius: 12px; padding: 10px 5px; border: 1px solid rgba(255,255,255,0.1);">
             <div class="card-selection-grid">
-              ${Array.from({ length: 400 }, (_, i) => i + 1).map((num) => {
-                const isTaken = takenCardsList.has(num);
-                return `<div class="select-card-cell ${isTaken ? 'taken' : 'available'}" data-num="${num}">${isTaken ? 'X' : num}</div>`;
-              }).join('')}
+              ${availableNumbers
+                .map((num) => `<div class="select-card-cell available" data-num="${num}">${num}</div>`)
+                .join('')}
             </div>
+            ${availableNumbers.length === 0 ? '<div style="padding: 12px; color: var(--text-muted);">All cards are taken for this game.</div>' : ''}
           </div>
 
           <div style="margin-top: 20px; font-size: 0.9rem; color: var(--text-muted);">
