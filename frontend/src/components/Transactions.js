@@ -14,31 +14,33 @@ export const renderDeposit = async (container) => {
   }
 
   container.innerHTML = `
-    <h1>Deposit</h1>
-    <div class="glass wallet-card" style="text-align: left;">
-      <p style="margin-bottom: 20px; color: var(--text-muted);">Add funds to your account via Telebirr or Chapa.</p>
+    <div class="txn-page">
+      <h1 class="txn-title">Deposit</h1>
+      <p class="txn-sub">Add funds with Telebirr or Chapa.</p>
 
-      ${
-        pendingTx
-          ? `<div style="background: rgba(255,165,0,0.2); border: 1px solid orange; padding: 15px; border-radius: 12px; margin-bottom: 20px; text-align: center;">
-               <p style="color: orange; font-weight: bold; margin-bottom: 10px;">You have a pending deposit.</p>
-               <button id="btn-verify-pending" class="btn" style="background: orange; width: 100%;">Verify Payment Now</button>
-             </div>`
-          : ''
-      }
+      <div class="txn-card">
+        ${
+          pendingTx
+            ? `<div class="txn-banner warn">
+                 <span>Payment pending</span>
+                 <button id="btn-verify-pending" class="txn-banner-btn">Verify</button>
+               </div>`
+            : ''
+        }
 
-      <div class="input-group">
-        <label>Amount (ETB)</label>
-        <input type="number" id="dep-amount" class="input-field" placeholder="100" min="10" inputmode="numeric">
+        <label class="txn-field">
+          <span>Amount (ETB)</span>
+          <input type="number" id="dep-amount" placeholder="100" min="10" inputmode="numeric">
+        </label>
+
+        <label class="txn-field">
+          <span>Phone number</span>
+          <input type="tel" id="dep-phone" placeholder="+251 911 234 567" inputmode="tel">
+        </label>
+
+        <button id="btn-deposit" class="btn">Proceed to Pay</button>
+        <p class="txn-note">Minimum 10 ETB. You will open the secure Chapa checkout.</p>
       </div>
-
-      <div class="input-group">
-        <label>Phone Number</label>
-        <input type="tel" id="dep-phone" class="input-field" placeholder="+251 911 234 567" inputmode="tel">
-      </div>
-
-      <button id="btn-deposit" class="btn">Proceed to Pay</button>
-      <p style="margin-top: 12px; font-size: 0.8rem; color: var(--text-muted);">Minimum deposit: 10 ETB. You will be redirected to the secure Chapa checkout.</p>
     </div>
   `;
 
@@ -46,7 +48,7 @@ export const renderDeposit = async (container) => {
     document.getElementById('btn-verify-pending')?.addEventListener('click', async (event) => {
       const button = event.currentTarget;
       button.disabled = true;
-      button.innerText = 'Verifying...';
+      button.innerText = '...';
       try {
         const result = await verifyDeposit(pendingTx);
         if (result.success) {
@@ -62,7 +64,7 @@ export const renderDeposit = async (container) => {
       } catch (error) {
         showToast(errorMessage(error, 'Payment has not completed yet.'), 'error');
         button.disabled = false;
-        button.innerText = 'Verify Payment Now';
+        button.innerText = 'Verify';
       }
     });
   }
@@ -76,7 +78,7 @@ export const renderDeposit = async (container) => {
     if (!phoneNumber) return showToast('Please enter your phone number.', 'error');
 
     button.disabled = true;
-    button.innerText = 'Processing...';
+    button.innerText = 'Opening payment...';
 
     try {
       const result = await deposit(amount, phoneNumber);
@@ -84,7 +86,7 @@ export const renderDeposit = async (container) => {
         if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
         if (window.Telegram?.WebApp?.openLink) {
           window.Telegram.WebApp.openLink(result.checkoutUrl);
-          showToast('After paying, return to Telegram and tap "Verify Payment Now".', 'info');
+          showToast('After paying, come back and tap Verify.', 'info');
         } else {
           window.location.href = result.checkoutUrl;
         }
@@ -107,55 +109,75 @@ export const renderWithdraw = async (container) => {
   let user = null;
   let withdrawals = [];
 
-  try {
-    [config, user, withdrawals] = await Promise.all([getConfig(), getUser(), getWithdrawals()]);
-  } catch {
-    // Render with defaults; the server is still the source of truth.
-  }
+  // One failing call must not hide the balance or the form.
+  const [configRes, userRes, withdrawalsRes] = await Promise.allSettled([
+    getConfig(),
+    getUser(),
+    getWithdrawals()
+  ]);
+  if (configRes.status === 'fulfilled' && configRes.value) config = { ...config, ...configRes.value };
+  if (userRes.status === 'fulfilled') user = userRes.value;
+  if (withdrawalsRes.status === 'fulfilled' && Array.isArray(withdrawalsRes.value)) withdrawals = withdrawalsRes.value;
 
-  const available = user ? user.depositBalance + user.winningBalance : 0;
+  const available = user ? Number(user.depositBalance || 0) + Number(user.winningBalance || 0) : 0;
   const pending = withdrawals.filter((item) => item.status === 'PENDING');
+  const fee = Number(config.withdrawalFee || 0);
+  const min = Number(config.minWithdrawal || 0);
+  const minGames = config.minGamesPlayed ?? 5;
+  // If the balance call failed, keep the form open: the server checks the balance.
+  const canWithdraw = pending.length === 0 && (!user || available >= min);
 
   container.innerHTML = `
-    <h1>Withdraw</h1>
-    <div class="glass wallet-card" style="text-align: left;">
-      <p style="margin-bottom: 15px; color: var(--text-muted);">
-        Withdraw to Telebirr. Minimum ${formatMoney(config.minWithdrawal)} ETB, fee ${formatMoney(config.withdrawalFee)} ETB,
-        and at least ${config.minGamesPlayed} finished games.
-      </p>
+    <div class="txn-page">
+      <h1 class="txn-title">Withdraw</h1>
+      <p class="txn-sub">Cash out to Telebirr.</p>
 
-      <div class="balance-row" style="margin-bottom: 15px;">
-        <span>Withdrawable</span>
-        <strong>${formatMoney(available)} ETB</strong>
+      <div class="txn-card">
+        <div class="txn-balance">
+          <span>Available</span>
+          <strong>${formatMoney(available)} ETB</strong>
+        </div>
+
+        <div class="txn-chips">
+          <span>Min ${formatMoney(min)}</span>
+          <span>Fee ${formatMoney(fee)}</span>
+          <span>${minGames} games</span>
+        </div>
+
+        ${
+          pending.length > 0
+            ? `<div class="txn-banner warn">
+                 <span>${formatMoney(pending[0].amount)} ETB pending approval</span>
+               </div>`
+            : ''
+        }
+        ${
+          !user
+            ? `<div class="txn-banner info">Balance did not load. Pull down to refresh.</div>`
+            : available < min && pending.length === 0
+              ? `<div class="txn-banner info">You need at least ${formatMoney(min)} ETB to withdraw.</div>`
+              : ''
+        }
+
+        <label class="txn-field">
+          <span>Amount (ETB)</span>
+          <input type="number" id="wd-amount" placeholder="${formatMoney(min)}" min="${min}" inputmode="numeric">
+        </label>
+
+        <label class="txn-field">
+          <span>Telebirr phone</span>
+          <input type="tel" id="wd-phone" placeholder="+251 911 234 567" inputmode="tel">
+        </label>
+
+        <label class="txn-field">
+          <span>Account holder name</span>
+          <input type="text" id="wd-name" placeholder="Name on the Telebirr account">
+        </label>
+
+        <div id="wd-summary" class="txn-note"></div>
+        <button id="btn-withdraw" class="btn" ${canWithdraw ? '' : 'disabled'}>Request Withdrawal</button>
+        <p class="txn-note">Your request stays pending until an admin sends the Telebirr transfer.</p>
       </div>
-
-      ${
-        pending.length > 0
-          ? `<div style="background: rgba(255,165,0,0.15); border: 1px solid orange; padding: 12px; border-radius: 12px; margin-bottom: 15px;">
-               <strong style="color: orange;">Pending request</strong>
-               <div style="font-size: 0.9rem; margin-top: 5px;">${formatMoney(pending[0].amount)} ETB — waiting for admin approval</div>
-             </div>`
-          : ''
-      }
-
-      <div class="input-group">
-        <label>Amount (ETB)</label>
-        <input type="number" id="wd-amount" class="input-field" placeholder="${formatMoney(config.minWithdrawal)}" min="${config.minWithdrawal}" inputmode="numeric">
-      </div>
-
-      <div class="input-group">
-        <label>Telebirr Phone</label>
-        <input type="tel" id="wd-phone" class="input-field" placeholder="+251 911 234 567" inputmode="tel">
-      </div>
-
-      <div class="input-group">
-        <label>Account Holder Name</label>
-        <input type="text" id="wd-name" class="input-field" placeholder="Full name on the Telebirr account">
-      </div>
-
-      <div id="wd-summary" style="margin-bottom: 15px; font-size: 0.9rem; color: var(--text-muted);"></div>
-      <button id="btn-withdraw" class="btn" ${pending.length > 0 ? 'disabled' : ''}>Request Withdrawal</button>
-      <p style="margin-top: 12px; font-size: 0.8rem; color: var(--text-muted);">Your request is held as pending until an admin confirms the Telebirr transfer.</p>
     </div>
   `;
 
@@ -168,8 +190,8 @@ export const renderWithdraw = async (container) => {
       summary.textContent = '';
       return;
     }
-    const net = Math.max(0, amount - config.withdrawalFee);
-    summary.textContent = `You will receive ${formatMoney(net)} ETB after the ${formatMoney(config.withdrawalFee)} ETB fee.`;
+    const net = Math.max(0, amount - fee);
+    summary.textContent = `You will receive ${formatMoney(net)} ETB after the ${formatMoney(fee)} ETB fee.`;
   };
 
   amountInput?.addEventListener('input', updateSummary);
@@ -180,21 +202,21 @@ export const renderWithdraw = async (container) => {
     const phoneNumber = document.getElementById('wd-phone').value.trim();
     const fullName = document.getElementById('wd-name').value.trim();
 
-    if (!amount || amount < config.minWithdrawal) {
-      return showToast(`Minimum withdrawal is ${formatMoney(config.minWithdrawal)} ETB.`, 'error');
+    if (!amount || amount < min) {
+      return showToast(`Minimum withdrawal is ${formatMoney(min)} ETB.`, 'error');
     }
     if (amount > available) return showToast('Insufficient withdrawable funds.', 'error');
-    if (amount <= config.withdrawalFee) return showToast('Amount must be greater than the fee.', 'error');
+    if (amount <= fee) return showToast('Amount must be greater than the fee.', 'error');
     if (!phoneNumber) return showToast('Please enter your Telebirr phone number.', 'error');
     if (!fullName) return showToast('Please enter the account holder name.', 'error');
 
     button.disabled = true;
-    button.innerText = 'Submitting...';
+    button.innerText = 'Sending...';
 
     try {
       const result = await withdraw(amount, phoneNumber, fullName);
       showToast(
-        `Withdrawal request submitted. You will receive ${formatMoney(result.finalAmount)} ETB after approval.`,
+        `Request sent. You will receive ${formatMoney(result.finalAmount)} ETB after approval.`,
         'success'
       );
       setTimeout(() => renderWithdraw(container), 800);
