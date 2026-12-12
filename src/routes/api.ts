@@ -265,20 +265,22 @@ router.get('/game/current', optionalTelegramAuth, async (req, res) => {
       });
     }
 
-    let user = requester ? await findUserByTelegramId(requester.telegramId) : null;
-    let cards: any[] = [];
-    let takenCardNumbers: number[] = [];
+    const user = requester ? await findUserByTelegramId(requester.telegramId) : null;
 
-    if (user) {
-      cards = await prisma.card.findMany({ where: { gameId: game.id, userId: user.id } });
-    }
-    if (game.status === 'WAITING') {
-      const taken = await prisma.card.findMany({
-        where: { gameId: game.id },
-        select: { cardNumber: true }
-      });
-      takenCardNumbers = taken.map((card) => card.cardNumber);
-    }
+    // The cards and the taken-card list are independent; fetch them together
+    // so the endpoint makes one round of queries, not two.
+    const [cards, taken] = await Promise.all([
+      user
+        ? prisma.card.findMany({ where: { gameId: game.id, userId: user.id } })
+        : Promise.resolve([] as any[]),
+      game.status === 'WAITING'
+        ? prisma.card.findMany({
+            where: { gameId: game.id },
+            select: { cardNumber: true }
+          })
+        : Promise.resolve([] as { cardNumber: number }[])
+    ]);
+    const takenCardNumbers = taken.map((card) => card.cardNumber);
 
     res.json({
       ...game,

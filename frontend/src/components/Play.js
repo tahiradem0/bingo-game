@@ -107,10 +107,12 @@ export const renderPlay = async (container) => {
   }
 
   try {
-    const [game, config] = await Promise.all([getCurrentGame(), getConfig()]);
+    const game = await getCurrentGame();
     if (token !== renderToken) return;
 
-    runtimeConfig = config;
+    // /game/current already returns the public settings, so skip the extra
+    // /config request (and its CORS round trip) on load.
+    runtimeConfig = game.settings || (await getConfig());
     cachedGame = game;
 
     if (game.status === 'NONE') {
@@ -135,7 +137,9 @@ export const renderPlay = async (container) => {
     if (game.serverTime) serverTimeOffset = game.serverTime - Date.now();
 
     if (game.status === 'WAITING') {
-      if (takenCardsList.size === 0) {
+      // Older servers did not include takenCardNumbers; only then ask for them.
+      // An empty array is valid (no cards taken) and must not trigger a request.
+      if (!Array.isArray(game.takenCardNumbers)) {
         try {
           const taken = await getTakenCards();
           takenCardsList = new Set(taken);

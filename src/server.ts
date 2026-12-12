@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'http';
+import https from 'https';
 import path from 'path';
 import fs from 'fs';
 import { Server as SocketIOServer } from 'socket.io';
@@ -50,7 +51,11 @@ const corsOptions: cors.CorsOptions = {
     if (!config.isProduction && devOrigin.test(origin)) return callback(null, true);
     return callback(new Error('Not allowed by CORS'));
   },
-  credentials: false
+  credentials: false,
+  // Browsers repeat the preflight for every request when no max-age is set.
+  // The frontend and the API are on different hosts, so caching the preflight
+  // removes one full round trip from each later call.
+  maxAge: 86400
 };
 
 export const io = new SocketIOServer(server, {
@@ -234,4 +239,19 @@ process.once('SIGTERM', () => shutdown('SIGTERM'));
 server.listen(config.port, () => {
   console.log(`Server is running on port ${config.port}`);
   startEngine();
+
+  // Render's Free plan spins a web service down after 15 minutes without
+  // inbound traffic. UptimeRobot sends those requests from outside; this
+  // self-check keeps the process awake after its first request even if the
+  // external monitor is paused, misconfigured, or over its plan limit.
+  const selfUrl = (process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
+  if (/^https:\/\//.test(selfUrl)) {
+    const check = () => {
+      const request = https.get(`${selfUrl}/healthz`, { timeout: 15000 }, (response) => response.resume());
+      request.on('timeout', () => request.destroy());
+      request.on('error', (error) => console.warn('[keep-alive] self-check failed:', error.message));
+    };
+    setInterval(check, 10 * 60 * 1000).unref();
+    console.log(`Self keep-alive enabled for ${selfUrl} (every 10 min)`);
+  }
 });
