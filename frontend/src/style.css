@@ -514,6 +514,19 @@ h2 {
   cursor: not-allowed;
 }
 
+/* Card locked on tap, before the server answer arrives */
+.select-card-cell.taken.pending {
+  background: rgba(255, 204, 0, 0.35);
+  color: rgba(255, 255, 255, 0.9);
+  border-color: rgba(255, 204, 0, 0.9);
+  animation: pendingPulse 0.8s ease-in-out infinite;
+}
+
+@keyframes pendingPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
 .bingo-cell.free {
   background: var(--accent);
   color: #fff;

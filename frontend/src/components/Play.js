@@ -182,7 +182,7 @@ const updatePlayUI = (container, game) => {
     <div class="controls-row">
       <div class="toggle-container" id="toggle-automark">
         <input type="checkbox" id="automark-cb" ${autoMarkEnabled ? 'checked' : ''} style="accent-color: var(--primary);">
-        <label for="automark-cb">Auto Mode</label>
+        <label for="automark-cb">Auto Mode <b id="automark-state" style="color: ${autoMarkEnabled ? '#4cd964' : '#ff3b30'};">${autoMarkEnabled ? 'ON' : 'OFF'}</b></label>
       </div>
       ${renderSoundToggle()}
     </div>
@@ -270,8 +270,10 @@ const updatePlayUI = (container, game) => {
         </div>
       `;
     } else {
+      // Always draw the marks for numbers that are already called, so a
+      // re-render keeps the card in sync with the caller board.
       ui += myCards
-        .map((card) => `<div class="card-container">${renderBingoCard(card.gridData, autoMarkEnabled ? drawnNumbers : new Set())}</div>`)
+        .map((card) => `<div class="card-container">${renderBingoCard(card.gridData, drawnNumbers)}</div>`)
         .join('');
 
       const allDisqualified = myCards.every((card) => card.isDisqualified);
@@ -338,8 +340,24 @@ const autoCallBingo = async () => {
 };
 
 // One-tap buy: tapping an available card number buys it immediately.
+// The card is locked on screen at once, so the tap feels instant. If the
+// server rejects the buy, the cell becomes available again.
+const pendingBuys = new Set();
 const buyCardNow = async (num) => {
-  if (takenCardsList.has(num)) return;
+  if (takenCardsList.has(num) || pendingBuys.has(num)) return;
+  pendingBuys.add(num);
+
+  const cell = document.querySelector(`.select-card-cell[data-num="${num}"]`);
+  const oldClass = cell ? cell.className : '';
+
+  // Optimistic lock: mark it taken now, both for this user and (through the
+  // card_purchased broadcast) for every other user.
+  takenCardsList.add(num);
+  if (cell) {
+    cell.classList.remove('available', 'selected');
+    cell.classList.add('taken', 'pending');
+    cell.innerText = 'X';
+  }
 
   try {
     const result = await buyCard(num);
@@ -363,9 +381,19 @@ const buyCardNow = async (num) => {
     showToast(message, 'error');
 
     if (error?.response?.status === 409) {
+      // Another player got it first: keep it taken.
       takenCardsList.add(num);
       if (playContainer) renderPlay(playContainer);
+    } else {
+      // The buy failed: give the card back on screen.
+      takenCardsList.delete(num);
+      if (cell) {
+        cell.className = oldClass;
+        cell.innerText = num;
+      }
     }
+  } finally {
+    pendingBuys.delete(num);
   }
 };
 const bindStaticEvents = (container) => {
@@ -373,6 +401,17 @@ const bindStaticEvents = (container) => {
   container.onclick = (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+
+    // The whole Auto Mode pill is a tap target, not only the small box.
+    const autoToggle = target.closest('#toggle-automark');
+    if (autoToggle && target.id !== 'automark-cb' && !target.closest('label')) {
+      const cb = autoToggle.querySelector('#automark-cb');
+      if (cb) {
+        cb.checked = !cb.checked;
+        cb.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
 
     const selectCell = target.closest('.select-card-cell');
     if (selectCell && !selectCell.classList.contains('taken')) {
@@ -410,11 +449,21 @@ const bindStaticEvents = (container) => {
       autoMarkEnabled = target.checked;
       localStorage.setItem('joybingo_automark', String(autoMarkEnabled));
 
+      const stateEl = document.getElementById('automark-state');
+      if (stateEl) {
+        stateEl.textContent = autoMarkEnabled ? 'ON' : 'OFF';
+        stateEl.style.color = autoMarkEnabled ? '#4cd964' : '#ff3b30';
+      }
+
       // Update marks in place instead of re-rendering the whole page.
-      container.querySelectorAll('.bingo-cell:not(.free)').forEach((cell) => {
-        const num = Number(cell.dataset.num);
-        cell.classList.toggle('marked', autoMarkEnabled && drawnNumbers.has(num));
-      });
+      // Turning Auto Mode on marks every called number. Turning it off keeps
+      // the marks that are already there, so the card never goes blank.
+      if (autoMarkEnabled) {
+        container.querySelectorAll('.bingo-cell:not(.free)').forEach((cell) => {
+          const num = Number(cell.dataset.num);
+          cell.classList.toggle('marked', drawnNumbers.has(num));
+        });
+      }
       autoCallBingo();
     }
   };

@@ -5,7 +5,8 @@ import api, {
   getAdminPayouts,
   approvePayout,
   rejectPayout,
-  errorMessage
+  errorMessage,
+  getApiBaseUrl
 } from './api.js';
 import { showToast } from './utils.js';
 
@@ -23,6 +24,8 @@ const escapeHtml = (value) =>
 const showLogin = (message) => {
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
+  const passwordInput = document.getElementById('input-admin-secret');
+  if (passwordInput) passwordInput.value = '';
   if (message) {
     const error = document.getElementById('login-error');
     error.innerText = message;
@@ -271,6 +274,10 @@ const fetchPayouts = async () => {
 };
 
 const init = async () => {
+  // Show the API address, so a wrong build setting is easy to see.
+  const apiLabel = document.getElementById('login-api');
+  if (apiLabel) apiLabel.textContent = `API: ${getApiBaseUrl()}`;
+
   window.addEventListener('admin-session-expired', () => {
     showLogin('Your admin session expired. Please log in again.');
   });
