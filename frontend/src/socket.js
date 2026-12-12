@@ -1,7 +1,26 @@
 import { io } from 'socket.io-client';
 
-const SOCKET_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-export const socket = io(SOCKET_URL);
+const SOCKET_URL =
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:3000' : window.location.origin);
+
+const sessionToken = () => sessionStorage.getItem('AUTH_TOKEN') || '';
+
+export const socket = io(SOCKET_URL, {
+  auth: { sessionToken: sessionToken() },
+  transports: ['websocket', 'polling'],
+  reconnection: true,
+  reconnectionAttempts: Infinity,
+  reconnectionDelay: 500,
+  reconnectionDelayMax: 5000,
+  timeout: 15000
+});
+
+// Called once the signed session token exists, so the socket joins the user's
+// private room (used for payout notifications).
+export const refreshSocketAuth = () => {
+  socket.auth = { sessionToken: sessionToken() };
+  socket.disconnect().connect();
+};
 
 socket.on('connect', () => {
   console.log('Connected to WebSocket server:', socket.id);

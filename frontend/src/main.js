@@ -1,5 +1,6 @@
 import './style.css';
 import { syncUser, verifyDeposit } from './api.js';
+import { socket, refreshSocketAuth } from './socket.js';
 import { showToast } from './utils.js';
 import { renderNavigation } from './components/Navigation.js';
 import { renderPlay } from './components/Play.js';
@@ -8,6 +9,7 @@ import { renderDeposit, renderWithdraw } from './components/Transactions.js';
 
 const app = document.getElementById('app');
 let activeTab = 'play';
+let currentUserId = null;
 
 // Create view containers
 const views = {
@@ -22,7 +24,11 @@ const views = {
 const init = async () => {
   try {
     // Sync user with backend
-    await syncUser();
+    const me = await syncUser();
+    currentUserId = me?.id ?? null;
+    // The session token now exists; reconnect so the socket can join the
+    // user's private room for payout updates.
+    refreshSocketAuth();
 
     // Check for Chapa return tx_ref and verify
     const urlParams = new URLSearchParams(window.location.search);
@@ -44,6 +50,8 @@ const init = async () => {
         const res = await verifyDeposit(txRef);
         if (res.success) {
           showToast(res.message, 'success');
+          localStorage.removeItem('pending_deposit_tx');
+        } else if (res.status === 'FAILED') {
           localStorage.removeItem('pending_deposit_tx');
         }
       } catch(e) {
@@ -80,8 +88,8 @@ const init = async () => {
           <p style="color: var(--text-dark); font-weight: 600; margin-bottom: 10px;">If you call BINGO without completing a valid pattern, you will be penalized:</p>
           <ul style="color: var(--text-dark); margin-left: 20px; line-height: 1.6; font-weight: 600;">
             <li>Immediate removal from current game</li>
-            <li>Loss of entry fee (10 ETB)</li>
-            <li>BINGO button will be disabled</li>
+            <li>Loss of the card entry fee</li>
+            <li>BINGO button will be disabled for the round</li>
           </ul>
         </div>
         
@@ -154,7 +162,8 @@ const loadView = (tabId) => {
   }
 };
 
-// Start the application (Splash Screen Logic)
+// Start the application. Inside Telegram we skip the landing click and boot
+// immediately; in a normal browser the landing button remains as a fallback.
 const btnLandingPlay = document.getElementById('btn-landing-play');
 const landingProgressContainer = document.getElementById('landing-progress-container');
 const landingProgressFill = document.getElementById('landing-progress-fill');
@@ -162,39 +171,96 @@ const landingProgressText = document.getElementById('landing-progress-text');
 const landingPage = document.getElementById('landing-page');
 const appContainer = document.getElementById('app');
 
-if (btnLandingPlay) {
-  btnLandingPlay.addEventListener('click', () => {
+const boot = (showProgress) => {
+  if (showProgress && landingProgressContainer) {
     btnLandingPlay.style.display = 'none';
     landingProgressContainer.style.display = 'block';
-    
-    // Start data fetching concurrently with the progress bar animation!
-    const initPromise = init();
-    
-    let progress = 0;
-    const interval = setInterval(() => {
-      progress += Math.floor(Math.random() * 15) + 5; // increment 5-20%
-      if (progress > 100) progress = 100;
-      
-      landingProgressFill.style.width = `${progress}%`;
-      landingProgressText.innerText = `Loading... ${progress}%`;
-      
-      if (progress === 100) {
-        clearInterval(interval);
-        
-        // Wait for data fetching to complete before fading out!
-        initPromise.then(() => {
-          setTimeout(() => {
-            landingPage.style.opacity = '0';
-            setTimeout(() => {
-              landingPage.style.display = 'none';
-              appContainer.style.display = 'block';
-            }, 500);
-          }, 200);
-        });
+    if (landingProgressFill) landingProgressFill.style.width = '35%';
+    if (landingProgressText) landingProgressText.innerText = 'Connecting...';
+  }
+
+  return init().then(() => {
+    const hideLanding = () => {
+      if (landingPage) {
+        landingPage.style.opacity = '0';
+        setTimeout(() => {
+          landingPage.style.display = 'none';
+        }, 300);
       }
-    }, 200);
+      appContainer.style.display = 'block';
+    };
+
+    if (showProgress) {
+      if (landingProgressFill) landingProgressFill.style.width = '100%';
+      if (landingProgressText) landingProgressText.innerText = 'Ready!';
+      setTimeout(hideLanding, 150);
+    } else {
+      hideLanding();
+    }
   });
+};
+
+const inTelegram = Boolean(window.Telegram?.WebApp?.initData);
+const browserAllowed = import.meta.env.DEV || import.meta.env.VITE_ALLOW_BROWSER === 'true';
+
+// Auto-verify a pending Chapa deposit when the user comes back to the app.
+let verifyingPending = false;
+const verifyPendingDeposit = async () => {
+  if (!inTelegram || verifyingPending) return;
+  const txRef = localStorage.getItem('pending_deposit_tx');
+  if (!txRef) return;
+
+  verifyingPending = true;
+  try {
+    const result = await verifyDeposit(txRef);
+    if (result.success) {
+      localStorage.removeItem('pending_deposit_tx');
+      showToast(result.message || 'Deposit verified!', 'success');
+      if (activeTab === 'deposit' || activeTab === 'wallet') loadView(activeTab);
+    } else if (result.status === 'FAILED') {
+      localStorage.removeItem('pending_deposit_tx');
+    }
+  } catch {
+    // Payment is probably still being processed; the manual button remains.
+  } finally {
+    verifyingPending = false;
+  }
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) verifyPendingDeposit();
+});
+window.addEventListener('focus', verifyPendingDeposit);
+
+// Live payout status updates for the signed-in user only.
+socket.on('payout_updated', (data) => {
+  if (!data || !currentUserId || data.userId !== currentUserId) return;
+  const paid = data.status === 'COMPLETED';
+  showToast(
+    paid ? 'Your withdrawal was paid.' : 'Withdrawal rejected — funds returned.',
+    paid ? 'success' : 'error'
+  );
+  if (activeTab === 'wallet' || activeTab === 'withdraw') loadView(activeTab);
+});
+
+if (inTelegram) {
+  if (window.Telegram.WebApp) {
+    window.Telegram.WebApp.ready();
+    window.Telegram.WebApp.expand();
+  }
+  boot(false);
+  verifyPendingDeposit();
+} else if (browserAllowed) {
+  if (btnLandingPlay) btnLandingPlay.addEventListener('click', () => boot(true));
+  else boot(false);
 } else {
-  appContainer.style.display = 'block';
-  init();
+  const botUrl = import.meta.env.VITE_TELEGRAM_BOT_URL;
+  landingPage.innerHTML = `
+    <div class="landing-content" style="text-align:center; padding: 20px;">
+      <img src="/logo.png" alt="Relax Bingo" class="landing-logo" onerror="this.style.display='none'" />
+      <h2 style="margin-bottom: 12px;">Open Relax Bingo in Telegram</h2>
+      <p style="margin-bottom: 20px; color: #ddd;">This game is a Telegram Mini App. Open it from the Relax Bingo bot to play.</p>
+      ${botUrl ? `<a class="btn" href="${botUrl}" target="_blank" rel="noopener">Open Telegram Bot</a>` : ''}
+    </div>
+  `;
 }

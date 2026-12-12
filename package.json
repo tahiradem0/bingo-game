@@ -5,9 +5,14 @@
   "main": "index.js",
   "scripts": {
     "build": "tsc",
+    "postinstall": "prisma generate",
+    "prestart": "npm run build",
     "start": "node dist/server.js",
-    "dev": "nodemon src/server.ts",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "nodemon --exec ts-node --transpile-only src/server.ts",
+    "prisma:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate deploy",
+    "test": "npm run build && node --test tests/gameEngine.test.js"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +21,7 @@
   "dependencies": {
     "@prisma/client": "^6.19.3",
     "axios": "^1.18.1",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
@@ -28,6 +34,7 @@
     "telegraf": "^4.16.3"
   },
   "devDependencies": {
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/multer": "^2.2.0",

@@ -36,6 +36,8 @@ model Game {
   updatedAt    DateTime   @updatedAt
   cards        Card[]
   playerCount  Int        @default(0)
+
+  @@index([status, createdAt])
 }
 
 model Card {
@@ -52,17 +54,25 @@ model Card {
   user           User     @relation(fields: [userId], references: [id])
 
   @@unique([gameId, cardNumber])
+  @@index([gameId, userId])
 }
 
 model Transaction {
-  id        String            @id @default(uuid())
-  userId    String
-  amount    Float
-  type      TransactionType
-  status    TransactionStatus @default(PENDING)
-  reference String?           @unique
-  createdAt DateTime          @default(now())
-  user      User              @relation(fields: [userId], references: [id])
+  id          String            @id @default(uuid())
+  userId      String
+  amount      Float
+  type        TransactionType
+  status      TransactionStatus @default(PENDING)
+  reference   String?           @unique
+  createdAt   DateTime          @default(now())
+  payoutPhone String?
+  payoutName  String?
+  processedBy String?
+  metadata    Json?
+  user        User              @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([type, status, createdAt])
 }
 
 model Settings {

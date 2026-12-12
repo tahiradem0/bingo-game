@@ -1,88 +1,174 @@
+import crypto from 'crypto';
 import { Router } from 'express';
+import multer from 'multer';
 import { prisma } from '../db';
 import { io, bot } from '../server';
-import multer from 'multer';
+import { config } from '../config';
+import { invalidateSettingsCache } from '../game/engine';
 
 const router = Router();
-const upload = multer({ 
+const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
+  limits: { fileSize: 50 * 1024 * 1024 }
 });
 
-// Middleware to check admin role
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  if (left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
+function issueAdminToken(subject: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ sub: subject, exp: Math.floor(Date.now() / 1000) + config.adminSessionTtlSeconds })
+  ).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', config.adminSessionSecret)
+    .update(payload)
+    .digest('hex');
+  return `${payload}.${signature}`;
+}
+
+function verifyAdminToken(token: string | undefined): { sub: string } | null {
+  if (!token || !config.adminSessionSecret) return null;
+  const [payload, signature] = token.split('.');
+  if (!payload || !signature) return null;
+
+  const expected = crypto
+    .createHmac('sha256', config.adminSessionSecret)
+    .update(payload)
+    .digest('hex');
+  if (!safeEqual(signature, expected)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed.exp !== 'number' || parsed.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return { sub: String(parsed.sub || '') };
+  } catch {
+    return null;
+  }
+}
+
+// Login must be declared before the auth middleware below.
+router.post('/login', async (req, res) => {
+  try {
+    const ip = req.ip || 'unknown';
+    const now = Date.now();
+    const attempt = loginAttempts.get(ip);
+    if (attempt && attempt.resetAt > now && attempt.count >= 10) {
+      return res.status(429).json({ error: 'Too many login attempts. Try again later.' });
+    }
+
+    if (!config.adminPassword) {
+      return res.status(503).json({ error: 'ADMIN_PASSWORD is not configured on the server.' });
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const passwordOk = safeEqual(password, config.adminPassword);
+
+    if (!passwordOk) {
+      loginAttempts.set(ip, {
+        count: (attempt && attempt.resetAt > now ? attempt.count : 0) + 1,
+        resetAt: now + 15 * 60 * 1000
+      });
+      return res.status(401).json({ error: 'Unauthorized: invalid admin credentials.' });
+    }
+
+    loginAttempts.delete(ip);
+    return res.json({
+      token: issueAdminToken('admin'),
+      expiresInSeconds: config.adminSessionTtlSeconds
+    });
+  } catch (error) {
+    console.error('Admin login failed:', error);
+    return res.status(500).json({ error: 'Login failed.' });
+  }
+});
+
+// All routes below require a valid short-lived admin session token.
 router.use(async (req: any, res, next) => {
-  const adminSecret = req.headers['x-admin-secret'] as string;
-  const configuredPassword = process.env.ADMIN_PASSWORD;
+  const token = req.headers['x-admin-token'] as string | undefined;
 
-  if (!configuredPassword) {
-    return res.status(500).json({ error: 'ADMIN_PASSWORD environment variable is not configured on the server.' });
+  const session = verifyAdminToken(token);
+  if (!session) {
+    return res.status(401).json({ error: 'Unauthorized: admin session expired. Please log in again.' });
   }
 
-  if (!adminSecret || adminSecret !== configuredPassword) {
-    return res.status(401).json({ error: 'Unauthorized: Invalid Admin Password' });
-  }
+  // Audit trails use the signed session subject, never a client header.
+  req.adminSubject = session.sub || 'admin';
 
-  // Find an admin user to act as the "target" for quiet bot messages like file uploads
+  // Only use a real, explicitly configured account for Telegram file uploads;
+  // never fall back to a random player.
   let adminUser = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
-  if (!adminUser) adminUser = await prisma.user.findFirst();
-  
-  if (adminUser) {
-    req.user = adminUser;
+  if (!adminUser && config.adminTelegramIds.length > 0) {
+    adminUser = await prisma.user.findUnique({ where: { telegramId: config.adminTelegramIds[0] } });
   }
-  
+  if (adminUser) req.user = adminUser;
+
   next();
 });
 
-router.get('/stats', async (req, res) => {
+router.get('/stats', async (_req, res) => {
   try {
-    const totalUsers = await prisma.user.count();
-    const totalGames = await prisma.game.count();
-    
-    // Sum of all successful deposits
-    const deposits = await prisma.transaction.aggregate({
-      where: { type: 'DEPOSIT', status: 'COMPLETED' },
-      _sum: { amount: true }
-    });
-
-    const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+    const [totalUsers, totalGames, deposits, pendingWithdrawals, settings] = await Promise.all([
+      prisma.user.count(),
+      prisma.game.count(),
+      prisma.transaction.aggregate({
+        where: { type: 'DEPOSIT', status: 'COMPLETED' },
+        _sum: { amount: true }
+      }),
+      prisma.transaction.count({ where: { type: 'WITHDRAW', status: 'PENDING' } }),
+      prisma.settings.findUnique({ where: { id: 'singleton' } })
+    ]);
 
     res.json({
       totalUsers,
       totalGames,
-      totalRevenue: deposits._sum.amount || 0,
+      totalRevenue: deposits._sum.amount ?? 0,
+      pendingWithdrawals,
       settings: settings || {}
     });
   } catch (error) {
+    console.error('Stats error:', error);
     res.status(500).json({ error: 'Failed to fetch stats' });
   }
 });
 
-router.get('/history', async (req, res) => {
+router.get('/history', async (_req, res) => {
   try {
     const games = await prisma.game.findMany({
-      where: { status: 'FINISHED' as any },
+      where: { status: 'FINISHED' },
       orderBy: { createdAt: 'desc' },
       take: 50
     });
 
-    const history = await Promise.all(games.map(async (game) => {
-      const winnerIds = game.winnerIds || [];
-      const drawnNumbers = game.drawnNumbers || [];
-      
-      const winners = await prisma.user.findMany({
-        where: { id: { in: winnerIds } },
-        select: { username: true, firstName: true, telegramId: true }
-      });
+    const allWinnerIds = Array.from(new Set(games.flatMap((game) => game.winnerIds || [])));
+    const winners = allWinnerIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: allWinnerIds } },
+          select: { id: true, username: true, firstName: true, telegramId: true }
+        })
+      : [];
+    const winnerById = new Map(winners.map((winner) => [winner.id, winner]));
 
+    const history = games.map((game) => {
+      const drawnNumbers = game.drawnNumbers || [];
       return {
         id: game.id,
         endTime: game.endTime,
         prizePool: game.prizePool,
         drawnCount: drawnNumbers.length,
         winningNumber: drawnNumbers.length > 0 ? drawnNumbers[drawnNumbers.length - 1] : null,
-        winners: winners
+        winners: (game.winnerIds || [])
+          .map((winnerId) => winnerById.get(winnerId))
+          .filter(Boolean)
       };
-    }));
+    });
 
     res.json(history);
   } catch (error) {
@@ -91,27 +177,83 @@ router.get('/history', async (req, res) => {
   }
 });
 
+const numericSettings = [
+  'gameIntervalSec',
+  'drawIntervalSec',
+  'maxCardsPerGame',
+  'platformFeePct',
+  'withdrawalFee',
+  'cardPrice',
+  'welcomeBonus',
+  'minWithdrawal',
+  'minGamesPlayed'
+] as const;
+
 router.post('/settings', upload.single('file'), async (req: any, res) => {
   try {
-    const { gameIntervalSec, drawIntervalSec, maxCardsPerGame, autoAdvertMessage, autoAdvertImageUrl, autoAdvertVideoUrl, autoAdvertTime } = req.body;
     const updateData: any = {};
-    if (gameIntervalSec !== undefined) updateData.gameIntervalSec = parseInt(gameIntervalSec);
-    if (drawIntervalSec !== undefined) updateData.drawIntervalSec = parseInt(drawIntervalSec);
-    if (maxCardsPerGame !== undefined) updateData.maxCardsPerGame = parseInt(maxCardsPerGame);
-    if (autoAdvertMessage !== undefined) updateData.autoAdvertMessage = autoAdvertMessage;
-    if (autoAdvertImageUrl !== undefined) updateData.autoAdvertImageUrl = autoAdvertImageUrl;
-    if (autoAdvertVideoUrl !== undefined) updateData.autoAdvertVideoUrl = autoAdvertVideoUrl;
-    if (autoAdvertTime !== undefined) updateData.autoAdvertTime = autoAdvertTime;
+
+    for (const field of numericSettings) {
+      if (req.body[field] === undefined || req.body[field] === '') continue;
+      const value = Number(req.body[field]);
+      if (!Number.isFinite(value) || value < 0) {
+        return res.status(400).json({ error: `Invalid value for ${field}.` });
+      }
+      updateData[field] = ['gameIntervalSec', 'drawIntervalSec', 'maxCardsPerGame', 'minGamesPlayed'].includes(field)
+        ? Math.floor(value)
+        : value;
+    }
+
+    if (updateData.gameIntervalSec !== undefined && updateData.gameIntervalSec < 10) {
+      return res.status(400).json({ error: 'gameIntervalSec must be at least 10 seconds.' });
+    }
+    if (updateData.drawIntervalSec !== undefined && updateData.drawIntervalSec < 1) {
+      return res.status(400).json({ error: 'drawIntervalSec must be at least 1 second.' });
+    }
+    if (updateData.maxCardsPerGame !== undefined && (updateData.maxCardsPerGame < 1 || updateData.maxCardsPerGame > 10)) {
+      return res.status(400).json({ error: 'maxCardsPerGame must be between 1 and 10.' });
+    }
+    if (updateData.platformFeePct !== undefined && updateData.platformFeePct > 100) {
+      return res.status(400).json({ error: 'platformFeePct cannot exceed 100.' });
+    }
+    if (updateData.cardPrice !== undefined && updateData.cardPrice <= 0) {
+      return res.status(400).json({ error: 'cardPrice must be greater than 0.' });
+    }
+
+    const currentSettings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+    const effectiveMinWithdrawal = updateData.minWithdrawal ?? currentSettings?.minWithdrawal ?? 50;
+    const effectiveWithdrawalFee = updateData.withdrawalFee ?? currentSettings?.withdrawalFee ?? 20;
+    if (effectiveWithdrawalFee > 0 && effectiveMinWithdrawal <= effectiveWithdrawalFee) {
+      return res.status(400).json({ error: 'minWithdrawal must be greater than withdrawalFee.' });
+    }
+
+    if (
+      updateData.autoAdvertTime &&
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(updateData.autoAdvertTime))
+    ) {
+      return res.status(400).json({ error: 'autoAdvertTime must use 24-hour HH:MM format.' });
+    }
+
+    for (const field of ['autoAdvertMessage', 'autoAdvertImageUrl', 'autoAdvertVideoUrl', 'autoAdvertTime']) {
+      if (req.body[field] !== undefined) {
+        updateData[field] = req.body[field] === '' ? null : req.body[field];
+      }
+    }
 
     if (req.file && bot) {
-      // Upload to telegram to get file_id
-      const telegramId = (req as any).user.telegramId;
+      const telegramId = (req as any).user?.telegramId;
+      if (!telegramId) {
+        return res.status(400).json({
+          error: 'No admin Telegram account is linked. Set ADMIN_TELEGRAM_IDS and log in as that account, or use an image/video URL.'
+        });
+      }
+
       if (req.file.mimetype.startsWith('video/')) {
-        const msg = await bot!.telegram.sendVideo(telegramId, { source: req.file.buffer });
+        const msg = await bot.telegram.sendVideo(telegramId, { source: req.file.buffer });
         updateData.autoAdvertVideoUrl = (msg as any).video.file_id;
         updateData.autoAdvertImageUrl = null;
       } else {
-        const msg = await bot!.telegram.sendPhoto(telegramId, { source: req.file.buffer });
+        const msg = await bot.telegram.sendPhoto(telegramId, { source: req.file.buffer });
         updateData.autoAdvertImageUrl = (msg as any).photo[(msg as any).photo.length - 1].file_id;
         updateData.autoAdvertVideoUrl = null;
       }
@@ -120,50 +262,188 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
     const settings = await prisma.settings.upsert({
       where: { id: 'singleton' },
       update: updateData,
-      create: { 
-        gameIntervalSec: updateData.gameIntervalSec || 120,
-        drawIntervalSec: updateData.drawIntervalSec || 2,
-        maxCardsPerGame: updateData.maxCardsPerGame || 2,
+      create: {
+        gameIntervalSec: updateData.gameIntervalSec ?? 120,
+        drawIntervalSec: updateData.drawIntervalSec ?? 2,
+        maxCardsPerGame: updateData.maxCardsPerGame ?? 2,
         ...updateData
       }
     });
+
+    invalidateSettingsCache();
+    io.emit('config_updated', { settings });
     res.json(settings);
   } catch (error) {
+    console.error('Settings update error:', error);
     res.status(500).json({ error: 'Failed to update settings' });
   }
 });
 
-router.post('/force-start', async (req, res) => {
+router.post('/force-start', async (_req, res) => {
   try {
     const waitingGame = await prisma.game.findFirst({ where: { status: 'WAITING' } });
-    if (!waitingGame) return res.status(400).json({ error: 'No waiting game to start' });
+    if (!waitingGame) return res.status(400).json({ error: 'No waiting game to start.' });
 
-    // Set start time to 2 seconds from now
     const targetStart = new Date(Date.now() + 2000);
     await prisma.game.update({
       where: { id: waitingGame.id },
       data: { startTime: targetStart }
     });
-    
+    io.emit('game_sync', {
+      gameId: waitingGame.id,
+      startTime: targetStart.toISOString(),
+      serverTime: Date.now()
+    });
+
     res.json({ success: true, message: 'Game start forced in 2 seconds.' });
   } catch (error) {
+    console.error('Force start error:', error);
     res.status(500).json({ error: 'Failed to force start game' });
+  }
+});
+
+router.get('/payouts', async (req, res) => {
+  try {
+    const requestedStatus = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : 'PENDING';
+    const allowedStatuses = ['PENDING', 'COMPLETED', 'FAILED'];
+    if (requestedStatus !== 'ALL' && !allowedStatuses.includes(requestedStatus)) {
+      return res.status(400).json({ error: 'Invalid payout status filter.' });
+    }
+
+    const payouts = await prisma.transaction.findMany({
+      where: {
+        type: 'WITHDRAW',
+        status: requestedStatus === 'ALL' ? undefined : (requestedStatus as any)
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        user: { select: { id: true, username: true, firstName: true, lastName: true, telegramId: true } }
+      }
+    });
+
+    // Surface the amount the admin must actually send (gross minus fee).
+    res.json(
+      payouts.map((payout) => {
+        const metadata = (payout.metadata || {}) as { fee?: number; finalAmount?: number };
+        const fee = Number(metadata.fee || 0);
+        const netAmount =
+          metadata.finalAmount !== undefined
+            ? Number(metadata.finalAmount)
+            : Math.round((payout.amount - fee) * 100) / 100;
+        return { ...payout, fee, netAmount };
+      })
+    );
+  } catch (error) {
+    console.error('Payout list error:', error);
+    res.status(500).json({ error: 'Failed to fetch payouts' });
+  }
+});
+
+router.post('/payouts/:id/approve', async (req, res) => {
+  try {
+    const processedBy = `admin:${(req as any).adminSubject || 'unknown'}`;
+    const payout = await prisma.transaction.findUnique({
+      where: { id: req.params.id },
+      select: {
+        userId: true,
+        type: true,
+        status: true,
+        user: { select: { telegramId: true } }
+      }
+    });
+    if (!payout || payout.type !== 'WITHDRAW' || payout.status !== 'PENDING') {
+      return res.status(409).json({ error: 'Payout is not pending anymore.' });
+    }
+
+    const result = await prisma.transaction.updateMany({
+      where: { id: req.params.id, type: 'WITHDRAW', status: 'PENDING' },
+      data: { status: 'COMPLETED', processedBy }
+    });
+    if (result.count === 0) {
+      return res.status(409).json({ error: 'Payout is not pending anymore.' });
+    }
+    if (payout.user?.telegramId) {
+      io.to(`user:${payout.user.telegramId}`).emit('payout_updated', {
+        userId: payout.userId,
+        status: 'COMPLETED'
+      });
+    }
+    res.json({ success: true, message: 'Withdrawal marked as paid.' });
+  } catch (error) {
+    console.error('Payout approve error:', error);
+    res.status(500).json({ error: 'Failed to approve payout' });
+  }
+});
+
+router.post('/payouts/:id/reject', async (req, res) => {
+  try {
+    const payout = await prisma.transaction.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { telegramId: true } } }
+    });
+    if (!payout || payout.type !== 'WITHDRAW' || payout.status !== 'PENDING') {
+      return res.status(409).json({ error: 'Payout is not pending anymore.' });
+    }
+
+    const metadata = (payout.metadata || {}) as { fromWinning?: number; fromDeposit?: number };
+    let fromWinning = Number(metadata.fromWinning || 0);
+    const fromDeposit = Number(metadata.fromDeposit || 0);
+    // Legacy PENDING rows without metadata: refund the full held amount.
+    if (fromWinning + fromDeposit <= 0) fromWinning = payout.amount;
+    const processedBy = `admin:${(req as any).adminSubject || 'unknown'}`;
+
+    const rejected = await prisma.$transaction(async (tx) => {
+      const updated = await tx.transaction.updateMany({
+        where: { id: payout.id, status: 'PENDING' },
+        data: { status: 'FAILED', processedBy }
+      });
+      if (updated.count === 0) return false;
+
+      await tx.user.update({
+        where: { id: payout.userId },
+        data: {
+          winningBalance: { increment: fromWinning },
+          depositBalance: { increment: fromDeposit }
+        }
+      });
+      return true;
+    });
+
+    if (!rejected) {
+      return res.status(409).json({ error: 'Payout is not pending anymore.' });
+    }
+
+    if (payout.user?.telegramId) {
+      io.to(`user:${payout.user.telegramId}`).emit('payout_updated', {
+        userId: payout.userId,
+        status: 'FAILED'
+      });
+    }
+    res.json({ success: true, message: 'Withdrawal rejected and funds returned.' });
+  } catch (error) {
+    console.error('Payout reject error:', error);
+    res.status(500).json({ error: 'Failed to reject payout' });
   }
 });
 
 router.post('/broadcast', upload.single('file'), async (req: any, res) => {
   try {
     if (!bot) return res.status(503).json({ error: 'Telegram Bot is not running on this server instance.' });
-    
+
     const { message, imageUrl, videoUrl } = req.body;
-    if (!message && !imageUrl && !videoUrl && !req.file) return res.status(400).json({ error: 'Message, Image, or Video is required.' });
+    if (!message && !imageUrl && !videoUrl && !req.file) {
+      return res.status(400).json({ error: 'Message, image, or video is required.' });
+    }
 
     const users = await prisma.user.findMany({ select: { telegramId: true } });
     if (users.length === 0) return res.status(400).json({ error: 'No registered users to broadcast to.' });
 
-    res.json({ success: true, message: `Broadcast started to ${users.length} users. This will process in the background.` });
+    res.json({
+      success: true,
+      message: `Broadcast started to ${users.length} users in the background.`
+    });
 
-    // Process in background to avoid blocking response and to handle Telegram rate limits
     (async () => {
       let successCount = 0;
       let failCount = 0;
@@ -195,21 +475,20 @@ router.post('/broadcast', upload.single('file'), async (req: any, res) => {
             await bot.telegram.sendMessage(user.telegramId, message);
           }
           successCount++;
-          // Wait 50ms to avoid Telegram rate limits (~20 msgs per second)
-          await new Promise(r => setTimeout(r, 50));
-        } catch (e) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        } catch {
           failCount++;
         }
       }
       console.log(`[Broadcast Finished] Success: ${successCount}, Failed: ${failCount}`);
     })();
-
   } catch (error) {
+    console.error('Broadcast error:', error);
     res.status(500).json({ error: 'Failed to broadcast message' });
   }
 });
 
-router.get('/ping', (req, res) => {
+router.get('/ping', (_req, res) => {
   res.json({ success: true, message: 'Server is awake and running!' });
 });
 

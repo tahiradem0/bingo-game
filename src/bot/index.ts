@@ -1,5 +1,6 @@
 import { Telegraf } from 'telegraf';
 import { prisma } from '../db';
+import { config } from '../config';
 
 export const setupBot = (bot: Telegraf) => {
   bot.command('start', async (ctx) => {
@@ -14,6 +15,8 @@ export const setupBot = (bot: Telegraf) => {
         where: { telegramId }
       });
 
+      const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+
       // Upsert user to ensure they are registered
       const user = await prisma.user.upsert({
         where: { telegramId },
@@ -27,17 +30,24 @@ export const setupBot = (bot: Telegraf) => {
           username,
           firstName,
           lastName,
+          welcomeBonus: settings?.welcomeBonus ?? 10
         },
       });
 
-      // Telegram requires HTTPS for Web Apps. Fallback to MINI_APP_URL if FRONTEND_URL is http
-      let frontendUrl = process.env.FRONTEND_URL || 'https://example.com';
-      if (frontendUrl.startsWith('http://') && process.env.MINI_APP_URL) {
-        frontendUrl = process.env.MINI_APP_URL;
+      // Telegram requires HTTPS for Web Apps. MINI_APP_URL wins when FRONTEND_URL is http.
+      let frontendUrl = config.miniAppUrl || config.frontendUrl;
+      if (!frontendUrl || (frontendUrl.startsWith('http://') && config.miniAppUrl)) {
+        frontendUrl = config.miniAppUrl || frontendUrl;
       }
-      const messageText = existingUser 
+      if (!frontendUrl) {
+        await ctx.reply('The game link is not configured yet. Please try again later.');
+        return;
+      }
+
+      const bonus = settings?.welcomeBonus ?? 10;
+      const messageText = existingUser
         ? `Welcome back to Relax Bingo, ${firstName}! 🎉\n\nClick below to resume your game.`
-        : `Welcome to Relax Bingo, ${firstName}! 🎉\n\nYou've received a 10 ETB Welcome Bonus to start playing right away.`;
+        : `Welcome to Relax Bingo, ${firstName}! 🎉\n\nYou've received a ${bonus} ETB Welcome Bonus to start playing right away.`;
 
       await ctx.reply(
         messageText,

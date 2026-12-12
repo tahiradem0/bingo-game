@@ -1,28 +1,93 @@
 import axios from 'axios';
 
-// Get Telegram initData
 const tg = window.Telegram?.WebApp;
-const telegramId = tg?.initDataUnsafe?.user?.id?.toString() || '123456789'; // Mock ID for testing if outside TG
+const telegramId = tg?.initDataUnsafe?.user?.id?.toString() || '123456789';
 const telegramInitData = tg?.initData || '';
 
-const BACKEND_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+const BACKEND_URL =
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:3000' : window.location.origin);
 const API_BASE_URL = `${BACKEND_URL}/api`;
 
 const api = axios.create({
   baseURL: API_BASE_URL,
+  timeout: 20000,
   headers: {
     'x-telegram-id': telegramId,
     'x-telegram-init-data': telegramInitData
   }
 });
 
-api.interceptors.request.use((config) => {
-  const adminSecret = localStorage.getItem('ADMIN_SECRET');
-  if (adminSecret) {
-    config.headers['x-admin-secret'] = adminSecret;
+let sessionPromise = null;
+
+// Exchange Telegram initData for a signed session token. The token keeps the
+// app authenticated after initData becomes older than the server's max age.
+const ensureSession = () => {
+  if (sessionStorage.getItem('AUTH_TOKEN')) return Promise.resolve();
+  if (!telegramInitData) return Promise.resolve();
+  if (!sessionPromise) {
+    sessionPromise = axios
+      .post(
+        `${API_BASE_URL}/auth/session`,
+        {},
+        {
+          headers: {
+            'x-telegram-id': telegramId,
+            'x-telegram-init-data': telegramInitData
+          },
+          timeout: 15000
+        }
+      )
+      .then(({ data }) => {
+        if (data?.token) sessionStorage.setItem('AUTH_TOKEN', data.token);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        sessionPromise = null;
+      });
   }
+  return sessionPromise;
+};
+
+api.interceptors.request.use(async (config) => {
+  await ensureSession();
+  const authToken = sessionStorage.getItem('AUTH_TOKEN');
+  if (authToken) config.headers['x-session-token'] = authToken;
+  const adminToken = sessionStorage.getItem('ADMIN_TOKEN');
+  if (adminToken) config.headers['x-admin-token'] = adminToken;
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const original = error.config;
+    const url = original?.url || '';
+
+    if (error.response?.status === 401 && url.includes('/admin/') && !url.includes('/admin/login')) {
+      // Admin session expired. Drop it so the dashboard returns to the login screen.
+      sessionStorage.removeItem('ADMIN_TOKEN');
+      window.dispatchEvent(new Event('admin-session-expired'));
+      throw error;
+    }
+
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._authRetried &&
+      !url.includes('/admin/login')
+    ) {
+      original._authRetried = true;
+      sessionStorage.removeItem('AUTH_TOKEN');
+      await ensureSession();
+      return api(original);
+    }
+    throw error;
+  }
+);
+
+// Centralised error message extraction used by components and admin.
+export const errorMessage = (error, fallback = 'Something went wrong. Please try again.') =>
+  error?.response?.data?.error || error?.response?.data?.message || error?.message || fallback;
 
 export const getUser = async () => {
   const { data } = await api.get('/user/wallet');
@@ -35,13 +100,27 @@ export const getTransactions = async () => {
 };
 
 export const syncUser = async () => {
-  const userData = {
-    telegramId,
-    username: tg?.initDataUnsafe?.user?.username || 'TestUser',
-    firstName: tg?.initDataUnsafe?.user?.first_name || 'Test',
-    lastName: tg?.initDataUnsafe?.user?.last_name || 'User'
-  };
+  // Only send fields we actually have. Sending placeholder values would
+  // overwrite a real profile when the request is authenticated by a session
+  // token (which has no Telegram profile attached).
+  const tgUser = tg?.initDataUnsafe?.user;
+  const userData = {};
+  if (tgUser?.username) userData.username = tgUser.username;
+  if (tgUser?.first_name) userData.firstName = tgUser.first_name;
+  if (tgUser?.last_name) userData.lastName = tgUser.last_name;
+
   const { data } = await api.post('/user/sync', userData);
+  return data;
+};
+
+let configCache = null;
+let configFetchedAt = 0;
+
+export const getConfig = async (force = false) => {
+  if (!force && configCache && Date.now() - configFetchedAt < 60_000) return configCache;
+  const { data } = await api.get('/config');
+  configCache = data;
+  configFetchedAt = Date.now();
   return data;
 };
 
@@ -71,18 +150,56 @@ export const previewCard = async (cardNumber) => {
 };
 
 export const deposit = async (amount, phoneNumber) => {
-  const returnUrl = window.location.href;
-  const { data } = await api.post('/wallet/deposit', { amount, phoneNumber, returnUrl });
-  return data;
-};
-
-export const withdraw = async (amount) => {
-  const { data } = await api.post('/wallet/withdraw', { amount });
+  // The backend falls back to MINI_APP_URL for the return URL. This avoids
+  // returning users to a browser tab that has no Telegram session.
+  const { data } = await api.post('/wallet/deposit', { amount, phoneNumber });
   return data;
 };
 
 export const verifyDeposit = async (txRef) => {
-  const { data } = await api.get(`/wallet/verify/${txRef}`);
+  const { data } = await api.get(`/wallet/verify/${encodeURIComponent(txRef)}`);
+  return data;
+};
+
+export const withdraw = async (amount, phoneNumber, fullName) => {
+  const { data } = await api.post('/wallet/withdraw', { amount, phoneNumber, fullName });
+  return data;
+};
+
+export const getWithdrawals = async () => {
+  const { data } = await api.get('/wallet/withdrawals');
+  return data;
+};
+
+// ── Admin ────────────────────────────────────────────────────────────────────
+
+export const adminLogin = async (password) => {
+  const { data } = await api.post('/admin/login', { password });
+  if (data?.token) sessionStorage.setItem('ADMIN_TOKEN', data.token);
+  return data;
+};
+
+export const adminLogout = () => {
+  sessionStorage.removeItem('ADMIN_TOKEN');
+};
+
+export const getAdminStats = async () => {
+  const { data } = await api.get('/admin/stats');
+  return data;
+};
+
+export const getAdminPayouts = async (status = 'PENDING') => {
+  const { data } = await api.get(`/admin/payouts?status=${encodeURIComponent(status)}`);
+  return data;
+};
+
+export const approvePayout = async (id) => {
+  const { data } = await api.post(`/admin/payouts/${encodeURIComponent(id)}/approve`);
+  return data;
+};
+
+export const rejectPayout = async (id) => {
+  const { data } = await api.post(`/admin/payouts/${encodeURIComponent(id)}/reject`);
   return data;
 };
 

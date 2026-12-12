@@ -1,137 +1,300 @@
+import crypto from 'crypto';
 import express from 'express';
-import { prisma } from '../db';
-import { generateCardGrid, checkBingo } from '../gameEngine';
-import { io } from '../server';
-import { getSettings, invalidateGameCache, registerBingoCall, getEngineDebugState } from '../game/engine';
+import { Prisma } from '@prisma/client';
 import axios from 'axios';
-import { verifyTelegramWebAppData } from '../middleware/telegramAuth';
+import { prisma } from '../db';
+import { generateCardGridFor, checkBingo } from '../gameEngine';
+import { io } from '../server';
+import {
+  getSettings,
+  registerBingoCall,
+  getEngineDebugState
+} from '../game/engine';
+import {
+  verifyTelegramWebAppData,
+  optionalTelegramAuth,
+  getRequester
+} from '../middleware/telegramAuth';
+import { config } from '../config';
+import { signSession } from '../session';
 
 const router = express.Router();
-const CHAPA_SECRET_KEY = process.env.CHAPA_SECRET_KEY || 'CHASECK_TEST-xxxx';
 
-// Apply telegram auth to protected routes
-router.use('/user/wallet', verifyTelegramWebAppData);
-router.use('/user/transactions', verifyTelegramWebAppData);
-router.use('/user/sync', verifyTelegramWebAppData);
-router.use('/game/buy-card', verifyTelegramWebAppData);
-router.use('/game/bingo', verifyTelegramWebAppData);
-router.use('/wallet/deposit', verifyTelegramWebAppData);
-router.use('/wallet/withdraw', verifyTelegramWebAppData);
+class ApiError extends Error {
+  status: number;
+  code?: string;
 
-// Get User Wallet (Uses x-telegram-id header)
-router.get('/user/wallet', async (req, res) => {
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function sendError(res: express.Response, error: unknown) {
+  if (error instanceof ApiError) {
+    return res.status(error.status).json({ error: error.message, code: error.code });
+  }
+  console.error(error);
+  return res.status(500).json({ error: 'Internal server error' });
+}
+
+async function runSerializable<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await prisma.$transaction(work, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+      });
+    } catch (error: any) {
+      if (error?.code === 'P2034' && attempt < 2) continue;
+      throw error;
+    }
+  }
+  throw new Error('Transaction retries exhausted');
+}
+
+// Used by card purchases: the `FOR UPDATE` user lock serializes same-user buys,
+// and ReadCommitted guarantees later statements see the previous commit (a
+// Serializable snapshot taken before the lock could miss a just-inserted card).
+async function runLocked<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return prisma.$transaction(work, {
+    isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted
+  });
+}
+
+const protectedRoutes = [
+  '/user/wallet',
+  '/user/transactions',
+  '/user/sync',
+  '/game/buy-card',
+  '/game/preview-card',
+  '/game/bingo',
+  '/wallet/deposit',
+  '/wallet/verify',
+  '/wallet/withdraw',
+  '/wallet/withdrawals'
+];
+router.use(protectedRoutes, verifyTelegramWebAppData);
+
+function publicSettings(settings: any) {
+  return {
+    cardPrice: settings?.cardPrice ?? 10,
+    maxCardsPerGame: settings?.maxCardsPerGame ?? 2,
+    gameIntervalSec: settings?.gameIntervalSec ?? 120,
+    drawIntervalSec: settings?.drawIntervalSec ?? 2,
+    withdrawalFee: settings?.withdrawalFee ?? 20,
+    minWithdrawal: settings?.minWithdrawal ?? 50,
+    minGamesPlayed: settings?.minGamesPlayed ?? 5,
+    welcomeBonus: settings?.welcomeBonus ?? 10,
+    platformFeePct: settings?.platformFeePct ?? 10
+  };
+}
+
+function slimUser(user: any) {
+  if (!user) return null;
+  return {
+    id: user.id,
+    username: user.username,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    welcomeBonus: user.welcomeBonus,
+    depositBalance: user.depositBalance,
+    winningBalance: user.winningBalance,
+    gamesPlayed: user.gamesPlayed
+  };
+}
+
+function totalBalance(user: any): number {
+  return (user.welcomeBonus || 0) + (user.depositBalance || 0) + (user.winningBalance || 0);
+}
+
+async function findUserByTelegramId(telegramId: string) {
+  return prisma.user.findUnique({ where: { telegramId } });
+}
+
+function makeReference(prefix: string): string {
+  return `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+// Only allow post-payment redirects back to origins we control, so a crafted
+// request cannot bounce users to a phishing page after a real Chapa checkout.
+function safeReturnUrl(candidate: string, fallback: string): string {
+  if (!candidate) return fallback;
+
+  const allowedOrigins = new Set<string>();
+  const addOrigin = (value: string) => {
+    if (!value) return;
+    try {
+      allowedOrigins.add(new URL(value).origin);
+    } catch {
+      // Not a URL; ignore.
+    }
+  };
+
+  config.allowedOrigins.forEach(addOrigin);
+  addOrigin(config.miniAppUrl);
+  addOrigin(config.frontendUrl);
+  addOrigin(config.backendUrl);
+
   try {
-    const telegramId = req.headers['x-telegram-id'] as string;
-    if (!telegramId) return res.status(400).json({ error: 'Missing telegram id' });
-    const user = await prisma.user.findUnique({ where: { telegramId } });
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    res.json(user);
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallback;
+    return allowedOrigins.has(parsed.origin) ? candidate : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function requireTelegramId(req: express.Request): string {
+  const requester = getRequester(req);
+  if (!requester) throw new ApiError(401, 'Unauthorized: missing Telegram identity.');
+  return requester.telegramId;
+}
+
+// Exchange verified short-lived initData for a longer signed session token.
+router.post('/auth/session', verifyTelegramWebAppData, (req, res) => {
+  const requester = getRequester(req);
+  if (!requester) return res.status(401).json({ error: 'Unauthorized: missing Telegram identity.' });
+
+  const token = signSession(requester.telegramId);
+  if (!token) {
+    return res.status(503).json({ error: 'Session signing is not configured on the server.' });
+  }
+  res.json({ token, expiresIn: config.sessionTtlSeconds });
+});
+
+// Public runtime configuration for the Mini App.
+router.get('/config', async (_req, res) => {
+  try {
+    const settings = await getSettings();
+    res.json(publicSettings(settings));
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Internal server error' });
+    sendError(res, error);
   }
 });
 
-// Get User Transactions
+router.get('/user/wallet', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    const user = await findUserByTelegramId(telegramId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const pendingWithdrawals = await prisma.transaction.count({
+      where: { userId: user.id, type: 'WITHDRAW', status: 'PENDING' }
+    });
+
+    res.json({ ...slimUser(user), pendingWithdrawals });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 router.get('/user/transactions', async (req, res) => {
   try {
-    const telegramId = req.headers['x-telegram-id'] as string;
-    if (!telegramId) return res.status(400).json({ error: 'Missing telegram id' });
-    const user = await prisma.user.findUnique({ where: { telegramId } });
+    const telegramId = requireTelegramId(req);
+    const user = await findUserByTelegramId(telegramId);
     if (!user) return res.status(404).json({ error: 'User not found' });
-    
+
     const transactions = await prisma.transaction.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: 'desc' },
-      take: 20
+      take: 30
     });
     res.json(transactions);
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Internal server error' });
+    sendError(res, error);
   }
 });
 
-// Get User Profile
-router.get('/user/:telegramId', async (req, res) => {
-  try {
-    const { telegramId } = req.params;
-    const user = await prisma.user.findUnique({
-      where: { telegramId }
-    });
-    
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    
-    res.json(user);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-// Create/Update User (On Bot Start or WebApp Init)
+// Identity always comes from signed Telegram initData, never from the body.
 router.post('/user/sync', async (req, res) => {
   try {
-    const { telegramId, username, firstName, lastName } = req.body;
-    if (!telegramId) return res.status(400).json({ error: 'telegramId is required' });
+    const requester = getRequester(req);
+    if (!requester) return res.status(401).json({ error: 'Unauthorized: missing Telegram identity.' });
+
+    const signedUser = requester.user;
+    const body = req.body || {};
+    const settings = await getSettings();
+
+    // Only overwrite profile fields that were actually provided. A session
+    // token carries no Telegram profile, so sending nulls would erase it.
+    const profile: { username?: string; firstName?: string; lastName?: string } = {};
+    const username = signedUser?.username ?? body.username;
+    const firstName = signedUser?.first_name ?? body.firstName;
+    const lastName = signedUser?.last_name ?? body.lastName;
+    if (typeof username === 'string' && username) profile.username = username;
+    if (typeof firstName === 'string' && firstName) profile.firstName = firstName;
+    if (typeof lastName === 'string' && lastName) profile.lastName = lastName;
 
     const user = await prisma.user.upsert({
-      where: { telegramId },
-      update: { username, firstName, lastName },
-      create: { telegramId, username, firstName, lastName } // Welcome bonus is 10.0 automatically via schema
+      where: { telegramId: requester.telegramId },
+      update: profile,
+      create: {
+        telegramId: requester.telegramId,
+        welcomeBonus: settings?.welcomeBonus ?? 10,
+        ...profile
+      }
     });
-    res.json(user);
+
+    res.json(slimUser(user));
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Internal server error' });
+    sendError(res, error);
   }
 });
 
-// Get Current Game
-router.get('/game/current', async (req, res) => {
+// Public game state; signed-in users additionally receive their own cards.
+router.get('/game/current', optionalTelegramAuth, async (req, res) => {
   try {
-    const telegramId = req.headers['x-telegram-id'] as string;
-    
-    const [game, user] = await Promise.all([
+    const requester = getRequester(req);
+    const [game, settings] = await Promise.all([
       prisma.game.findFirst({
         where: { status: { in: ['WAITING', 'ACTIVE'] } },
         orderBy: { createdAt: 'desc' }
       }),
-      telegramId ? prisma.user.findUnique({ where: { telegramId } }) : Promise.resolve(null)
+      getSettings()
     ]);
 
-    if (!game) return res.json({ status: 'NONE', message: 'No active game. Please wait for the server to start a new round.' });
-    
-    // Fetch the user's cards for this game
-    let userCards: any[] = [];
-    if (user) {
-        userCards = await prisma.card.findMany({
-          where: { gameId: game.id, userId: user.id }
-        });
+    if (!game) {
+      return res.json({
+        status: 'NONE',
+        message: 'No active game. A new round will start shortly.',
+        user: null,
+        cards: [],
+        takenCardNumbers: [],
+        serverTime: Date.now(),
+        settings: publicSettings(settings)
+      });
     }
-    
-    const settings = await getSettings();
-    
-    res.json({ ...game, cards: userCards, user, serverTime: Date.now(), settings: {
-      maxCardsPerGame: settings?.maxCardsPerGame || 2,
-      cardPrice: settings?.cardPrice || 10,
-      gameIntervalSec: settings?.gameIntervalSec || 120
-    } });
+
+    let user = requester ? await findUserByTelegramId(requester.telegramId) : null;
+    let cards: any[] = [];
+    let takenCardNumbers: number[] = [];
+
+    if (user) {
+      cards = await prisma.card.findMany({ where: { gameId: game.id, userId: user.id } });
+    }
+    if (game.status === 'WAITING') {
+      const taken = await prisma.card.findMany({
+        where: { gameId: game.id },
+        select: { cardNumber: true }
+      });
+      takenCardNumbers = taken.map((card) => card.cardNumber);
+    }
+
+    res.json({
+      ...game,
+      cards,
+      user: slimUser(user),
+      takenCardNumbers,
+      serverTime: Date.now(),
+      settings: publicSettings(settings)
+    });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Internal server error' });
+    sendError(res, error);
   }
 });
 
-// Debug Engine
-router.get('/game/debug-engine', async (req, res) => {
-  res.json(getEngineDebugState());
-});
-
-// Get Taken Cards for Current Game (Issue #7: Parallelized)
-router.get('/game/current/cards', async (req, res) => {
+router.get('/game/current/cards', optionalTelegramAuth, async (_req, res) => {
   try {
     const game = await prisma.game.findFirst({
       where: { status: 'WAITING' },
@@ -139,493 +302,641 @@ router.get('/game/current/cards', async (req, res) => {
       select: { id: true }
     });
     if (!game) return res.json([]);
+
     const cards = await prisma.card.findMany({
       where: { gameId: game.id },
       select: { cardNumber: true }
     });
-    res.json(cards.map(c => c.cardNumber));
+    res.json(cards.map((card) => card.cardNumber));
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Internal server error' });
+    sendError(res, error);
   }
 });
 
-// Buy a Bingo Card
-router.post('/game/buy-card', async (req, res) => {
-  try {
-    const telegramId = req.headers['x-telegram-id'] as string;
-    const { cardNumber } = req.body;
-
-    if (!telegramId) return res.status(400).json({ error: 'Missing telegram id' });
-    if (!cardNumber || cardNumber < 1 || cardNumber > 400) {
-      return res.status(400).json({ error: 'Invalid card number. Please choose between 1 and 400.' });
-    }
-    
-    const [user, game] = await Promise.all([
-      prisma.user.findUnique({ where: { telegramId } }),
-      prisma.game.findFirst({
-        where: { status: 'WAITING' },
-        orderBy: { createdAt: 'desc' }
-      })
-    ]);
-    
-    console.log('[DEBUG buy-card] user:', user?.id, 'game:', game?.id, 'status:', game?.status);
-    
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    const userId = user.id;
-    
-    if (!game) {
-      return res.status(400).json({ error: 'No game is available for buying cards' });
-    }
-    
-    if (game.startTime && game.startTime.getTime() - Date.now() < 0) {
-      return res.status(400).json({ error: 'Game has already started, too late to buy!' });
-    }
-
-    const gameId = game.id;
-
-    // Use dynamic settings (Issue #14)
-    const settings = await getSettings();
-    const CARD_PRICE = settings?.cardPrice || 10;
-    const MAX_CARDS = settings?.maxCardsPerGame || 2;
-    const totalBalance = user.welcomeBonus + user.depositBalance + user.winningBalance;
-    if (totalBalance < CARD_PRICE) {
-      return res.status(400).json({ error: 'Insufficient balance' });
-    }
-
-    // Check if user has already bought max cards
-    const userCardCount = await prisma.card.count({
-      where: { gameId, userId }
-    });
-    if (userCardCount >= MAX_CARDS) {
-      return res.status(400).json({ error: `You can only buy up to ${MAX_CARDS} cards per game.` });
-    }
-    const isNewPlayer = userCardCount === 0;
-
-    // Attempt to deduct. Priority: Bonus -> Deposit -> Winning
-    let remain = CARD_PRICE;
-    let newBonus = user.welcomeBonus;
-    let newDeposit = user.depositBalance;
-    let newWinning = user.winningBalance;
-
-    if (newBonus >= remain) {
-      newBonus -= remain; remain = 0;
-    } else {
-      remain -= newBonus; newBonus = 0;
-    }
-
-    if (remain > 0) {
-      if (newDeposit >= remain) {
-        newDeposit -= remain; remain = 0;
-      } else {
-        remain -= newDeposit; newDeposit = 0;
-      }
-    }
-
-    if (remain > 0) {
-      newWinning -= remain; remain = 0;
-    }
-
-    // Issue #8: Removed redundant userHasCard query — @@unique constraint + P2002 handler catches this
-
-    // Deduct and create card in a transaction
-    const [updatedUser, card] = await prisma.$transaction([
-      prisma.user.update({
-        where: { id: userId },
-        data: {
-          welcomeBonus: newBonus,
-          depositBalance: newDeposit,
-          winningBalance: newWinning,
-          gamesPlayed: { increment: 1 }
-        }
-      }),
-      prisma.card.create({
-        data: {
-          gameId,
-          userId,
-          cardNumber,
-          gridData: generateCardGrid() as any
-        }
-      }),
-      prisma.game.update({
-        where: { id: gameId },
-        data: {
-          prizePool: { increment: CARD_PRICE }, // Adds 10 ETB to prize pool
-          ...(isNewPlayer ? { playerCount: { increment: 1 } } : {})
-        }
-      }),
-      prisma.transaction.create({
-        data: {
-          userId,
-          amount: CARD_PRICE,
-          type: 'BUY_CARD',
-          status: 'COMPLETED'
-        }
-      })
-    ]);
-
-    // Broadcast to others that this card is taken
-    io.emit('card_purchased', { gameId, cardNumber });
-
-    // Issue #5: Emit prize pool update so other users see it in real-time
-    const updatedGame = await prisma.game.findUnique({ where: { id: gameId }, select: { prizePool: true, playerCount: true } });
-    if (updatedGame) {
-      io.emit('prize_pool_updated', { gameId, prizePool: updatedGame.prizePool });
-      if (isNewPlayer) {
-        io.emit('player_count_updated', { gameId, playerCount: updatedGame.playerCount });
-      }
-    }
-
-    res.json({ card, user: updatedUser });
-  } catch (error: any) {
-    if (error.code === 'P2002') {
-      return res.status(400).json({ error: 'Card already taken, or you already bought a card for this game!' });
-    }
-    res.status(500).json({ error: 'Internal server error' });
-  }
+// Debug state is development-only.
+router.get('/game/debug-engine', async (_req, res) => {
+  if (config.isProduction) return res.status(404).json({ error: 'Not found' });
+  res.json(getEngineDebugState());
 });
 
-// Preview a card (see the grid before purchasing)
 router.post('/game/preview-card', async (req, res) => {
   try {
-    const { cardNumber } = req.body;
-    if (!cardNumber || cardNumber < 1 || cardNumber > 400) {
-      return res.status(400).json({ error: 'Invalid card number.' });
+    const cardNumber = Number(req.body?.cardNumber);
+    if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > 400) {
+      return res.status(400).json({ error: 'Card number must be between 1 and 400.' });
     }
-    const grid = generateCardGrid();
-    res.json({ cardNumber, gridData: grid });
+
+    const game = await prisma.game.findFirst({
+      where: { status: 'WAITING' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, startTime: true }
+    });
+    if (!game) return res.status(400).json({ error: 'No game is currently open for buying cards.' });
+    if (game.startTime && game.startTime.getTime() <= Date.now()) {
+      return res.status(400).json({ error: 'This round has already started.' });
+    }
+
+    res.json({
+      cardNumber,
+      gridData: generateCardGridFor(game.id, cardNumber),
+      gameId: game.id
+    });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Internal server error' });
+    sendError(res, error);
   }
 });
 
-// Call Bingo
+router.post('/game/buy-card', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    const cardNumber = Number(req.body?.cardNumber);
+    if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > 400) {
+      return res.status(400).json({ error: 'Card number must be between 1 and 400.' });
+    }
+
+    const settings = await getSettings();
+    const cardPrice = settings?.cardPrice ?? 10;
+    const maxCards = settings?.maxCardsPerGame ?? 2;
+
+    const result = await runLocked(async (tx) => {
+      const game = await tx.game.findFirst({
+        where: { status: 'WAITING' },
+        orderBy: { createdAt: 'desc' }
+      });
+      if (!game) throw new ApiError(400, 'No game is currently open for buying cards.');
+      if (game.startTime && game.startTime.getTime() <= Date.now()) {
+        throw new ApiError(400, 'Too late to buy: this round has already started.');
+      }
+
+      const locked = await tx.$queryRaw<
+        Array<{
+          id: string;
+          welcomeBonus: number;
+          depositBalance: number;
+          winningBalance: number;
+        }>
+      >`
+        SELECT "id", "welcomeBonus", "depositBalance", "winningBalance"
+        FROM "User"
+        WHERE "telegramId" = ${telegramId}
+        FOR UPDATE
+      `;
+      const user = locked[0];
+      if (!user) throw new ApiError(404, 'User not found.');
+
+      const existingUserCards = await tx.card.count({
+        where: { gameId: game.id, userId: user.id }
+      });
+      if (existingUserCards >= maxCards) {
+        throw new ApiError(400, `You can only buy up to ${maxCards} cards per game.`);
+      }
+
+      const alreadyTaken = await tx.card.findUnique({
+        where: { gameId_cardNumber: { gameId: game.id, cardNumber } }
+      });
+      if (alreadyTaken) throw new ApiError(409, 'Card already taken. Please choose another one.', 'CARD_TAKEN');
+
+      if (totalBalance(user) < cardPrice) {
+        throw new ApiError(400, 'Insufficient balance.', 'INSUFFICIENT_BALANCE');
+      }
+
+      let remaining = cardPrice;
+      let welcomeBonus = user.welcomeBonus;
+      let depositBalance = user.depositBalance;
+      let winningBalance = user.winningBalance;
+
+      if (welcomeBonus >= remaining) {
+        welcomeBonus -= remaining;
+        remaining = 0;
+      } else {
+        remaining -= welcomeBonus;
+        welcomeBonus = 0;
+      }
+      if (remaining > 0) {
+        if (depositBalance >= remaining) {
+          depositBalance -= remaining;
+          remaining = 0;
+        } else {
+          remaining -= depositBalance;
+          depositBalance = 0;
+        }
+      }
+      if (remaining > 0) {
+        winningBalance -= remaining;
+      }
+
+      const updatedUser = await tx.user.update({
+        where: { id: user.id },
+        data: { welcomeBonus, depositBalance, winningBalance }
+      });
+
+      const card = await tx.card.create({
+        data: {
+          gameId: game.id,
+          userId: user.id,
+          cardNumber,
+          gridData: generateCardGridFor(game.id, cardNumber)
+        }
+      });
+
+      const updatedGame = await tx.game.update({
+        where: { id: game.id },
+        data: {
+          prizePool: { increment: cardPrice },
+          ...(existingUserCards === 0 ? { playerCount: { increment: 1 } } : {})
+        }
+      });
+
+      await tx.transaction.create({
+        data: {
+          userId: user.id,
+          amount: cardPrice,
+          type: 'BUY_CARD',
+          status: 'COMPLETED',
+          reference: makeReference('BUY')
+        }
+      });
+
+      return { card, user: updatedUser, game: updatedGame, isNewPlayer: existingUserCards === 0 };
+    });
+
+    io.emit('card_purchased', { gameId: result.game.id, cardNumber });
+    io.emit('prize_pool_updated', { gameId: result.game.id, prizePool: result.game.prizePool });
+    if (result.isNewPlayer) {
+      io.emit('player_count_updated', { gameId: result.game.id, playerCount: result.game.playerCount });
+    }
+
+    res.json({ card: result.card, user: slimUser(result.user) });
+  } catch (error: any) {
+    if (error?.code === 'P2002') {
+      return res.status(409).json({ error: 'Card already taken. Please choose another one.', code: 'CARD_TAKEN' });
+    }
+    sendError(res, error);
+  }
+});
+
 router.post('/game/bingo', async (req, res) => {
   try {
-    const telegramId = req.headers['x-telegram-id'] as string;
-    if (!telegramId) return res.status(400).json({ error: 'Missing telegram id' });
-    
-    const [user, game] = await Promise.all([
-      prisma.user.findUnique({ where: { telegramId } }),
-      prisma.game.findFirst({
-        where: { status: 'ACTIVE' },
-        orderBy: { createdAt: 'desc' }
-      })
-    ]);
+    const telegramId = requireTelegramId(req);
+    const user = await findUserByTelegramId(telegramId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
 
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    if (!game) return res.status(400).json({ error: 'No active game to call BINGO on' });
+    const game = await prisma.game.findFirst({
+      where: { status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (!game) return res.status(400).json({ error: 'No active game to call BINGO on.' });
 
     const cards = await prisma.card.findMany({
       where: { gameId: game.id, userId: user.id }
     });
-    if (cards.length === 0) return res.status(400).json({ error: 'You do not have a card for this game' });
+    if (cards.length === 0) return res.status(400).json({ error: 'You do not have a card for this game.' });
 
-    let validCard = null;
+    if (cards.every((card: any) => card.isDisqualified)) {
+      return res.status(400).json({ error: 'You are disqualified from this round.' });
+    }
+
+    let validCard: (typeof cards)[number] | null = null;
     for (const card of cards) {
       if ((card as any).isDisqualified) continue;
-      
-      const gridData = card.gridData as number[][];
-      const isValid = checkBingo(gridData, game.drawnNumbers);
-      if (isValid) {
+      if (checkBingo(card.gridData as number[][], game.drawnNumbers)) {
         validCard = card;
         break;
       }
     }
-    
-    if (!validCard) {
-       const penaltyAmount = 10;
-       let newDeposit = user.depositBalance;
-       let newWinning = user.winningBalance;
 
-       if (newDeposit >= penaltyAmount) {
-         newDeposit -= penaltyAmount;
-       } else {
-         const remainder = penaltyAmount - newDeposit;
-         newDeposit = 0;
-         newWinning = Math.max(0, newWinning - remainder);
-       }
-       
-       const transactionOps: any[] = [
-          prisma.user.update({
-             where: { id: user.id },
-             data: { depositBalance: newDeposit, winningBalance: newWinning }
-          }),
-          prisma.card.updateMany({
-             where: { gameId: game.id, userId: user.id },
-             data: { isDisqualified: true }
-          }),
-          prisma.transaction.create({
-             data: {
-                userId: user.id,
-                amount: penaltyAmount,
-                type: 'FEE',
-                status: 'COMPLETED',
-                reference: `PENALTY-FALSE-BINGO-${game.id.substring(0,8)}`
-             }
-          })
-       ];
-       await prisma.$transaction(transactionOps);
-       
-       return res.status(400).json({ error: 'FALSE BINGO! You have been disqualified and fined 10 ETB!' });
+    if (!validCard) {
+      const penaltySettings = await getSettings();
+      const penaltyAmount = Math.max(0, penaltySettings?.cardPrice ?? 10);
+      const reference = makeReference(`PENALTY-${game.id.substring(0, 8)}-${user.id.substring(0, 4)}`);
+
+      await runSerializable(async (tx) => {
+        // Claim the cards first. The conditional update takes a row lock, so a
+        // second simultaneous false call updates 0 rows and cannot fine again.
+        const disqualified = await tx.card.updateMany({
+          where: { gameId: game.id, userId: user.id, isDisqualified: false },
+          data: { isDisqualified: true }
+        });
+        if (disqualified.count === 0) return;
+
+        const locked = await tx.$queryRaw<
+          Array<{ depositBalance: number; winningBalance: number }>
+        >`SELECT "depositBalance", "winningBalance" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
+        const balances = locked[0];
+        if (!balances) return;
+
+        const available = balances.depositBalance + balances.winningBalance;
+        const fine = Math.min(penaltyAmount, Math.max(0, available));
+
+        let depositBalance = balances.depositBalance;
+        let winningBalance = balances.winningBalance;
+        if (fine > 0) {
+          if (depositBalance >= fine) {
+            depositBalance -= fine;
+          } else {
+            const remainder = fine - depositBalance;
+            depositBalance = 0;
+            winningBalance = Math.max(0, winningBalance - remainder);
+          }
+        }
+
+        await tx.user.update({
+          where: { id: user.id },
+          data: { depositBalance, winningBalance }
+        });
+        if (fine > 0) {
+          await tx.transaction.create({
+            data: {
+              userId: user.id,
+              amount: fine,
+              type: 'FEE',
+              status: 'COMPLETED',
+              reference
+            }
+          });
+        }
+      });
+
+      return res.status(400).json({
+        error:
+          penaltyAmount > 0
+            ? 'FALSE BINGO! You have been disqualified and fined.'
+            : 'FALSE BINGO! You have been disqualified from this round.',
+        code: 'FALSE_BINGO'
+      });
     }
 
-    // 2. Delegate to Engine for Grace Period Processing
     const winnerName = user.username || user.firstName || 'A Player';
     const result = await registerBingoCall(game.id, user.id, validCard.id, winnerName);
-
     if (!result.success) {
-       return res.status(400).json({ error: result.reason });
+      return res.status(400).json({ error: result.reason || 'BINGO call rejected.' });
     }
 
-    res.json({ success: true, message: 'BINGO CALL RECEIVED! Checking for ties...' });
-  } catch (error: any) {
-    console.error(error);
-    res.status(500).json({ error: 'Failed to call bingo' });
+    res.json({ success: true, message: 'BINGO call received. Checking for ties...' });
+  } catch (error) {
+    sendError(res, error);
   }
 });
 
-// Deposit (Issue #12: Uses x-telegram-id header instead of userId in body)
 router.post('/wallet/deposit', async (req, res) => {
+  let transactionId: string | null = null;
   try {
-    const telegramId = req.headers['x-telegram-id'] as string;
-    const { userId: bodyUserId, amount, phoneNumber, returnUrl } = req.body;
-    if (!amount || amount <= 0) return res.status(400).json({ error: 'Invalid amount' });
+    const telegramId = requireTelegramId(req);
+    const user = await findUserByTelegramId(telegramId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
 
-    // Support both old (userId in body) and new (telegramId header) approaches
-    let user;
-    if (telegramId) {
-      user = await prisma.user.findUnique({ where: { telegramId } });
-    } else if (bodyUserId) {
-      user = await prisma.user.findUnique({ where: { id: bodyUserId } });
+    const amount = Number(req.body?.amount);
+    if (!Number.isFinite(amount) || amount < 10 || amount > 100000) {
+      return res.status(400).json({ error: 'Deposit amount must be between 10 and 100,000 ETB.' });
     }
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    const userId = user.id;
 
-    const tx_ref = `TX-${Date.now()}-${userId.substring(0,8)}`;
-
-    await prisma.transaction.create({
+    const txRef = makeReference('TX');
+    const transaction = await prisma.transaction.create({
       data: {
-        userId,
+        userId: user.id,
         amount,
         type: 'DEPOSIT',
         status: 'PENDING',
-        reference: tx_ref
+        reference: txRef
       }
     });
+    transactionId = transaction.id;
 
-    // If Chapa isn't configured, fallback to instant mock deposit for testing
-    if (CHAPA_SECRET_KEY.includes('TEST-xxxx')) {
-      await prisma.$transaction([
-        prisma.transaction.update({ where: { reference: tx_ref }, data: { status: 'COMPLETED' } }),
-        prisma.user.update({ where: { id: userId }, data: { depositBalance: { increment: amount } } })
-      ]);
-      return res.json({ success: true, message: 'Mock Deposit Successful (Add CHAPA_SECRET_KEY to .env to use real payments)' });
+    if (config.allowMockDeposits) {
+      await prisma.$transaction(async (tx) => {
+        const completed = await tx.transaction.updateMany({
+          where: { id: transaction.id, status: 'PENDING' },
+          data: { status: 'COMPLETED' }
+        });
+        if (completed.count === 1) {
+          await tx.user.update({
+            where: { id: user.id },
+            data: { depositBalance: { increment: amount } }
+          });
+        }
+      });
+      return res.json({ success: true, message: 'Mock deposit completed (development only).', txRef });
     }
 
-    const chapaRequest: any = {
-       amount: amount.toString(),
-       currency: 'ETB',
-       email: user.username ? `${user.username}@t.me` : 'test@relaxbingo.com',
-       first_name: user.firstName || 'Player',
-       last_name: user.lastName || 'RelaxBingo',
-       phone_number: phoneNumber, // Passes the phone number to pre-fill Chapa's checkout page!
-       tx_ref: tx_ref,
-       callback_url: `${process.env.BACKEND_URL}/api/wallet/webhook`,
-       return_url: returnUrl ? (returnUrl.includes('?') ? `${returnUrl}&tx_ref=${tx_ref}` : `${returnUrl}?tx_ref=${tx_ref}`) : `${process.env.MINI_APP_URL}`,
-       customization: {
-          title: "RelaxBingo",
+    if (!config.chapaSecretKey) {
+      await prisma.transaction.update({
+        where: { id: transaction.id },
+        data: { status: 'FAILED' }
+      });
+      return res.status(503).json({ error: 'Payments are temporarily unavailable. Please try again later.' });
+    }
+
+    const backendUrl = config.backendUrl || `http://localhost:${config.port}`;
+    const fallbackReturn = config.miniAppUrl || config.frontendUrl || backendUrl;
+    const returnUrlRaw = typeof req.body?.returnUrl === 'string' ? req.body.returnUrl.trim() : '';
+    const returnUrl = safeReturnUrl(returnUrlRaw, fallbackReturn);
+
+    const chapaResponse = await axios.post(
+      'https://api.chapa.co/v1/transaction/initialize',
+      {
+        amount: amount.toString(),
+        currency: 'ETB',
+        email: user.username ? `${user.username}@t.me` : 'test@relaxbingo.com',
+        first_name: user.firstName || 'Player',
+        last_name: user.lastName || 'RelaxBingo',
+        phone_number: typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : undefined,
+        tx_ref: txRef,
+        callback_url: `${backendUrl}/api/wallet/webhook`,
+        return_url: returnUrl.includes('?') ? `${returnUrl}&tx_ref=${txRef}` : `${returnUrl}?tx_ref=${txRef}`,
+        customization: {
+          title: 'RelaxBingo',
           description: `Deposit ${amount} ETB to Relax Bingo wallet`
-       }
-    };
+        }
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${config.chapaSecretKey}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 20000
+      }
+    );
 
-    const chapaResponse = await axios.post('https://api.chapa.co/v1/transaction/initialize', chapaRequest, {
-       headers: {
-           Authorization: `Bearer ${CHAPA_SECRET_KEY}`,
-           'Content-Type': 'application/json'
-       }
-    });
-
-    if (chapaResponse.data && chapaResponse.data.status === 'success') {
-       return res.json({ success: true, checkoutUrl: chapaResponse.data.data.checkout_url, txRef: tx_ref });
-    } else {
-       return res.status(400).json({ error: 'Failed to initialize Chapa payment' });
+    if (chapaResponse.data?.status === 'success' && chapaResponse.data?.data?.checkout_url) {
+      return res.json({
+        success: true,
+        checkoutUrl: chapaResponse.data.data.checkout_url,
+        txRef
+      });
     }
 
+    await prisma.transaction.update({ where: { id: transaction.id }, data: { status: 'FAILED' } });
+    return res.status(400).json({ error: 'Failed to initialize the payment. Please try again.' });
   } catch (error: any) {
-    console.error(error.response?.data || error);
-    res.status(500).json({ error: error.response?.data?.message || error.message || 'Failed to deposit' });
+    if (transactionId) {
+      await prisma.transaction
+        .update({ where: { id: transactionId }, data: { status: 'FAILED' } })
+        .catch(() => undefined);
+    }
+    console.error('Deposit error:', error.response?.data || error);
+    res.status(500).json({ error: error.response?.data?.message || 'Failed to start the deposit.' });
   }
 });
 
-// Chapa Webhook
+// Chapa webhook. Signature is computed over the raw request body.
 router.post('/wallet/webhook', async (req, res) => {
   try {
-    const hash = req.headers['x-chapa-signature'] || req.headers['chapa-signature'];
-    
-    // Verify HMAC signature to prevent hackers from faking payments
-    const crypto = require('crypto');
-    const secret = process.env.CHAPA_WEBHOOK_SECRET || process.env.CHAPA_SECRET_KEY || '';
-    const generatedHash = crypto.createHmac('sha256', secret).update(JSON.stringify(req.body)).digest('hex');
-    
-    if (hash !== generatedHash) {
-      console.warn('Invalid Chapa Webhook Signature');
+    const secret = config.chapaWebhookSecret || config.chapaSecretKey;
+    if (!secret) return res.status(503).send('Webhook secret not configured');
+
+    const signatureHeader = req.headers['x-chapa-signature'] || req.headers['chapa-signature'];
+    const signature = Array.isArray(signatureHeader) ? signatureHeader[0] : signatureHeader;
+    const rawBody = (req as any).rawBody as Buffer | undefined;
+    if (!signature || !rawBody) return res.status(400).send('Missing signature');
+
+    const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+    const provided = Buffer.from(String(signature), 'hex');
+    const expectedBuffer = Buffer.from(expected, 'hex');
+    if (provided.length !== expectedBuffer.length || !crypto.timingSafeEqual(provided, expectedBuffer)) {
+      console.warn('Invalid Chapa webhook signature');
       return res.status(401).send('Forbidden');
     }
 
-    const { event, data } = req.body;
-    if (event === 'charge.success') {
-      const tx = await prisma.transaction.findFirst({ where: { reference: data.tx_ref } });
-      if (tx && tx.status === 'PENDING') {
-        try {
-          // Use strict 'where: { status: PENDING }' to prevent double-spend race conditions!
-          await prisma.$transaction([
-            prisma.transaction.update({ 
-              where: { id: tx.id, status: 'PENDING' }, 
-              data: { status: 'COMPLETED' } 
-            }),
-            prisma.user.update({ 
-              where: { id: tx.userId }, 
-              data: { depositBalance: { increment: tx.amount } } 
-            })
-          ]);
-        } catch (e: any) {
-          if (e.code === 'P2025') console.log('Transaction already processed concurrently');
-        }
+    const { event, data } = req.body || {};
+    if (event === 'charge.success' && data?.tx_ref) {
+      const transaction = await prisma.transaction.findUnique({ where: { reference: data.tx_ref } });
+      if (!transaction) return res.sendStatus(200);
+      if (transaction.status !== 'PENDING') return res.sendStatus(200);
+
+      if (data.amount !== undefined && Number(data.amount) !== transaction.amount) {
+        console.warn('Chapa webhook amount mismatch', { expected: transaction.amount, received: data.amount });
+        return res.status(400).send('Amount mismatch');
       }
+      if (data.currency !== undefined && String(data.currency).toUpperCase() !== 'ETB') {
+        return res.status(400).send('Currency mismatch');
+      }
+
+      await prisma.$transaction(async (tx) => {
+        const completed = await tx.transaction.updateMany({
+          where: { id: transaction.id, status: 'PENDING' },
+          data: { status: 'COMPLETED' }
+        });
+        if (completed.count === 0) return;
+        await tx.user.update({
+          where: { id: transaction.userId },
+          data: { depositBalance: { increment: transaction.amount } }
+        });
+      });
     }
-    res.sendStatus(200);
+
+    return res.sendStatus(200);
   } catch (error) {
     console.error('Webhook error:', error);
-    res.sendStatus(200); // Always return 200 to prevent Chapa from retrying
+    // Return 500 so Chapa retries transient failures. Invalid signatures never reach this point.
+    return res.sendStatus(500);
   }
 });
 
-// Chapa Verification (Fallback for Local Testing)
 router.get('/wallet/verify/:tx_ref', async (req, res) => {
   try {
-    const { tx_ref } = req.params;
-    const tx = await prisma.transaction.findUnique({ where: { reference: tx_ref } });
-    if (!tx) return res.status(404).json({ error: 'Transaction not found' });
-    if (tx.status !== 'PENDING') return res.json({ success: true, message: 'Transaction already processed' });
+    const telegramId = requireTelegramId(req);
+    const user = await findUserByTelegramId(telegramId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
 
-    const verifyRes = await axios.get(`https://api.chapa.co/v1/transaction/verify/${tx_ref}`, {
-      headers: { Authorization: `Bearer ${CHAPA_SECRET_KEY}` }
+    const transaction = await prisma.transaction.findUnique({ where: { reference: req.params.tx_ref } });
+    if (!transaction || transaction.userId !== user.id) {
+      return res.status(404).json({ error: 'Transaction not found.' });
+    }
+    if (transaction.status !== 'PENDING') {
+      return res.json({
+        success: transaction.status === 'COMPLETED',
+        status: transaction.status,
+        message:
+          transaction.status === 'COMPLETED'
+            ? 'Payment already processed.'
+            : 'This payment did not complete.'
+      });
+    }
+    if (!config.chapaSecretKey) {
+      return res.status(503).json({ error: 'Payments are temporarily unavailable.' });
+    }
+
+    const verifyResponse = await axios.get(
+      `https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(req.params.tx_ref)}`,
+      {
+        headers: { Authorization: `Bearer ${config.chapaSecretKey}` },
+        timeout: 20000
+      }
+    );
+
+    const payment = verifyResponse.data?.data;
+    if (payment?.status !== 'success') {
+      return res.status(400).json({ error: 'Payment has not completed yet.' });
+    }
+    if (payment.tx_ref !== undefined && String(payment.tx_ref) !== transaction.reference) {
+      return res.status(400).json({ error: 'Payment reference does not match.' });
+    }
+    if (payment.amount !== undefined && Number(payment.amount) !== transaction.amount) {
+      return res.status(400).json({ error: 'Payment amount does not match.' });
+    }
+    if (payment.currency !== undefined && String(payment.currency).toUpperCase() !== 'ETB') {
+      return res.status(400).json({ error: 'Payment currency does not match.' });
+    }
+
+    let credited = false;
+    await prisma.$transaction(async (tx) => {
+      const completed = await tx.transaction.updateMany({
+        where: { id: transaction.id, status: 'PENDING' },
+        data: { status: 'COMPLETED' }
+      });
+      if (completed.count === 0) return;
+      credited = true;
+      await tx.user.update({
+        where: { id: transaction.userId },
+        data: { depositBalance: { increment: transaction.amount } }
+      });
     });
 
-    if (verifyRes.data?.data?.status === 'success') {
-      try {
-        await prisma.$transaction([
-          prisma.transaction.update({ 
-            where: { id: tx.id, status: 'PENDING' }, 
-            data: { status: 'COMPLETED' } 
-          }),
-          prisma.user.update({ 
-            where: { id: tx.userId }, 
-            data: { depositBalance: { increment: tx.amount } } 
-          })
-        ]);
-        return res.json({ success: true, message: 'Payment verified successfully!' });
-      } catch (e: any) {
-        if (e.code === 'P2025') {
-          return res.json({ success: true, message: 'Payment already verified concurrently' });
-        }
-        throw e;
-      }
-    }
-    res.status(400).json({ error: 'Payment not successful yet' });
+    return res.json({
+      success: true,
+      status: 'COMPLETED',
+      message: credited ? 'Payment verified successfully!' : 'Payment already processed.'
+    });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Failed to verify transaction' });
+    sendError(res, error);
   }
 });
 
-// Withdraw (Issues #11, #12, #14: uses telegramId header, DB transaction, dynamic settings)
 router.post('/wallet/withdraw', async (req, res) => {
   try {
-    const telegramId = req.headers['x-telegram-id'] as string;
-    const { userId: bodyUserId, amount, phoneNumber } = req.body;
+    const telegramId = requireTelegramId(req);
+    const rawAmount = Number(req.body?.amount);
+    const amount = Math.round(rawAmount * 100) / 100;
+    const payoutPhoneRaw = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
+    const payoutName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : null;
 
-    // Support both old (userId in body) and new (telegramId header) approaches
-    let user;
-    if (telegramId) {
-      user = await prisma.user.findUnique({ where: { telegramId } });
-    } else if (bodyUserId) {
-      user = await prisma.user.findUnique({ where: { id: bodyUserId } });
+    const digits = payoutPhoneRaw.replace(/[^0-9]/g, '');
+    if (digits.length < 9 || digits.length > 15) {
+      return res.status(400).json({ error: 'Please provide a valid Telebirr phone number.' });
     }
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    const userId = user.id;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ error: 'Invalid withdrawal amount.' });
+    }
 
-    // Use dynamic settings (Issue #14)
     const settings = await getSettings();
-    const WITHDRAWAL_FEE = settings?.withdrawalFee || 20.0;
-    const MIN_WITHDRAWAL = settings?.minWithdrawal || 50.0;
-    const MIN_GAMES = settings?.minGamesPlayed || 5;
+    const withdrawalFee = settings?.withdrawalFee ?? 20;
+    const minWithdrawal = settings?.minWithdrawal ?? 50;
+    const minGamesPlayed = settings?.minGamesPlayed ?? 5;
 
-    if (amount < MIN_WITHDRAWAL) {
-      return res.status(400).json({ error: `Minimum withdrawal is ${MIN_WITHDRAWAL} ETB` });
+    if (amount < minWithdrawal) {
+      return res.status(400).json({ error: `Minimum withdrawal is ${minWithdrawal} ETB.` });
     }
-    if (user.gamesPlayed < MIN_GAMES) {
-      return res.status(400).json({ error: `You must play at least ${MIN_GAMES} games` });
-    }
-
-    const availableWithdrawal = user.depositBalance + user.winningBalance;
-    if (availableWithdrawal < amount) {
-      return res.status(400).json({ error: 'Insufficient funds for withdrawal' });
+    if (amount <= withdrawalFee) {
+      return res.status(400).json({ error: `Withdrawal amount must be greater than the ${withdrawalFee} ETB fee.` });
     }
 
-    // Deduct amount. Priority: winningBalance, then depositBalance.
-    let remain = amount;
-    let newWinning = user.winningBalance;
-    let newDeposit = user.depositBalance;
+    const result = await runSerializable(async (tx) => {
+      const locked = await tx.$queryRaw<
+        Array<{
+          id: string;
+          depositBalance: number;
+          winningBalance: number;
+          gamesPlayed: number;
+        }>
+      >`
+        SELECT "id", "depositBalance", "winningBalance", "gamesPlayed"
+        FROM "User"
+        WHERE "telegramId" = ${telegramId}
+        FOR UPDATE
+      `;
+      const user = locked[0];
+      if (!user) throw new ApiError(404, 'User not found.');
 
-    if (newWinning >= remain) {
-      newWinning -= remain; remain = 0;
-    } else {
-      remain -= newWinning; newWinning = 0;
-    }
+      if (user.gamesPlayed < minGamesPlayed) {
+        throw new ApiError(400, `You must finish at least ${minGamesPlayed} games before withdrawing.`);
+      }
 
-    if (remain > 0) {
-      newDeposit -= remain; remain = 0;
-    }
+      const available = user.depositBalance + user.winningBalance;
+      if (available < amount) {
+        throw new ApiError(400, 'Insufficient withdrawable funds.', 'INSUFFICIENT_BALANCE');
+      }
 
-    // The user receives: amount - WITHDRAWAL_FEE
-    const finalAmount = amount - WITHDRAWAL_FEE;
+      const fromWinning = Math.min(user.winningBalance, amount);
+      const fromDeposit = amount - fromWinning;
 
-    // Issue #11: Wrap everything in a single DB transaction
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: userId },
+      const updatedUser = await tx.user.update({
+        where: { id: user.id },
         data: {
-          winningBalance: newWinning,
-          depositBalance: newDeposit
+          winningBalance: user.winningBalance - fromWinning,
+          depositBalance: user.depositBalance - fromDeposit
         }
-      }),
-      prisma.transaction.create({
+      });
+
+      const payout = await tx.transaction.create({
         data: {
-          userId,
+          userId: user.id,
           amount,
           type: 'WITHDRAW',
-          status: 'COMPLETED',
-          reference: `WD-${Date.now()}`
+          status: 'PENDING',
+          reference: makeReference('WD'),
+          payoutPhone: digits,
+          payoutName,
+          metadata: {
+            fromWinning,
+            fromDeposit,
+            fee: withdrawalFee,
+            finalAmount: Math.round((amount - withdrawalFee) * 100) / 100
+          }
         }
-      }),
-      prisma.transaction.create({
-        data: {
-          userId,
-          amount: WITHDRAWAL_FEE,
-          type: 'FEE',
-          status: 'COMPLETED',
-          reference: `FEE-${Date.now()}`
-        }
-      })
-    ]);
+      });
 
-    res.json({ success: true, finalAmount, message: 'Withdrawal processed successfully' });
+      return {
+        payout,
+        user: updatedUser,
+        fee: withdrawalFee,
+        finalAmount: Math.round((amount - withdrawalFee) * 100) / 100
+      };
+    });
+
+    // Notify configured admin Telegram accounts (best effort, non-blocking).
+    if (config.adminTelegramIds.length > 0) {
+      import('../server')
+        .then(({ bot }) => {
+          if (!bot) return;
+          const text = `💸 Withdrawal request\nUser: @${result.user.username || result.user.id}\nAmount: ${amount} ETB\nPhone: ${payoutPhoneRaw}\nNet: ${result.finalAmount} ETB\nRef: ${result.payout.reference}`;
+          Promise.all(
+            config.adminTelegramIds.map((adminId) =>
+              bot.telegram.sendMessage(adminId, text).catch(() => undefined)
+            )
+          );
+        })
+        .catch(() => undefined);
+    }
+
+    res.json({
+      success: true,
+      status: 'PENDING',
+      message: 'Withdrawal request submitted. An admin will review it.',
+      amount,
+      fee: result.fee,
+      finalAmount: result.finalAmount,
+      reference: result.payout.reference,
+      balance: slimUser(result.user)
+    });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: 'Failed to process withdrawal' });
+    sendError(res, error);
+  }
+});
+
+router.get('/wallet/withdrawals', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    const user = await findUserByTelegramId(telegramId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const withdrawals = await prisma.transaction.findMany({
+      where: { userId: user.id, type: 'WITHDRAW' },
+      orderBy: { createdAt: 'desc' },
+      take: 20
+    });
+    res.json(withdrawals);
+  } catch (error) {
+    sendError(res, error);
   }
 });
 
