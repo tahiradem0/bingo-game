@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { prisma } from '../db';
 import { io } from '../server';
 import { checkBingo, splitPrizePool } from '../gameEngine';
+import { refundWaitingGame } from './refund';
 
 const serverId = crypto.randomUUID();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -644,9 +645,30 @@ async function engineLoop() {
       ]);
       const minPlayers = Math.max(1, Number(waitingSettings?.minPlayersToStart ?? 2));
 
-      // A round only starts with real competition. A lone player keeps their
-      // card for the next round instead of being charged a fee for a solo game.
+      // A round only starts with real competition. When it cannot start, every
+      // card is refunded automatically: no player pays for a round that never
+      // ran, and nobody has to press a cancel button.
       if (cardCount === 0 || joiners.length < minPlayers) {
+        const waitingId = gameState.waitingGameId;
+        if (cardCount > 0 && waitingId) {
+          try {
+            const refund = await refundWaitingGame(waitingId);
+            if (refund.users > 0) {
+              invalidateSettingsCache();
+              io.emit('cards_refunded', {
+                gameId: waitingId,
+                refund: refund.total,
+                players: joiners.length,
+                minPlayers
+              });
+              io.emit('prize_pool_updated', { gameId: waitingId, prizePool: 0 });
+              io.emit('player_count_updated', { gameId: waitingId, playerCount: 0 });
+            }
+          } catch (error) {
+            console.error('Auto refund failed:', error);
+          }
+        }
+
         const targetStart = new Date(Date.now() + intervalSecs * 1000);
         await prisma.game.update({
           where: { id: gameState.waitingGameId },

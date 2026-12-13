@@ -5,7 +5,6 @@ import {
   callBingo,
   getConfig,
   getUser,
-  cancelCards,
   getWinners,
   getStreak,
   claimStreak
@@ -112,18 +111,6 @@ const renderJackpotBanner = (game) => {
   `;
 };
 
-const renderLiveStrip = (game) => {
-  const settings = game?.settings || runtimeConfig || {};
-  if (!settings.liveCountEnabled) return '';
-  return `
-    <div class="live-strip">
-      <span class="live-pill"><span class="live-dot"></span><b id="live-players">${game?.livePlayers ?? 0}</b> online</span>
-      <span class="live-room"><span class="live-room-dot"></span>${game?.playerCount || 0} playing this room</span>
-      <button id="btn-howto" class="help-chip" aria-label="How to play">?</button>
-    </div>
-  `;
-};
-
 const renderWinnersTicker = () => {
   if (!cachedWinners.length) return '';
   const items = cachedWinners
@@ -216,7 +203,6 @@ export const renderPlay = async (container) => {
       container.innerHTML = `
         ${renderStatsBar(game, totalBalanceOf(game))}
         ${renderJackpotBanner(game)}
-        ${renderLiveStrip(game)}
         ${renderWinnersTicker()}
         <div class="glass wallet-card">
           <h2>${game.message}</h2>
@@ -280,7 +266,6 @@ const updatePlayUI = (container, game) => {
 
   let ui = renderStatsBar(game, totalBalance);
   ui += renderJackpotBanner(game);
-  ui += renderLiveStrip(game);
   ui += renderWinnersTicker();
 
   ui += `
@@ -294,6 +279,7 @@ const updatePlayUI = (container, game) => {
         <input type="checkbox" id="automark-cb" class="automark-input" ${autoMarkEnabled ? 'checked' : ''}>
       </div>
       ${renderSoundToggle()}
+      <button id="btn-howto" class="help-chip" aria-label="How to play">?</button>
     </div>
   `;
 
@@ -328,26 +314,6 @@ const updatePlayUI = (container, game) => {
       (num) => !takenCardsList.has(num)
     );
 
-    const cartelSlots = Array.from({ length: maxCards })
-      .map((_, i) => {
-        const owned = myCards.length > i;
-        return `
-          <div class="cartel-slot ${owned ? 'owned' : myCards.length === i ? 'next' : ''}">
-            <span class="cartel-dot" aria-hidden="true"></span>
-            <div class="cartel-text">
-              <span class="cartel-name">Cartel ${String.fromCharCode(65 + i)}</span>
-              <span class="cartel-sub">${owned ? 'Card #' + myCards[i].cardNumber : 'Select below'}</span>
-            </div>
-            ${
-              owned
-                ? `<span class="cartel-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></span>`
-                : ''
-            }
-          </div>
-        `;
-      })
-      .join('');
-
     ui += `
       <div class="waiting-panel">
         <div class="waiting-pill">
@@ -369,22 +335,14 @@ const updatePlayUI = (container, game) => {
             : ''
         }
 
-        ${renderStreakCard()}
-
         <div class="shelf-head">
           <span>Your cards</span>
           <span class="shelf-count">${myCards.length} / ${maxCards}</span>
         </div>
 
-        <div class="cartel-row">${cartelSlots}</div>
-
-        ${
-          myCards.length > 0 && roomPlayers < minPlayers
-            ? `<button id="btn-cancel-cards" class="btn ghost cancel-cards-btn">
-                 Cancel & refund ${money(myCards.length * Number(runtimeConfig.cardPrice || 10))} ETB
-               </button>`
-            : ''
-        }
+        <div class="card-limit">
+          ${myCards.length > 0 ? `You picked <b>${myCards.length}</b> of <b>${maxCards}</b> cards` : `You can select up to <b>${maxCards}</b> cards`}
+        </div>
     `;
 
     if (myCards.length < maxCards) {
@@ -414,6 +372,7 @@ const updatePlayUI = (container, game) => {
       `;
     }
 
+    ui += renderStreakCard();
     ui += `</div>`;
 
     if (myCards.length > 0) {
@@ -612,29 +571,7 @@ const bindStaticEvents = (container) => {
     } else if (id === 'btn-retry-game') renderPlay(container);
     else if (id === 'btn-refresh-game') renderPlay(container);
     else if (id === 'btn-howto') showHowToModal();
-    else if (id === 'btn-cancel-cards') {
-      if (!window.confirm('Cancel all your cards for this round and refund them?')) return;
-      const button = target.closest('button');
-      if (button) {
-        button.disabled = true;
-        button.innerText = 'Refunding...';
-      }
-      cancelCards()
-        .then((result) => {
-          if (cachedGame && result.user) cachedGame.user = result.user;
-          myCards = [];
-          if (cachedGame) cachedGame.cards = [];
-          showToast(result.message || 'Cards refunded.', 'success');
-          if (playContainer) renderPlay(playContainer);
-        })
-        .catch((error) => {
-          showToast(error?.response?.data?.error || 'Could not refund your cards.', 'error');
-          if (button) {
-            button.disabled = false;
-            button.innerText = 'Cancel & refund';
-          }
-        });
-    } else if (id === 'btn-claim-streak') {
+    else if (id === 'btn-claim-streak') {
       const button = target.closest('button');
       if (button) {
         button.disabled = true;
@@ -785,12 +722,30 @@ socket.on('winner_ticker', (data) => {
   }
 });
 
-socket.on('live_players_updated', (data) => {
-  if (!data || typeof data.count !== 'number') return;
-  document.querySelectorAll('#live-players').forEach((el) => {
-    el.textContent = data.count;
-  });
-});
+// The round did not start (too few players). The server refunded every card,
+// so the player does not lose money for a game that never happened.
+const onCardsRefunded = async (data) => {
+  if (!data || (currentGameId && data.gameId && data.gameId !== currentGameId)) return;
+  myCards = [];
+  if (cachedGame) {
+    cachedGame.cards = [];
+    cachedGame.prizePool = 0;
+    cachedGame.playerCount = 0;
+  }
+  const amount = Number(data.refund || 0);
+  if (amount > 0) showToast(`Round did not start. ${money(amount)} ETB refunded to your balance.`, 'info');
+  try {
+    const user = await getUser();
+    if (cachedGame) cachedGame.user = user;
+    updateStat('wallet', totalBalanceOf({ user }));
+  } catch {
+    // Non-fatal.
+  }
+  const container = document.getElementById('view-play');
+  if (container && container.classList.contains('active')) renderPlay(container);
+};
+
+socket.on('cards_refunded', onCardsRefunded);
 
 socket.on('number_drawn', (data) => {
   if (currentGameId !== data.gameId) return;

@@ -46,6 +46,36 @@
   }
 }
 
+/* Card limit: one short line instead of five Cartel boxes. */
+.card-limit {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.card-limit b {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+/* How-to button now sits in the controls row. */
+.controls-row .help-chip {
+  margin-left: 0;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+}
+
+/* Streak card closes the waiting panel, under the card picker. */
+.waiting-panel .streak-card {
+  margin: 14px 0 0;
+}
+
 /* Stats bar: one tile per number. The prize tile has its own gold plate. */
 .stats-bar {
   display: grid;
