@@ -1,4 +1,15 @@
-import { getCurrentGame, getTakenCards, buyCard, callBingo, getConfig, getUser } from '../api.js';
+import {
+  getCurrentGame,
+  getTakenCards,
+  buyCard,
+  callBingo,
+  getConfig,
+  getUser,
+  cancelCards,
+  getWinners,
+  getStreak,
+  claimStreak
+} from '../api.js';
 import { socket } from '../socket.js';
 import { showToast, escapeHtml } from '../utils.js';
 import { renderCallerBoard, updateCallerBoard } from './CallerBoard.js';
@@ -12,10 +23,12 @@ let drawnNumbers = new Set();
 let drawnHistory = [];
 let takenCardsList = new Set();
 let autoMarkEnabled = localStorage.getItem('joybingo_automark') !== 'false';
-let runtimeConfig = { cardPrice: 10, maxCardsPerGame: 2 };
+let runtimeConfig = { cardPrice: 10, maxCardsPerGame: 5 };
 let playContainer = null;
 let renderToken = 0;
 let isFirstLoad = true;
+let cachedWinners = [];
+let cachedStreak = null;
 
 let localTimerInterval = null;
 let currentTargetTime = 0;
@@ -81,6 +94,91 @@ const renderBallHistory = () => {
   return html;
 };
 
+const money = (value) => Number(value || 0).toFixed(2);
+
+const renderJackpotBanner = (game) => {
+  const jackpot = game?.jackpot;
+  if (!jackpot?.enabled || !(Number(jackpot.amount) > 0)) return '';
+  return `
+    <div class="jackpot-banner">
+      <span class="jackpot-spark" aria-hidden="true">✦</span>
+      <div class="jackpot-body">
+        <span class="jackpot-label">MEGA JACKPOT</span>
+        <span class="jackpot-amount" id="jackpot-amount">${money(jackpot.amount)} ETB</span>
+        <span class="jackpot-sub">Win in ${jackpot.maxCalls || 18} calls or fewer</span>
+      </div>
+      <span class="jackpot-glow" aria-hidden="true"></span>
+    </div>
+  `;
+};
+
+const renderLiveStrip = (game) => {
+  const settings = game?.settings || runtimeConfig || {};
+  if (!settings.liveCountEnabled) return '';
+  return `
+    <div class="live-strip">
+      <span class="live-pill"><span class="live-dot"></span><b id="live-players">${game?.livePlayers ?? 0}</b> online</span>
+      <span class="live-room"><span class="live-room-dot"></span>${game?.playerCount || 0} playing this room</span>
+      <button id="btn-howto" class="help-chip" aria-label="How to play">?</button>
+    </div>
+  `;
+};
+
+const renderWinnersTicker = () => {
+  if (!cachedWinners.length) return '';
+  const items = cachedWinners
+    .map(
+      (entry) => `
+        <span class="ticker-item">
+          <span class="ticker-medal" aria-hidden="true">${entry.jackpot ? '💎' : '🏆'}</span>
+          <span class="ticker-name">${escapeHtml(entry.name)}</span>
+          <span class="ticker-prize">${money(entry.prize)} ETB</span>
+        </span>
+      `
+    )
+    .join('');
+  return `
+    <div class="winners-ticker">
+      <span class="ticker-label">Recent wins</span>
+      <div class="ticker-viewport">
+        <div class="ticker-track">${items}${items}</div>
+      </div>
+    </div>
+  `;
+};
+
+const renderStreakCard = () => {
+  const streak = cachedStreak;
+  if (!streak?.enabled) return '';
+  const rewards = (streak.rewards || []).slice(0, 7);
+  const days = rewards
+    .map((amount, index) => {
+      const day = index + 1;
+      const done = day < streak.streak || (day === streak.streak && streak.claimedToday);
+      const today = day === streak.streak && !streak.claimedToday;
+      return `
+        <div class="streak-day ${done ? 'done' : ''} ${today ? 'today' : ''}">
+          <span class="streak-day-label">D${day}</span>
+          <span class="streak-day-amount">${money(amount)}</span>
+        </div>
+      `;
+    })
+    .join('');
+  const action = streak.claimable
+    ? `<button id="btn-claim-streak" class="streak-claim">Claim ${money(streak.reward)} ETB</button>`
+    : `<button class="streak-claim claimed" disabled>Claimed today ✓</button>`;
+  return `
+    <div class="streak-card">
+      <div class="streak-head">
+        <span class="streak-title">Daily streak</span>
+        <span class="streak-fire">🔥 <b>${streak.streak}</b> day${streak.streak === 1 ? '' : 's'}</span>
+      </div>
+      <div class="streak-days">${days}</div>
+      ${action}
+    </div>
+  `;
+};
+
 const totalBalanceOf = (game) =>
   (game?.user?.depositBalance || 0) + (game?.user?.winningBalance || 0) + (game?.user?.welcomeBonus || 0);
 
@@ -99,18 +197,27 @@ export const renderPlay = async (container) => {
   }
 
   try {
-    const game = await getCurrentGame();
+    const [game, winners, streak] = await Promise.all([
+      getCurrentGame(),
+      getWinners().catch(() => []),
+      getStreak().catch(() => null)
+    ]);
     if (token !== renderToken) return;
 
     // /game/current already returns the public settings, so skip the extra
     // /config request (and its CORS round trip) on load.
     runtimeConfig = game.settings || (await getConfig());
     cachedGame = game;
+    cachedWinners = Array.isArray(winners) ? winners : [];
+    cachedStreak = streak;
 
     if (game.status === 'NONE') {
       stopLocalTimer();
       container.innerHTML = `
         ${renderStatsBar(game, totalBalanceOf(game))}
+        ${renderJackpotBanner(game)}
+        ${renderLiveStrip(game)}
+        ${renderWinnersTicker()}
         <div class="glass wallet-card">
           <h2>${game.message}</h2>
           <button id="btn-refresh-game" class="btn" style="margin-top: 20px;">Check for a new round</button>
@@ -167,9 +274,14 @@ const updatePlayUI = (container, game) => {
   // re-render (e.g. right after buying a card) would shift the offset by the
   // seconds that have elapsed and make the countdown jump forward.
   const totalBalance = totalBalanceOf(game);
-  const maxCards = runtimeConfig.maxCardsPerGame || game?.settings?.maxCardsPerGame || 2;
+  const maxCards = runtimeConfig.maxCardsPerGame || game?.settings?.maxCardsPerGame || 5;
+  const minPlayers = Math.max(1, Number(runtimeConfig.minPlayersToStart || 2));
+  const roomPlayers = Number(game?.playerCount || 0);
 
   let ui = renderStatsBar(game, totalBalance);
+  ui += renderJackpotBanner(game);
+  ui += renderLiveStrip(game);
+  ui += renderWinnersTicker();
 
   ui += `
     <div class="controls-row">
@@ -247,12 +359,32 @@ const updatePlayUI = (container, game) => {
 
         ${countdownUI}
 
+        ${
+          roomPlayers < minPlayers
+            ? `<div class="waiting-note">
+                 <span class="waiting-note-dot"></span>
+                 Waiting for ${minPlayers - roomPlayers} more player${minPlayers - roomPlayers === 1 ? '' : 's'}
+                 <b>${roomPlayers}/${minPlayers}</b>
+               </div>`
+            : ''
+        }
+
+        ${renderStreakCard()}
+
         <div class="shelf-head">
           <span>Your cards</span>
           <span class="shelf-count">${myCards.length} / ${maxCards}</span>
         </div>
 
         <div class="cartel-row">${cartelSlots}</div>
+
+        ${
+          myCards.length > 0 && roomPlayers < minPlayers
+            ? `<button id="btn-cancel-cards" class="btn ghost cancel-cards-btn">
+                 Cancel & refund ${money(myCards.length * Number(runtimeConfig.cardPrice || 10))} ETB
+               </button>`
+            : ''
+        }
     `;
 
     if (myCards.length < maxCards) {
@@ -479,6 +611,46 @@ const bindStaticEvents = (container) => {
       if (playContainer) updatePlayUI(playContainer, cachedGame);
     } else if (id === 'btn-retry-game') renderPlay(container);
     else if (id === 'btn-refresh-game') renderPlay(container);
+    else if (id === 'btn-howto') showHowToModal();
+    else if (id === 'btn-cancel-cards') {
+      if (!window.confirm('Cancel all your cards for this round and refund them?')) return;
+      const button = target.closest('button');
+      if (button) {
+        button.disabled = true;
+        button.innerText = 'Refunding...';
+      }
+      cancelCards()
+        .then((result) => {
+          if (cachedGame && result.user) cachedGame.user = result.user;
+          myCards = [];
+          if (cachedGame) cachedGame.cards = [];
+          showToast(result.message || 'Cards refunded.', 'success');
+          if (playContainer) renderPlay(playContainer);
+        })
+        .catch((error) => {
+          showToast(error?.response?.data?.error || 'Could not refund your cards.', 'error');
+          if (button) {
+            button.disabled = false;
+            button.innerText = 'Cancel & refund';
+          }
+        });
+    } else if (id === 'btn-claim-streak') {
+      const button = target.closest('button');
+      if (button) {
+        button.disabled = true;
+        button.innerText = 'Claiming...';
+      }
+      claimStreak()
+        .then((result) => {
+          showToast(result.message || 'Streak claimed!', 'success');
+          if (cachedGame && result.user) cachedGame.user = result.user;
+          if (playContainer) renderPlay(playContainer);
+        })
+        .catch((error) => {
+          showToast(error?.response?.data?.error || 'Could not claim the streak.', 'error');
+          if (button) button.disabled = false;
+        });
+    }
   };
 
   container.onchange = (event) => {
@@ -582,6 +754,42 @@ socket.on('card_purchased', (data) => {
     const cell = document.querySelector(`.select-card-cell[data-num="${data.cardNumber}"]`);
     if (cell && !cell.classList.contains('pending')) cell.remove();
   }
+});
+
+socket.on('jackpot_updated', (data) => {
+  if (!data || typeof data.amount !== 'number') return;
+  if (cachedGame?.jackpot) cachedGame.jackpot.amount = data.amount;
+  document.querySelectorAll('#jackpot-amount').forEach((el) => {
+    el.textContent = `${money(data.amount)} ETB`;
+  });
+});
+
+socket.on('winner_ticker', (data) => {
+  if (!data?.winners?.length) return;
+  cachedWinners = [
+    {
+      name: data.winners.join(' & '),
+      prize: Number(data.prize || 0) + Number(data.jackpot || 0),
+      jackpot: Number(data.jackpot || 0) > 0,
+      endedAt: data.endedAt || new Date().toISOString()
+    },
+    ...cachedWinners
+  ].slice(0, 10);
+
+  const ticker = document.querySelector('.winners-ticker');
+  if (ticker) {
+    ticker.outerHTML = renderWinnersTicker();
+  } else {
+    const liveStrip = document.querySelector('.live-strip');
+    if (liveStrip) liveStrip.insertAdjacentHTML('afterend', renderWinnersTicker());
+  }
+});
+
+socket.on('live_players_updated', (data) => {
+  if (!data || typeof data.count !== 'number') return;
+  document.querySelectorAll('#live-players').forEach((el) => {
+    el.textContent = data.count;
+  });
 });
 
 socket.on('number_drawn', (data) => {
@@ -690,8 +898,13 @@ const showWinnerCelebration = (data, isMe) => {
   overlay.className = 'celebration-overlay';
 
   const netPrize = parseFloat(data.prize || 0).toFixed(2);
+  const jackpotPrize = parseFloat(data.jackpotPrize || 0).toFixed(2);
   const isSplit = data.winners && data.winners.length > 1;
   const splitMessage = isSplit ? `<div class="celebration-split">Split pot with other winners</div>` : '';
+  const jackpotMessage =
+    Number(jackpotPrize) > 0
+      ? `<div class="celebration-jackpot">💎 JACKPOT +${jackpotPrize} ETB</div>`
+      : '';
 
   let titleText = '';
   if (!data.winners || data.winners.length === 0) titleText = `❌ ${data.message || 'Game Ended!'} ❌`;
@@ -728,6 +941,7 @@ const showWinnerCelebration = (data, isMe) => {
           ? `<div class="celebration-prize">
                <span class="prize-label">${isMe ? 'You won' : 'Prize'}</span>
                <span class="prize-amount">${netPrize} ETB</span>
+               ${jackpotMessage}
                ${splitMessage}
              </div>`
           : ''
@@ -758,4 +972,37 @@ const showWinnerCelebration = (data, isMe) => {
     if (event.target === overlay) close();
   });
   setTimeout(close, 6000);
+};
+
+const showHowToModal = () => {
+  if (document.getElementById('howto-overlay')) return;
+  const overlay = document.createElement('div');
+  overlay.id = 'howto-overlay';
+  overlay.className = 'howto-overlay';
+  overlay.innerHTML = `
+    <div class="howto-sheet">
+      <div class="howto-head">
+        <h3>How to play</h3>
+        <button id="btn-howto-close" class="howto-close" aria-label="Close">×</button>
+      </div>
+      <ol class="howto-steps">
+        <li><b>Buy a card.</b> Tap any free number. You can hold up to ${runtimeConfig.maxCardsPerGame || 5} cards in one round.</li>
+        <li><b>Mark numbers.</b> Auto Mode marks every called number for you, or tap the cells yourself.</li>
+        <li><b>Complete a line.</b> A full row, column, diagonal, or all four corners wins the pot.</li>
+        <li><b>Win automatically.</b> The server checks every card after every ball, so you never miss a win.</li>
+      </ol>
+      <div class="howto-tip">
+        <span>💡</span>
+        <p>Bonus winnings unlock after ${runtimeConfig.wagerMultiplier || 5}× wagering. Claim your daily streak and invite friends for extra bonus balance.</p>
+      </div>
+      <button id="btn-howto-ok" class="btn">Got it</button>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('#btn-howto-close')?.addEventListener('click', close);
+  overlay.querySelector('#btn-howto-ok')?.addEventListener('click', close);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
 };

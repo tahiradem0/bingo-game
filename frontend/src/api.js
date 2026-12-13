@@ -112,6 +112,12 @@ export const syncUser = async () => {
   if (tgUser?.first_name) userData.firstName = tgUser.first_name;
   if (tgUser?.last_name) userData.lastName = tgUser.last_name;
 
+  // Referral links arrive either through the Telegram start payload or ?ref=.
+  const startParam = getTelegramWebApp()?.initDataUnsafe?.start_param;
+  const urlRef = new URLSearchParams(window.location.search).get('ref');
+  if (startParam) userData.startParam = startParam;
+  else if (urlRef) userData.referralCode = urlRef;
+
   const { data } = await api.post('/user/sync', userData);
   return data;
 };
@@ -142,8 +148,38 @@ export const buyCard = async (cardNumber) => {
   return data;
 };
 
+export const cancelCards = async () => {
+  const { data } = await api.post('/game/cancel-cards');
+  return data;
+};
+
 export const callBingo = async () => {
   const { data } = await api.post('/game/bingo');
+  return data;
+};
+
+export const getWinners = async () => {
+  const { data } = await api.get('/game/winners');
+  return data;
+};
+
+export const getJackpot = async () => {
+  const { data } = await api.get('/game/jackpot');
+  return data;
+};
+
+export const getStreak = async () => {
+  const { data } = await api.get('/user/streak');
+  return data;
+};
+
+export const claimStreak = async () => {
+  const { data } = await api.post('/user/streak/claim');
+  return data;
+};
+
+export const getReferral = async () => {
+  const { data } = await api.get('/user/referral');
   return data;
 };
 
@@ -191,8 +227,8 @@ export const getAdminPayouts = async (status = 'PENDING') => {
   return data;
 };
 
-export const approvePayout = async (id) => {
-  const { data } = await api.post(`/admin/payouts/${encodeURIComponent(id)}/approve`);
+export const approvePayout = async (id, telebirrRef = '') => {
+  const { data } = await api.post(`/admin/payouts/${encodeURIComponent(id)}/approve`, { telebirrRef });
   return data;
 };
 

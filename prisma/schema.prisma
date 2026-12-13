@@ -8,34 +8,49 @@ datasource db {
 }
 
 model User {
-  id             String        @id @default(uuid())
-  telegramId     String        @unique
-  username       String?
-  firstName      String?
-  lastName       String?
-  welcomeBonus   Float         @default(10.0)
-  depositBalance Float         @default(0.0)
-  winningBalance Float         @default(0.0)
-  gamesPlayed    Int           @default(0)
-  role           Role          @default(USER)
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
-  cards          Card[]
-  transactions   Transaction[]
+  id                 String        @id @default(uuid())
+  telegramId         String        @unique
+  username           String?
+  firstName          String?
+  lastName           String?
+  welcomeBonus       Float         @default(10.0)
+  depositBalance     Float         @default(0.0)
+  winningBalance     Float         @default(0.0)
+  gamesPlayed        Int           @default(0)
+  totalWagered       Float         @default(0.0)
+  // Remaining bonus play-through (ETB). Decreases as cards are bought and
+  // increases only when bonus-funded winnings are credited.
+  wagerRequired      Float         @default(0.0)
+  loginStreak        Int           @default(0)
+  lastStreakClaim    DateTime?
+  phoneNumber        String?
+  referredById       String?
+  referralCode       String?       @unique
+  referralEarnings   Float         @default(0.0)
+  referralRewardedAt DateTime?
+  lastActiveAt       DateTime?
+  role               Role          @default(USER)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  cards              Card[]
+  transactions       Transaction[]
 }
 
 model Game {
-  id           String     @id @default(uuid())
-  status       GameStatus @default(WAITING)
-  startTime    DateTime?
-  endTime      DateTime?
-  prizePool    Float      @default(0.0)
-  drawnNumbers Int[]      @default([])
-  winnerIds    String[]   @default([])
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  cards        Card[]
-  playerCount  Int        @default(0)
+  id               String     @id @default(uuid())
+  status           GameStatus @default(WAITING)
+  startTime        DateTime?
+  endTime          DateTime?
+  prizePool        Float      @default(0.0)
+  drawnNumbers     Int[]      @default([])
+  winnerIds        String[]   @default([])
+  platformFee      Float      @default(0.0)
+  jackpotWon       Float      @default(0.0)
+  jackpotWinnerIds String[]   @default([])
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  cards            Card[]
+  playerCount      Int        @default(0)
 
   @@index([status, createdAt])
 }
@@ -48,6 +63,11 @@ model Card {
   gridData       Json
   markedNumbers  Int[]    @default([])
   isWinner       Boolean  @default(false)
+  bonusStake     Float    @default(0.0)
+  depositStake   Float    @default(0.0)
+  winningStake   Float    @default(0.0)
+  jackpotStake   Float    @default(0.0)
+  wagerApplied   Float    @default(0.0)
   createdAt      DateTime @default(now())
   isDisqualified Boolean  @default(false)
   game           Game     @relation(fields: [gameId], references: [id])
@@ -88,12 +108,50 @@ model Settings {
   drawIntervalSec Int      @default(2)
   engineLeaderId  String?
   engineHeartbeat DateTime?
-  maxCardsPerGame Int      @default(2)
+  maxCardsPerGame Int      @default(5)
   autoAdvertMessage String?  @db.Text
   autoAdvertImageUrl String? @db.Text
   autoAdvertVideoUrl String? @db.Text
   autoAdvertTime    String?
   lastAutoAdvertDate String?
+
+  // Round rules & money limits
+  minPlayersToStart   Int     @default(2)
+  depositMin          Float   @default(10.0)
+  depositMax          Float   @default(10000.0)
+  depositDailyLimit   Float   @default(20000.0)
+
+  // Bonus rollover / wager protection
+  wagerMultiplier     Float   @default(5.0)
+  bonusWinCapEnabled  Boolean @default(true)
+  bonusWinCap         Float   @default(50.0)
+
+  // Progressive jackpot
+  jackpotEnabled      Boolean @default(true)
+  jackpotPct          Float   @default(5.0)
+  jackpotSeed         Float   @default(1000.0)
+  jackpotBalance      Float   @default(0.0)
+  jackpotMaxCalls     Int     @default(18)
+
+  // Referrals
+  referralBonus       Float   @default(20.0)
+  referralMinDeposit  Float   @default(50.0)
+  referralCommissionPct Float @default(0.0)
+  referralMaxPerUser  Float   @default(200.0)
+
+  // Daily login streak
+  streakEnabled       Boolean @default(true)
+  streakRewards       String  @default("2,3,4,6,8,10,15")
+
+  // Social proof widgets
+  tickerEnabled       Boolean @default(true)
+  liveCountEnabled    Boolean @default(true)
+
+  // Withdrawal fee model
+  withdrawalFeeMode   String  @default("PERCENT")
+  withdrawalFeePct    Float   @default(2.0)
+  withdrawalFeeMin    Float   @default(10.0)
+  withdrawalFeeMax    Float   @default(100.0)
 }
 
 enum GameStatus {
@@ -113,6 +171,8 @@ enum TransactionType {
   BUY_CARD
   WINNING
   FEE
+  BONUS
+  REFERRAL
 }
 
 enum TransactionStatus {

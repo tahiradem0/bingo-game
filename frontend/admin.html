@@ -107,7 +107,72 @@
               <input type="number" id="input-welcome-bonus" min="0" step="0.01" style="width: 100%; padding: 8px;" />
             </label>
           </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px;">
+            <label style="color: #ffffff;">Minimum players to start
+              <input type="number" id="input-min-players" min="1" max="10" style="width: 100%; padding: 8px;" />
+            </label>
+            <label style="color: #ffffff;">Withdrawal fee mode
+              <select id="input-withdrawal-fee-mode" style="width: 100%; padding: 8px;">
+                <option value="PERCENT">Percentage</option>
+                <option value="FLAT">Flat amount</option>
+              </select>
+            </label>
+            <label style="color: #ffffff;">Withdrawal fee (%)
+              <input type="number" id="input-withdrawal-fee-pct" min="0" max="50" step="0.1" style="width: 100%; padding: 8px;" />
+            </label>
+            <label style="color: #ffffff;">Fee min (ETB)
+              <input type="number" id="input-withdrawal-fee-min" min="0" step="0.01" style="width: 100%; padding: 8px;" />
+            </label>
+            <label style="color: #ffffff;">Fee max (ETB)
+              <input type="number" id="input-withdrawal-fee-max" min="0" step="0.01" style="width: 100%; padding: 8px;" />
+            </label>
+          </div>
           <button id="btn-save-settings" class="btn" style="margin-top: 15px;">Save Settings</button>
+        </div>
+
+        <div class="glass" style="padding: 20px; grid-column: 1 / -1;">
+          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Money limits, bonuses &amp; social features</h3>
+          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Deposit caps, bonus rollover, jackpot, referrals and the daily streak. All values apply immediately.</p>
+
+          <h4 class="admin-group-title">Deposit limits</h4>
+          <div class="admin-grid">
+            <label>Min deposit (ETB)<input type="number" id="input-deposit-min" min="0" step="0.01" /></label>
+            <label>Max deposit (ETB)<input type="number" id="input-deposit-max" min="0" step="0.01" /></label>
+            <label>Daily deposit limit (ETB, 0 = none)<input type="number" id="input-deposit-daily" min="0" step="0.01" /></label>
+          </div>
+
+          <h4 class="admin-group-title">Bonus &amp; play-through</h4>
+          <div class="admin-grid">
+            <label>Wager multiplier (×)<input type="number" id="input-wager-multiplier" min="0" max="50" step="0.1" /></label>
+            <label>Bonus win cap (ETB)<input type="number" id="input-bonus-cap" min="0" step="0.01" /></label>
+            <label class="admin-check"><input type="checkbox" id="input-bonus-cap-enabled" /> Enable bonus win cap</label>
+          </div>
+
+          <h4 class="admin-group-title">Progressive jackpot</h4>
+          <div class="admin-grid">
+            <label>Jackpot contribution (%)<input type="number" id="input-jackpot-pct" min="0" max="50" step="0.1" /></label>
+            <label>Jackpot seed (ETB)<input type="number" id="input-jackpot-seed" min="0" step="0.01" /></label>
+            <label>Max calls to win<input type="number" id="input-jackpot-max-calls" min="1" max="75" /></label>
+            <label class="admin-check"><input type="checkbox" id="input-jackpot-enabled" /> Jackpot enabled</label>
+          </div>
+
+          <h4 class="admin-group-title">Referrals</h4>
+          <div class="admin-grid">
+            <label>One-time bonus (ETB)<input type="number" id="input-referral-bonus" min="0" step="0.01" /></label>
+            <label>Friend min deposit (ETB)<input type="number" id="input-referral-min-deposit" min="0" step="0.01" /></label>
+            <label>Commission (%)<input type="number" id="input-referral-commission" min="0" max="50" step="0.1" /></label>
+            <label>Earnings cap per user (ETB)<input type="number" id="input-referral-max" min="0" step="0.01" /></label>
+          </div>
+
+          <h4 class="admin-group-title">Daily streak &amp; live widgets</h4>
+          <div class="admin-grid">
+            <label>7-day rewards (comma separated)<input type="text" id="input-streak-rewards" placeholder="2,3,4,6,8,10,15" /></label>
+            <label class="admin-check"><input type="checkbox" id="input-streak-enabled" /> Streak enabled</label>
+            <label class="admin-check"><input type="checkbox" id="input-ticker-enabled" /> Recent winners ticker</label>
+            <label class="admin-check"><input type="checkbox" id="input-live-enabled" /> Live player count</label>
+          </div>
+
+          <button id="btn-save-economy" class="btn" style="margin-top: 15px;">Save Economy Settings</button>
         </div>
 
         <div class="glass" style="grid-column: 1 / -1; padding: 20px;">

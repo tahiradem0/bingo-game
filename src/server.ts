@@ -181,14 +181,22 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 });
 
 // Socket.io connection handling.
+const broadcastLivePlayers = () => {
+  io.emit('live_players_updated', { count: io.engine.clientsCount || 0 });
+};
+
 io.on('connection', (socket) => {
   socket.emit('server_time', { serverTime: Date.now() });
   sendSyncToSocket(socket);
+  broadcastLivePlayers();
 
   socket.on('disconnect', () => {
-    // No per-socket state to clean up yet.
+    broadcastLivePlayers();
   });
 });
+
+// A light heartbeat keeps the "live now" pill honest even when nobody buys.
+setInterval(broadcastLivePlayers, 15000).unref();
 
 // Telegram bot setup.
 export let bot: Telegraf | null = null;

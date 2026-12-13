@@ -8,7 +8,8 @@ import { io } from '../server';
 import {
   getSettings,
   registerBingoCall,
-  getEngineDebugState
+  getEngineDebugState,
+  invalidateSettingsCache
 } from '../game/engine';
 import {
   verifyTelegramWebAppData,
@@ -99,7 +100,10 @@ const protectedRoutes = [
   '/user/wallet',
   '/user/transactions',
   '/user/sync',
+  '/user/referral',
+  '/user/streak',
   '/game/buy-card',
+  '/game/cancel-cards',
   '/game/bingo',
   '/wallet/deposit',
   '/wallet/verify',
@@ -108,22 +112,56 @@ const protectedRoutes = [
 ];
 router.use(protectedRoutes, verifyTelegramWebAppData);
 
+function jackpotDisplay(settings: any): number {
+  if (!settings?.jackpotEnabled) return 0;
+  return Math.max(0, Number(settings?.jackpotBalance || 0), Number(settings?.jackpotSeed || 0));
+}
+
 function publicSettings(settings: any) {
   return {
     cardPrice: settings?.cardPrice ?? 10,
-    maxCardsPerGame: settings?.maxCardsPerGame ?? 2,
+    maxCardsPerGame: settings?.maxCardsPerGame ?? 5,
     gameIntervalSec: settings?.gameIntervalSec ?? 120,
     drawIntervalSec: settings?.drawIntervalSec ?? 2,
     withdrawalFee: settings?.withdrawalFee ?? 20,
+    withdrawalFeeMode: settings?.withdrawalFeeMode ?? 'PERCENT',
+    withdrawalFeePct: settings?.withdrawalFeePct ?? 2,
+    withdrawalFeeMin: settings?.withdrawalFeeMin ?? 10,
+    withdrawalFeeMax: settings?.withdrawalFeeMax ?? 100,
     minWithdrawal: settings?.minWithdrawal ?? 50,
     minGamesPlayed: settings?.minGamesPlayed ?? 5,
     welcomeBonus: settings?.welcomeBonus ?? 10,
-    platformFeePct: settings?.platformFeePct ?? 10
+    platformFeePct: settings?.platformFeePct ?? 10,
+    minPlayersToStart: settings?.minPlayersToStart ?? 2,
+    depositMin: settings?.depositMin ?? 10,
+    depositMax: settings?.depositMax ?? 10000,
+    depositDailyLimit: settings?.depositDailyLimit ?? 20000,
+    wagerMultiplier: settings?.wagerMultiplier ?? 5,
+    bonusWinCapEnabled: Boolean(settings?.bonusWinCapEnabled),
+    bonusWinCap: settings?.bonusWinCap ?? 0,
+    jackpotEnabled: Boolean(settings?.jackpotEnabled),
+    jackpotPct: settings?.jackpotPct ?? 5,
+    jackpotSeed: settings?.jackpotSeed ?? 1000,
+    jackpotBalance: jackpotDisplay(settings),
+    jackpotMaxCalls: settings?.jackpotMaxCalls ?? 18,
+    referralBonus: settings?.referralBonus ?? 20,
+    referralMinDeposit: settings?.referralMinDeposit ?? 50,
+    referralCommissionPct: settings?.referralCommissionPct ?? 0,
+    referralMaxPerUser: settings?.referralMaxPerUser ?? 200,
+    streakEnabled: Boolean(settings?.streakEnabled),
+    streakRewards: settings?.streakRewards ?? '2,3,4,6,8,10,15',
+    tickerEnabled: Boolean(settings?.tickerEnabled),
+    liveCountEnabled: Boolean(settings?.liveCountEnabled)
   };
 }
 
 function slimUser(user: any) {
   if (!user) return null;
+  const totalWagered = Number(user.totalWagered || 0);
+  const wagerRequired = Number(user.wagerRequired || 0);
+  const winningBalance = Number(user.winningBalance || 0);
+  const rolloverRemaining = Math.max(0, wagerRequired - totalWagered);
+  const lockedWinning = Math.min(winningBalance, rolloverRemaining);
   return {
     id: user.id,
     username: user.username,
@@ -132,8 +170,143 @@ function slimUser(user: any) {
     welcomeBonus: user.welcomeBonus,
     depositBalance: user.depositBalance,
     winningBalance: user.winningBalance,
-    gamesPlayed: user.gamesPlayed
+    gamesPlayed: user.gamesPlayed,
+    totalWagered,
+    wagerRequired,
+    rolloverRemaining,
+    lockedWinning,
+    withdrawableWinning: Math.max(0, winningBalance - lockedWinning),
+    loginStreak: user.loginStreak ?? 0,
+    phoneNumber: user.phoneNumber ?? null,
+    referralCode: user.referralCode ?? null,
+    referralEarnings: user.referralEarnings ?? 0
   };
+}
+
+function makeReferralCode(): string {
+  return crypto.randomBytes(4).toString('hex');
+}
+
+function parseStreakRewards(raw: unknown): number[] {
+  const values = String(raw ?? '')
+    .split(',')
+    .map((value) => Number(value.trim()))
+    .filter((value) => Number.isFinite(value) && value >= 0);
+  return values.length > 0 ? values : [2, 3, 4, 6, 8, 10, 15];
+}
+
+function streakState(user: any, settings: any) {
+  const rewards = parseStreakRewards(settings?.streakRewards);
+  const now = new Date();
+  const last = user?.lastStreakClaim ? new Date(user.lastStreakClaim) : null;
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const lastUtc = last
+    ? Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), last.getUTCDate())
+    : null;
+  const diff = lastUtc === null ? null : Math.round((todayUtc - lastUtc) / 86400000);
+
+  let nextStreak: number;
+  if (diff === null) nextStreak = 1;
+  else if (diff <= 0) nextStreak = Math.max(1, Number(user.loginStreak || 0));
+  else if (diff === 1) nextStreak = Math.min(7, Number(user.loginStreak || 0) + 1);
+  else nextStreak = 1;
+
+  const claimedToday = diff === 0;
+  const currentStreak = claimedToday ? Number(user?.loginStreak || nextStreak) : nextStreak;
+  const reward = rewards[Math.min(6, currentStreak - 1)] ?? rewards[0] ?? 0;
+  return {
+    enabled: Boolean(settings?.streakEnabled),
+    rewards,
+    streak: currentStreak,
+    claimedToday,
+    claimable: Boolean(settings?.streakEnabled) && !claimedToday,
+    reward: claimedToday ? 0 : reward
+  };
+}
+
+/**
+ * Referral bookkeeping. Called inside the deposit-completion transaction, so
+ * the credit only happens when the deposit is genuinely completed.
+ */
+async function creditReferralForDeposit(
+  tx: Prisma.TransactionClient,
+  referredUserId: string,
+  depositAmount: number,
+  settings: any
+) {
+  const referred = await tx.user.findUnique({
+    where: { id: referredUserId },
+    select: { id: true, referredById: true, referralRewardedAt: true }
+  });
+  if (!referred?.referredById) return;
+
+  const oneTime = Math.max(0, Number(settings?.referralBonus ?? 0));
+  const commissionPct = Math.max(0, Number(settings?.referralCommissionPct ?? 0));
+  const minDeposit = Math.max(0, Number(settings?.referralMinDeposit ?? 50));
+  const cap = Math.max(0, Number(settings?.referralMaxPerUser ?? 0));
+  if (oneTime <= 0 && commissionPct <= 0) return;
+
+  const referrer = await tx.user.findUnique({
+    where: { id: referred.referredById },
+    select: { id: true, referralEarnings: true }
+  });
+  if (!referrer || referrer.id === referredUserId) return;
+
+  let credit = 0;
+  let rewardOneTime = false;
+  if (!referred.referralRewardedAt && oneTime > 0) {
+    const totals = await tx.transaction.aggregate({
+      where: { userId: referredUserId, type: 'DEPOSIT', status: 'COMPLETED' },
+      _sum: { amount: true }
+    });
+    if (Number(totals._sum.amount || 0) >= minDeposit) {
+      credit += oneTime;
+      rewardOneTime = true;
+    }
+  }
+  if (commissionPct > 0 && depositAmount > 0) {
+    credit += (depositAmount * commissionPct) / 100;
+  }
+  credit = Math.round(credit * 100) / 100;
+  if (credit <= 0) return;
+
+  if (cap > 0) {
+    credit = Math.min(credit, Math.max(0, cap - Number(referrer.referralEarnings || 0)));
+  }
+  credit = Math.round(credit * 100) / 100;
+  if (credit <= 0) {
+    if (rewardOneTime) {
+      await tx.user.update({
+        where: { id: referredUserId },
+        data: { referralRewardedAt: new Date() }
+      });
+    }
+    return;
+  }
+
+  await tx.user.update({
+    where: { id: referrer.id },
+    data: {
+      winningBalance: { increment: credit },
+      referralEarnings: { increment: credit }
+    }
+  });
+  await tx.transaction.create({
+    data: {
+      userId: referrer.id,
+      amount: credit,
+      type: 'REFERRAL',
+      status: 'COMPLETED',
+      reference: makeReference('REF'),
+      metadata: { referredUserId }
+    }
+  });
+  if (rewardOneTime) {
+    await tx.user.update({
+      where: { id: referredUserId },
+      data: { referralRewardedAt: new Date() }
+    });
+  }
 }
 
 function totalBalance(user: any): number {
@@ -258,15 +431,55 @@ router.post('/user/sync', async (req, res) => {
     if (typeof firstName === 'string' && firstName) profile.firstName = firstName;
     if (typeof lastName === 'string' && lastName) profile.lastName = lastName;
 
-    const user = await prisma.user.upsert({
+    let user = await prisma.user.upsert({
       where: { telegramId: requester.telegramId },
-      update: profile,
+      update: { ...profile, lastActiveAt: new Date() },
       create: {
         telegramId: requester.telegramId,
         welcomeBonus: settings?.welcomeBonus ?? 10,
+        referralCode: makeReferralCode(),
+        lastActiveAt: new Date(),
         ...profile
       }
     });
+
+    // Older accounts predate referral codes.
+    if (!user.referralCode) {
+      try {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { referralCode: makeReferralCode() }
+        });
+      } catch {
+        // A rare unique collision just leaves the code for the next sync.
+      }
+    }
+
+    // A friend can only be attached before their first completed deposit.
+    const rawRef =
+      typeof body.referralCode === 'string'
+        ? body.referralCode
+        : typeof body.startParam === 'string'
+          ? body.startParam
+          : '';
+    const referralCode = rawRef.replace(/^ref[_-]?/i, '').trim();
+    if (referralCode && !user.referredById) {
+      const referrer = await prisma.user.findUnique({
+        where: { referralCode },
+        select: { id: true }
+      });
+      if (referrer && referrer.id !== user.id) {
+        const completedDeposits = await prisma.transaction.count({
+          where: { userId: user.id, type: 'DEPOSIT', status: 'COMPLETED' }
+        });
+        if (completedDeposits === 0) {
+          user = await prisma.user.update({
+            where: { id: user.id },
+            data: { referredById: referrer.id }
+          });
+        }
+      }
+    }
 
     res.json(slimUser(user));
   } catch (error) {
@@ -294,6 +507,12 @@ router.get('/game/current', optionalTelegramAuth, async (req, res) => {
         cards: [],
         takenCardNumbers: [],
         serverTime: Date.now(),
+        livePlayers: io.engine.clientsCount || 0,
+        jackpot: {
+          enabled: Boolean(settings?.jackpotEnabled),
+          amount: jackpotDisplay(settings),
+          maxCalls: settings?.jackpotMaxCalls ?? 18
+        },
         settings: publicSettings(settings)
       });
     }
@@ -321,6 +540,12 @@ router.get('/game/current', optionalTelegramAuth, async (req, res) => {
       user: slimUser(user),
       takenCardNumbers,
       serverTime: Date.now(),
+      livePlayers: io.engine.clientsCount || 0,
+      jackpot: {
+        enabled: Boolean(settings?.jackpotEnabled),
+        amount: jackpotDisplay(settings),
+        maxCalls: settings?.jackpotMaxCalls ?? 18
+      },
       settings: publicSettings(settings)
     });
   } catch (error) {
@@ -363,7 +588,12 @@ router.post('/game/buy-card', async (req, res) => {
 
     const settings = await getSettings();
     const cardPrice = settings?.cardPrice ?? 10;
-    const maxCards = settings?.maxCardsPerGame ?? 2;
+    const maxCards = settings?.maxCardsPerGame ?? 5;
+    const jackpotPct = settings?.jackpotEnabled
+      ? Math.max(0, Math.min(100, Number(settings?.jackpotPct ?? 0)))
+      : 0;
+    const jackpotContribution = Math.round(cardPrice * jackpotPct) / 100;
+    const potContribution = Math.max(0, Math.round((cardPrice - jackpotContribution) * 100) / 100);
 
     const result = await withDbRetry(() => runLocked(async (tx) => {
       const game = await tx.game.findFirst({
@@ -381,9 +611,10 @@ router.post('/game/buy-card', async (req, res) => {
           welcomeBonus: number;
           depositBalance: number;
           winningBalance: number;
+          wagerRequired: number;
         }>
       >`
-        SELECT "id", "welcomeBonus", "depositBalance", "winningBalance"
+        SELECT "id", "welcomeBonus", "depositBalance", "winningBalance", "wagerRequired"
         FROM "User"
         WHERE "telegramId" = ${telegramId}
         FOR UPDATE
@@ -408,6 +639,7 @@ router.post('/game/buy-card', async (req, res) => {
       }
 
       let remaining = cardPrice;
+      const initialBonus = user.welcomeBonus;
       let welcomeBonus = user.welcomeBonus;
       let depositBalance = user.depositBalance;
       let winningBalance = user.winningBalance;
@@ -432,9 +664,30 @@ router.post('/game/buy-card', async (req, res) => {
         winningBalance -= remaining;
       }
 
+      const bonusStake = Math.max(0, Math.round((initialBonus - welcomeBonus) * 100) / 100);
+      const depositStake = Math.max(
+        0,
+        Math.round((user.depositBalance - depositBalance) * 100) / 100
+      );
+      const winningStake = Math.max(
+        0,
+        Math.round((user.winningBalance - winningBalance) * 100) / 100
+      );
+      // Each purchased card counts toward the bonus play-through exactly once.
+      const wagerApplied = Math.min(
+        cardPrice,
+        Math.max(0, Number(user.wagerRequired || 0))
+      );
+
       const updatedUser = await tx.user.update({
         where: { id: user.id },
-        data: { welcomeBonus, depositBalance, winningBalance }
+        data: {
+          welcomeBonus,
+          depositBalance,
+          winningBalance,
+          wagerRequired: Math.max(0, Number(user.wagerRequired || 0) - cardPrice),
+          totalWagered: { increment: cardPrice }
+        }
       });
 
       const card = await tx.card.create({
@@ -442,6 +695,11 @@ router.post('/game/buy-card', async (req, res) => {
           gameId: game.id,
           userId: user.id,
           cardNumber,
+          bonusStake,
+          depositStake,
+          winningStake,
+          jackpotStake: jackpotContribution,
+          wagerApplied,
           gridData: generateCardGridFor(game.id, cardNumber)
         }
       });
@@ -449,10 +707,17 @@ router.post('/game/buy-card', async (req, res) => {
       const updatedGame = await tx.game.update({
         where: { id: game.id },
         data: {
-          prizePool: { increment: cardPrice },
+          prizePool: { increment: potContribution },
           ...(existingUserCards === 0 ? { playerCount: { increment: 1 } } : {})
         }
       });
+
+      if (jackpotContribution > 0) {
+        await tx.settings.updateMany({
+          where: { id: 'singleton' },
+          data: { jackpotBalance: { increment: jackpotContribution } }
+        });
+      }
 
       await tx.transaction.create({
         data: {
@@ -472,12 +737,132 @@ router.post('/game/buy-card', async (req, res) => {
     if (result.isNewPlayer) {
       io.emit('player_count_updated', { gameId: result.game.id, playerCount: result.game.playerCount });
     }
+    if (jackpotContribution > 0) {
+      invalidateSettingsCache();
+      const jackpotAmount = Math.max(
+        Number(settings?.jackpotBalance || 0) + jackpotContribution,
+        Number(settings?.jackpotSeed || 0)
+      );
+      io.emit('jackpot_updated', { amount: jackpotAmount });
+    }
 
     res.json({ card: result.card, user: slimUser(result.user) });
   } catch (error: any) {
     if (error?.code === 'P2002') {
       return res.status(409).json({ error: 'Card already taken. Please choose another one.', code: 'CARD_TAKEN' });
     }
+    sendError(res, error);
+  }
+});
+
+// Waiting-room escape hatch: a player who is alone (or changes their mind)
+// can get every card for the current round refunded before it starts.
+router.post('/game/cancel-cards', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+
+    const result = await runSerializable(async (tx) => {
+      const game = await tx.game.findFirst({
+        where: { status: 'WAITING' },
+        orderBy: { createdAt: 'desc' }
+      });
+      if (!game) throw new ApiError(400, 'There is no waiting round to cancel.');
+      if (game.startTime && game.startTime.getTime() <= Date.now()) {
+        throw new ApiError(400, 'Too late to cancel: this round already started.');
+      }
+
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "User" WHERE "telegramId" = ${telegramId} FOR UPDATE
+      `;
+      const user = locked[0];
+      if (!user) throw new ApiError(404, 'User not found.');
+
+      const cards = await tx.card.findMany({
+        where: { gameId: game.id, userId: user.id },
+        select: {
+          id: true,
+          bonusStake: true,
+          depositStake: true,
+          winningStake: true,
+          jackpotStake: true,
+          wagerApplied: true
+        }
+      });
+      if (cards.length === 0) throw new ApiError(400, 'You have no cards in this round.');
+
+      // Refund every card to the exact balance it was paid from. This keeps the
+      // play-through lock intact: locked winnings come back as locked winnings.
+      let bonusRefund = 0;
+      let depositRefund = 0;
+      let winningRefund = 0;
+      let jackpotRefund = 0;
+      let potRefund = 0;
+      let wagerRestore = 0;
+      for (const card of cards) {
+        const bonus = Math.max(0, Number(card.bonusStake || 0));
+        const deposit = Math.max(0, Number(card.depositStake || 0));
+        const winning = Math.max(0, Number(card.winningStake || 0));
+        const jackpot = Math.max(0, Number(card.jackpotStake || 0));
+        bonusRefund += bonus;
+        depositRefund += deposit;
+        winningRefund += winning;
+        jackpotRefund += jackpot;
+        wagerRestore += Math.max(0, Number(card.wagerApplied || 0));
+        potRefund += Math.max(0, bonus + deposit + winning - jackpot);
+      }
+      bonusRefund = Math.round(bonusRefund * 100) / 100;
+      depositRefund = Math.round(depositRefund * 100) / 100;
+      winningRefund = Math.round(winningRefund * 100) / 100;
+      jackpotRefund = Math.round(jackpotRefund * 100) / 100;
+      wagerRestore = Math.round(wagerRestore * 100) / 100;
+      potRefund = Math.round(potRefund * 100) / 100;
+      const pricePerCard = Math.round((bonusRefund + depositRefund + winningRefund) * 100) / 100;
+
+      await tx.card.deleteMany({ where: { gameId: game.id, userId: user.id } });
+      const updatedUser = await tx.user.update({
+        where: { id: user.id },
+        data: {
+          welcomeBonus: { increment: bonusRefund },
+          depositBalance: { increment: depositRefund },
+          winningBalance: { increment: winningRefund },
+          wagerRequired: { increment: wagerRestore },
+          totalWagered: { decrement: pricePerCard }
+        }
+      });
+
+      const updatedGame = await tx.game.update({
+        where: { id: game.id },
+        data: {
+          prizePool: { decrement: Math.min(game.prizePool, potRefund) },
+          playerCount: game.playerCount > 0 ? { decrement: 1 } : undefined
+        }
+      });
+
+      if (jackpotRefund > 0) {
+        await tx.$executeRaw`
+          UPDATE "Settings"
+          SET "jackpotBalance" = GREATEST(0, "jackpotBalance" - ${jackpotRefund})
+          WHERE "id" = 'singleton'
+        `;
+      }
+
+      return {
+        game: updatedGame,
+        user: updatedUser,
+        refund: Math.round((bonusRefund + depositRefund + winningRefund) * 100) / 100
+      };
+    });
+
+    invalidateSettingsCache();
+    io.emit('prize_pool_updated', { gameId: result.game.id, prizePool: result.game.prizePool });
+    io.emit('player_count_updated', { gameId: result.game.id, playerCount: result.game.playerCount });
+    res.json({
+      success: true,
+      message: `${result.refund.toFixed(2)} ETB refunded to your balance.`,
+      refund: result.refund,
+      user: slimUser(result.user)
+    });
+  } catch (error) {
     sendError(res, error);
   }
 });
@@ -618,9 +1003,35 @@ router.post('/wallet/deposit', async (req, res) => {
     const user = await findUserByTelegramId(telegramId);
     if (!user) return res.status(404).json({ error: 'User not found.' });
 
-    const amount = Number(req.body?.amount);
-    if (!Number.isFinite(amount) || amount < 10 || amount > 100000) {
-      return res.status(400).json({ error: 'Deposit amount must be between 10 and 100,000 ETB.' });
+    const settings = await getSettings();
+    const depositMin = Math.max(0, Number(settings?.depositMin ?? 10));
+    const depositMax = Math.max(depositMin, Number(settings?.depositMax ?? 10000));
+    const dailyLimit = Math.max(0, Number(settings?.depositDailyLimit ?? 0));
+
+    const amount = Math.round(Number(req.body?.amount) * 100) / 100;
+    if (!Number.isFinite(amount) || amount < depositMin || amount > depositMax) {
+      return res.status(400).json({
+        error: `Deposit amount must be between ${depositMin.toFixed(2)} and ${depositMax.toFixed(2)} ETB.`
+      });
+    }
+
+    if (dailyLimit > 0) {
+      const startOfDay = new Date();
+      startOfDay.setUTCHours(0, 0, 0, 0);
+      const today = await prisma.transaction.aggregate({
+        where: {
+          userId: user.id,
+          type: 'DEPOSIT',
+          status: { in: ['PENDING', 'COMPLETED'] },
+          createdAt: { gte: startOfDay }
+        },
+        _sum: { amount: true }
+      });
+      if (Number(today._sum.amount || 0) + amount > dailyLimit) {
+        return res.status(400).json({
+          error: `Daily deposit limit is ${dailyLimit.toFixed(2)} ETB. Try again tomorrow.`
+        });
+      }
     }
 
     const txRef = makeReference('TX');
@@ -646,6 +1057,7 @@ router.post('/wallet/deposit', async (req, res) => {
             where: { id: user.id },
             data: { depositBalance: { increment: amount } }
           });
+          await creditReferralForDeposit(tx, user.id, amount, settings);
         }
       });
       return res.json({ success: true, message: 'Mock deposit completed (development only).', txRef });
@@ -744,6 +1156,7 @@ router.post('/wallet/webhook', async (req, res) => {
         return res.status(400).send('Currency mismatch');
       }
 
+      const settings = await getSettings();
       await prisma.$transaction(async (tx) => {
         const completed = await tx.transaction.updateMany({
           where: { id: transaction.id, status: 'PENDING' },
@@ -754,6 +1167,7 @@ router.post('/wallet/webhook', async (req, res) => {
           where: { id: transaction.userId },
           data: { depositBalance: { increment: transaction.amount } }
         });
+        await creditReferralForDeposit(tx, transaction.userId, transaction.amount, settings);
       });
     }
 
@@ -811,6 +1225,7 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
       return res.status(400).json({ error: 'Payment currency does not match.' });
     }
 
+    const settings = await getSettings();
     let credited = false;
     await prisma.$transaction(async (tx) => {
       const completed = await tx.transaction.updateMany({
@@ -823,6 +1238,7 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
         where: { id: transaction.userId },
         data: { depositBalance: { increment: transaction.amount } }
       });
+      await creditReferralForDeposit(tx, transaction.userId, transaction.amount, settings);
     });
 
     return res.json({
@@ -852,15 +1268,30 @@ router.post('/wallet/withdraw', async (req, res) => {
     }
 
     const settings = await getSettings();
-    const withdrawalFee = settings?.withdrawalFee ?? 20;
-    const minWithdrawal = settings?.minWithdrawal ?? 50;
-    const minGamesPlayed = settings?.minGamesPlayed ?? 5;
+    const minWithdrawal = Math.max(0, Number(settings?.minWithdrawal ?? 50));
+    const minGamesPlayed = Math.max(0, Number(settings?.minGamesPlayed ?? 5));
+    const feeMode = settings?.withdrawalFeeMode === 'FLAT' ? 'FLAT' : 'PERCENT';
+
+    let withdrawalFee: number;
+    if (feeMode === 'FLAT') {
+      withdrawalFee = Math.max(0, Number(settings?.withdrawalFee ?? 20));
+    } else {
+      const feePct = Math.max(0, Number(settings?.withdrawalFeePct ?? 2));
+      const feeMin = Math.max(0, Number(settings?.withdrawalFeeMin ?? 0));
+      const feeMax = Math.max(feeMin, Number(settings?.withdrawalFeeMax ?? 0));
+      withdrawalFee = (amount * feePct) / 100;
+      withdrawalFee = Math.max(feeMin, withdrawalFee);
+      if (feeMax > 0) withdrawalFee = Math.min(feeMax, withdrawalFee);
+    }
+    withdrawalFee = Math.min(amount, Math.round(withdrawalFee * 100) / 100);
 
     if (amount < minWithdrawal) {
-      return res.status(400).json({ error: `Minimum withdrawal is ${minWithdrawal} ETB.` });
+      return res.status(400).json({ error: `Minimum withdrawal is ${minWithdrawal.toFixed(2)} ETB.` });
     }
     if (amount <= withdrawalFee) {
-      return res.status(400).json({ error: `Withdrawal amount must be greater than the ${withdrawalFee} ETB fee.` });
+      return res
+        .status(400)
+        .json({ error: `Withdrawal amount must be greater than the ${withdrawalFee.toFixed(2)} ETB fee.` });
     }
 
     const result = await runSerializable(async (tx) => {
@@ -870,9 +1301,11 @@ router.post('/wallet/withdraw', async (req, res) => {
           depositBalance: number;
           winningBalance: number;
           gamesPlayed: number;
+          totalWagered: number;
+          wagerRequired: number;
         }>
       >`
-        SELECT "id", "depositBalance", "winningBalance", "gamesPlayed"
+        SELECT "id", "depositBalance", "winningBalance", "gamesPlayed", "totalWagered", "wagerRequired"
         FROM "User"
         WHERE "telegramId" = ${telegramId}
         FOR UPDATE
@@ -884,19 +1317,35 @@ router.post('/wallet/withdraw', async (req, res) => {
         throw new ApiError(400, `You must finish at least ${minGamesPlayed} games before withdrawing.`);
       }
 
-      const available = user.depositBalance + user.winningBalance;
+      // Bonus-funded winnings stay locked until the play-through is complete.
+      const rolloverRemaining = Math.max(
+        0,
+        Number(user.wagerRequired || 0) - Number(user.totalWagered || 0)
+      );
+      const lockedWinning = Math.min(Number(user.winningBalance || 0), rolloverRemaining);
+      const withdrawableWinning = Math.max(0, Number(user.winningBalance || 0) - lockedWinning);
+      const available = Number(user.depositBalance || 0) + withdrawableWinning;
+
       if (available < amount) {
+        if (lockedWinning > 0) {
+          throw new ApiError(
+            400,
+            `${lockedWinning.toFixed(2)} ETB of winnings is still locked by the bonus play-through. Wager ${rolloverRemaining.toFixed(2)} ETB more to unlock it.`,
+            'WAGER_LOCKED'
+          );
+        }
         throw new ApiError(400, 'Insufficient withdrawable funds.', 'INSUFFICIENT_BALANCE');
       }
 
-      const fromWinning = Math.min(user.winningBalance, amount);
+      const fromWinning = Math.min(withdrawableWinning, amount);
       const fromDeposit = amount - fromWinning;
 
       const updatedUser = await tx.user.update({
         where: { id: user.id },
         data: {
-          winningBalance: user.winningBalance - fromWinning,
-          depositBalance: user.depositBalance - fromDeposit
+          winningBalance: Number(user.winningBalance || 0) - fromWinning,
+          depositBalance: Number(user.depositBalance || 0) - fromDeposit,
+          phoneNumber: digits
         }
       });
 
@@ -913,6 +1362,7 @@ router.post('/wallet/withdraw', async (req, res) => {
             fromWinning,
             fromDeposit,
             fee: withdrawalFee,
+            feeMode,
             finalAmount: Math.round((amount - withdrawalFee) * 100) / 100
           }
         }
@@ -972,5 +1422,206 @@ router.get('/wallet/withdrawals', async (req, res) => {
     sendError(res, error);
   }
 });
+
+// ── Referral programme ───────────────────────────────────────────────────────
+
+router.get('/user/referral', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    let user = await findUserByTelegramId(telegramId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    if (!user.referralCode) {
+      try {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { referralCode: makeReferralCode() }
+        });
+      } catch {
+        // A collision leaves the code missing; the next request retries.
+      }
+    }
+
+    const settings = await getSettings();
+    const [invited, rewarded] = await Promise.all([
+      prisma.user.count({ where: { referredById: user.id } }),
+      prisma.user.count({ where: { referredById: user.id, referralRewardedAt: { not: null } } })
+    ]);
+
+    let botUsername: string | null = null;
+    try {
+      const { bot } = await import('../server');
+      botUsername = bot?.botInfo?.username || null;
+    } catch {
+      // Bot is optional (API-only deployments).
+    }
+
+    res.json({
+      code: user.referralCode,
+      link: botUsername ? `https://t.me/${botUsername}?start=ref_${user.referralCode}` : null,
+      invited,
+      rewarded,
+      earnings: Number(user.referralEarnings || 0),
+      bonus: Number(settings?.referralBonus ?? 0),
+      minDeposit: Number(settings?.referralMinDeposit ?? 0),
+      commissionPct: Number(settings?.referralCommissionPct ?? 0),
+      maxPerUser: Number(settings?.referralMaxPerUser ?? 0)
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// ── Daily login streak ───────────────────────────────────────────────────────
+
+router.get('/user/streak', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    const [user, settings] = await Promise.all([findUserByTelegramId(telegramId), getSettings()]);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    res.json(streakState(user, settings));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.post('/user/streak/claim', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    const settings = await getSettings();
+    if (!settings?.streakEnabled) {
+      return res.status(400).json({ error: 'The daily streak is not available right now.' });
+    }
+
+    const result = await runSerializable(async (tx) => {
+      const locked = await tx.$queryRaw<
+        Array<{ id: string; loginStreak: number; lastStreakClaim: Date | null }>
+      >`
+        SELECT "id", "loginStreak", "lastStreakClaim"
+        FROM "User"
+        WHERE "telegramId" = ${telegramId}
+        FOR UPDATE
+      `;
+      const user = locked[0];
+      if (!user) throw new ApiError(404, 'User not found.');
+
+      const state = streakState(user, settings);
+      if (!state.claimable) {
+        throw new ApiError(400, 'You already claimed today. Come back tomorrow!', 'STREAK_CLAIMED');
+      }
+
+      const updated = await tx.user.update({
+        where: { id: user.id },
+        data: {
+          welcomeBonus: { increment: state.reward },
+          loginStreak: state.streak,
+          lastStreakClaim: new Date()
+        }
+      });
+
+      if (state.reward > 0) {
+        await tx.transaction.create({
+          data: {
+            userId: user.id,
+            amount: state.reward,
+            type: 'BONUS',
+            status: 'COMPLETED',
+            reference: makeReference('STREAK'),
+            metadata: { streak: state.streak }
+          }
+        });
+      }
+
+      return { state, user: updated };
+    });
+
+    res.json({
+      success: true,
+      message: `Day ${result.state.streak} claimed! ${result.state.reward.toFixed(2)} ETB bonus added.`,
+      streak: result.state.streak,
+      reward: result.state.reward,
+      user: slimUser(result.user)
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// ── Public social proof ──────────────────────────────────────────────────────
+
+router.get('/game/winners', async (_req, res) => {
+  try {
+    const settings = await getSettings();
+    if (!settings?.tickerEnabled) return res.json([]);
+
+    const games = await prisma.game.findMany({
+      where: { status: 'FINISHED' },
+      orderBy: { endTime: 'desc' },
+      take: 24,
+      select: {
+        id: true,
+        prizePool: true,
+        winnerIds: true,
+        jackpotWon: true,
+        endTime: true
+      }
+    });
+    const finished = games.filter((game) => (game.winnerIds || []).length > 0).slice(0, 10);
+    const winnerIds = Array.from(new Set(finished.flatMap((game) => game.winnerIds || [])));
+    const users = winnerIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: winnerIds } },
+          select: { id: true, username: true, firstName: true }
+        })
+      : [];
+    const userById = new Map(users.map((user) => [user.id, user]));
+    const feePct = Number(settings?.platformFeePct ?? 10);
+
+    const entries = finished.flatMap((game) => {
+      const ids = game.winnerIds || [];
+      const payouts = splitPrizePoolSafe(game.prizePool, feePct, ids.length);
+      const jackpotShares = splitPrizePoolSafe(game.jackpotWon, 0, ids.length);
+      return ids.map((id, index) => {
+        const user = userById.get(id);
+        return {
+          id: `${game.id}-${index}`,
+          name: user?.username || user?.firstName || 'A player',
+          prize: Math.round(((payouts[index] ?? 0) + (jackpotShares[index] ?? 0)) * 100) / 100,
+          jackpot: (jackpotShares[index] ?? 0) > 0,
+          endedAt: game.endTime
+        };
+      });
+    });
+
+    res.json(entries);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.get('/game/jackpot', async (_req, res) => {
+  try {
+    const settings = await getSettings();
+    res.json({
+      enabled: Boolean(settings?.jackpotEnabled),
+      amount: jackpotDisplay(settings),
+      pct: Number(settings?.jackpotPct ?? 0),
+      maxCalls: Number(settings?.jackpotMaxCalls ?? 0)
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// Local copy so the public ticker never throws on a malformed pot.
+function splitPrizePoolSafe(pool: number, feePct: number, winnerCount: number): number[] {
+  if (!Number.isFinite(pool) || pool <= 0 || winnerCount <= 0) return [];
+  const netCents = Math.round(pool * (1 - feePct / 100) * 100);
+  const baseCents = Math.floor(netCents / winnerCount);
+  const remainder = netCents - baseCents * winnerCount;
+  return Array.from({ length: winnerCount }, (_, index) =>
+    (baseCents + (index === winnerCount - 1 ? remainder : 0)) / 100
+  );
+}
 
 export default router;

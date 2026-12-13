@@ -8,6 +8,16 @@ const ICONS = {
   called: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>`
 };
 
+const tile = (key, label, value, extraClass = '') => `
+  <div class="stat-item ${extraClass}">
+    <div class="stat-head">
+      <span class="stat-icon stat-icon-${key}">${ICONS[key]}</span>
+      <span class="stat-label">${label}</span>
+    </div>
+    <span class="stat-value" id="stat-${key}">${value}</span>
+  </div>
+`;
+
 export const renderStatsBar = (game, totalBalance) => {
   const playerCount = game?.playerCount || 0;
   const prizePool = game?.prizePool || 0;
@@ -15,34 +25,10 @@ export const renderStatsBar = (game, totalBalance) => {
 
   return `
     <div class="stats-bar">
-      <div class="stat-item">
-        <span class="stat-icon stat-icon-players">${ICONS.players}</span>
-        <div class="stat-body">
-          <span class="stat-label">Players</span>
-          <span class="stat-value" id="stat-players">${playerCount}</span>
-        </div>
-      </div>
-      <div class="stat-item highlight">
-        <span class="stat-icon stat-icon-prize">${ICONS.prize}</span>
-        <div class="stat-body">
-          <span class="stat-label">Prize</span>
-          <span class="stat-value" id="stat-prize">${money(prizePool)} <small>ETB</small></span>
-        </div>
-      </div>
-      <div class="stat-item">
-        <span class="stat-icon stat-icon-wallet">${ICONS.wallet}</span>
-        <div class="stat-body">
-          <span class="stat-label">Wallet</span>
-          <span class="stat-value" id="stat-wallet">${money(totalBalance)}</span>
-        </div>
-      </div>
-      <div class="stat-item">
-        <span class="stat-icon stat-icon-called">${ICONS.called}</span>
-        <div class="stat-body">
-          <span class="stat-label">Called</span>
-          <span class="stat-value" id="stat-called">${calledCount}</span>
-        </div>
-      </div>
+      ${tile('players', 'Players', playerCount)}
+      ${tile('prize', 'Prize', `${money(prizePool)} <small>ETB</small>`, 'highlight')}
+      ${tile('wallet', 'Wallet', money(totalBalance))}
+      ${tile('called', 'Called', calledCount)}
     </div>
   `;
 };

@@ -88,6 +88,96 @@ const attemptLogin = async (password) => {
   }
 };
 
+const collectSettings = () => {
+  const get = (id) => document.getElementById(id)?.value;
+  const checked = (id) => Boolean(document.getElementById(id)?.checked);
+
+  return {
+    gameIntervalSec: get('input-interval'),
+    drawIntervalSec: get('input-draw-interval'),
+    maxCardsPerGame: get('input-max-cards'),
+    minPlayersToStart: get('input-min-players'),
+    cardPrice: get('input-card-price'),
+    platformFeePct: get('input-platform-fee'),
+    withdrawalFee: get('input-withdrawal-fee'),
+    withdrawalFeeMode: get('input-withdrawal-fee-mode'),
+    withdrawalFeePct: get('input-withdrawal-fee-pct'),
+    withdrawalFeeMin: get('input-withdrawal-fee-min'),
+    withdrawalFeeMax: get('input-withdrawal-fee-max'),
+    minWithdrawal: get('input-min-withdrawal'),
+    minGamesPlayed: get('input-min-games'),
+    welcomeBonus: get('input-welcome-bonus'),
+    depositMin: get('input-deposit-min'),
+    depositMax: get('input-deposit-max'),
+    depositDailyLimit: get('input-deposit-daily'),
+    wagerMultiplier: get('input-wager-multiplier'),
+    bonusWinCap: get('input-bonus-cap'),
+    bonusWinCapEnabled: checked('input-bonus-cap-enabled') ? 'true' : 'false',
+    jackpotPct: get('input-jackpot-pct'),
+    jackpotSeed: get('input-jackpot-seed'),
+    jackpotMaxCalls: get('input-jackpot-max-calls'),
+    jackpotEnabled: checked('input-jackpot-enabled') ? 'true' : 'false',
+    referralBonus: get('input-referral-bonus'),
+    referralMinDeposit: get('input-referral-min-deposit'),
+    referralCommissionPct: get('input-referral-commission'),
+    referralMaxPerUser: get('input-referral-max'),
+    streakRewards: get('input-streak-rewards'),
+    streakEnabled: checked('input-streak-enabled') ? 'true' : 'false',
+    tickerEnabled: checked('input-ticker-enabled') ? 'true' : 'false',
+    liveCountEnabled: checked('input-live-enabled') ? 'true' : 'false'
+  };
+};
+
+const saveSettings = async (button) => {
+  const payload = collectSettings();
+  const autoMessage = document.getElementById('auto-broadcast-msg').value;
+  const autoImage = document.getElementById('auto-broadcast-img').value;
+  const autoVideo = document.getElementById('auto-broadcast-vid').value;
+  const autoTime = document.getElementById('input-auto-time').value;
+  const autoFile = document.getElementById('auto-broadcast-file').files[0];
+
+  const oldLabel = button?.innerText;
+  if (button) {
+    button.disabled = true;
+    button.innerText = 'Saving...';
+  }
+
+  try {
+    let response;
+    if (autoFile) {
+      const form = new FormData();
+      for (const [key, value] of Object.entries(payload)) {
+        if (value !== undefined && value !== '') form.append(key, value);
+      }
+      if (autoMessage) form.append('autoAdvertMessage', autoMessage);
+      if (autoImage) form.append('autoAdvertImageUrl', autoImage);
+      if (autoVideo) form.append('autoAdvertVideoUrl', autoVideo);
+      if (autoTime) form.append('autoAdvertTime', autoTime);
+      form.append('file', autoFile);
+      response = await api.post('/admin/settings', form, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+    } else {
+      response = await api.post('/admin/settings', {
+        ...payload,
+        autoAdvertMessage: autoMessage || null,
+        autoAdvertImageUrl: autoImage || null,
+        autoAdvertVideoUrl: autoVideo || null,
+        autoAdvertTime: autoTime || null
+      });
+    }
+    renderStats({ ...(await getAdminStats()), settings: response.data });
+    showToast('Settings saved successfully.', 'success');
+  } catch (error) {
+    showToast(errorMessage(error, 'Failed to save settings'), 'error');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerText = oldLabel || 'Save Settings';
+    }
+  }
+};
+
 const bindControls = () => {
   controlsBound = true;
 
@@ -155,53 +245,12 @@ const bindControls = () => {
     }
   });
 
-  document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
-    const payload = {
-      gameIntervalSec: document.getElementById('input-interval').value,
-      drawIntervalSec: document.getElementById('input-draw-interval').value,
-      maxCardsPerGame: document.getElementById('input-max-cards').value,
-      cardPrice: document.getElementById('input-card-price').value,
-      platformFeePct: document.getElementById('input-platform-fee').value,
-      withdrawalFee: document.getElementById('input-withdrawal-fee').value,
-      minWithdrawal: document.getElementById('input-min-withdrawal').value,
-      minGamesPlayed: document.getElementById('input-min-games').value,
-      welcomeBonus: document.getElementById('input-welcome-bonus').value
-    };
-
-    const autoMessage = document.getElementById('auto-broadcast-msg').value;
-    const autoImage = document.getElementById('auto-broadcast-img').value;
-    const autoVideo = document.getElementById('auto-broadcast-vid').value;
-    const autoTime = document.getElementById('input-auto-time').value;
-    const autoFile = document.getElementById('auto-broadcast-file').files[0];
-
-    try {
-      let response;
-      if (autoFile) {
-        const form = new FormData();
-        for (const [key, value] of Object.entries(payload)) form.append(key, value);
-        if (autoMessage) form.append('autoAdvertMessage', autoMessage);
-        if (autoImage) form.append('autoAdvertImageUrl', autoImage);
-        if (autoVideo) form.append('autoAdvertVideoUrl', autoVideo);
-        if (autoTime) form.append('autoAdvertTime', autoTime);
-        form.append('file', autoFile);
-        response = await api.post('/admin/settings', form, {
-          headers: { 'Content-Type': 'multipart/form-data' }
-        });
-      } else {
-        response = await api.post('/admin/settings', {
-          ...payload,
-          autoAdvertMessage: autoMessage || null,
-          autoAdvertImageUrl: autoImage || null,
-          autoAdvertVideoUrl: autoVideo || null,
-          autoAdvertTime: autoTime || null
-        });
-      }
-      renderStats({ ...(await getAdminStats()), settings: response.data });
-      showToast('Settings saved successfully.', 'success');
-    } catch (error) {
-      showToast(errorMessage(error, 'Failed to save settings'), 'error');
-    }
-  });
+  document.getElementById('btn-save-settings')?.addEventListener('click', (event) =>
+    saveSettings(event.currentTarget)
+  );
+  document.getElementById('btn-save-economy')?.addEventListener('click', (event) =>
+    saveSettings(event.currentTarget)
+  );
 
   document.getElementById('btn-refresh-payouts')?.addEventListener('click', fetchPayouts);
 };
@@ -264,7 +313,8 @@ const fetchPayouts = async () => {
             <span>Name: <b>${escapeHtml(payout.payoutName || '-')}</b></span>
             <span>${new Date(payout.createdAt).toLocaleString()}</span>
           </div>
-          <div class="payout-fee">Gross ${gross} ETB · Fee ${fee} ETB</div>
+          <div class="payout-fee">Gross ${gross} ETB · Fee ${fee} ETB · Ref ${escapeHtml(payout.reference || '-')}</div>
+          <input class="payout-ref-input" data-ref-input placeholder="Telebirr transaction reference (optional)" />
           <div class="payout-actions">
             <button class="btn btn-paid">Mark paid</button>
             <button class="btn btn-reject">Reject</button>
@@ -279,10 +329,11 @@ const fetchPayouts = async () => {
         const id = card?.getAttribute('data-payout-id');
         if (!id) return;
         if (!confirm('Confirm that you have sent the NET amount to this Telebirr number.')) return;
+        const telebirrRef = card?.querySelector('[data-ref-input]')?.value.trim() || '';
         button.disabled = true;
         try {
-          await approvePayout(id);
-          showToast('Marked as paid.', 'success');
+          const result = await approvePayout(id, telebirrRef);
+          showToast(result?.message || 'Marked as paid.', 'success');
           fetchPayouts();
         } catch (error) {
           showToast(errorMessage(error, 'Failed to approve payout'), 'error');
@@ -360,6 +411,8 @@ const renderStats = (data) => {
   const container = document.getElementById('stats-container');
   if (!container) return;
 
+  const money = (value) => `${Number(value || 0).toFixed(2)} ETB`;
+
   container.innerHTML = `
     <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px;">
       <h3 style="margin: 0;">Platform Statistics</h3>
@@ -375,12 +428,44 @@ const renderStats = (data) => {
         <div class="stat-label">Games Played</div>
       </div>
       <div class="stat-card">
-        <div class="stat-value">${Number(data.totalRevenue || 0).toFixed(2)} ETB</div>
+        <div class="stat-value">${money(data.platformRevenue ?? data.totalRevenue)}</div>
+        <div class="stat-label">Rake Revenue</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.totalDeposits)}</div>
         <div class="stat-label">Total Deposits</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.totalWagers)}</div>
+        <div class="stat-label">Total Wagered</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.liability)}</div>
+        <div class="stat-label">Player Liability</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.jackpotBalance)}</div>
+        <div class="stat-label">Jackpot Balance</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.bonusesGiven)}</div>
+        <div class="stat-label">Bonuses Given</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${data.livePlayers ?? 0}</div>
+        <div class="stat-label">Live Players</div>
       </div>
       <div class="stat-card">
         <div class="stat-value">${data.pendingWithdrawals ?? 0}</div>
         <div class="stat-label">Pending Payouts</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.pendingPayoutAmount)}</div>
+        <div class="stat-label">Pending Amount</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.jackpotPaid)}</div>
+        <div class="stat-label">Jackpots Paid</div>
       </div>
     </div>
   `;
@@ -394,15 +479,44 @@ const renderStats = (data) => {
     input.value = value;
   };
 
+  const setChecked = (id, value) => {
+    const input = document.getElementById(id);
+    if (!input || value === undefined || value === null) return;
+    input.checked = Boolean(value);
+  };
+
   setValue('input-interval', settings.gameIntervalSec);
   setValue('input-draw-interval', settings.drawIntervalSec);
   setValue('input-max-cards', settings.maxCardsPerGame);
+  setValue('input-min-players', settings.minPlayersToStart);
   setValue('input-card-price', settings.cardPrice);
   setValue('input-platform-fee', settings.platformFeePct);
   setValue('input-withdrawal-fee', settings.withdrawalFee);
+  setValue('input-withdrawal-fee-mode', settings.withdrawalFeeMode);
+  setValue('input-withdrawal-fee-pct', settings.withdrawalFeePct);
+  setValue('input-withdrawal-fee-min', settings.withdrawalFeeMin);
+  setValue('input-withdrawal-fee-max', settings.withdrawalFeeMax);
   setValue('input-min-withdrawal', settings.minWithdrawal);
   setValue('input-min-games', settings.minGamesPlayed);
   setValue('input-welcome-bonus', settings.welcomeBonus);
+  setValue('input-deposit-min', settings.depositMin);
+  setValue('input-deposit-max', settings.depositMax);
+  setValue('input-deposit-daily', settings.depositDailyLimit);
+  setValue('input-wager-multiplier', settings.wagerMultiplier);
+  setValue('input-bonus-cap', settings.bonusWinCap);
+  setChecked('input-bonus-cap-enabled', settings.bonusWinCapEnabled);
+  setValue('input-jackpot-pct', settings.jackpotPct);
+  setValue('input-jackpot-seed', settings.jackpotSeed);
+  setValue('input-jackpot-max-calls', settings.jackpotMaxCalls);
+  setChecked('input-jackpot-enabled', settings.jackpotEnabled);
+  setValue('input-referral-bonus', settings.referralBonus);
+  setValue('input-referral-min-deposit', settings.referralMinDeposit);
+  setValue('input-referral-commission', settings.referralCommissionPct);
+  setValue('input-referral-max', settings.referralMaxPerUser);
+  setValue('input-streak-rewards', settings.streakRewards);
+  setChecked('input-streak-enabled', settings.streakEnabled);
+  setChecked('input-ticker-enabled', settings.tickerEnabled);
+  setChecked('input-live-enabled', settings.liveCountEnabled);
   setValue('auto-broadcast-msg', settings.autoAdvertMessage);
   setValue('auto-broadcast-img', settings.autoAdvertImageUrl);
   setValue('auto-broadcast-vid', settings.autoAdvertVideoUrl);

@@ -116,22 +116,92 @@ router.use(async (req: any, res, next) => {
 
 router.get('/stats', async (_req, res) => {
   try {
-    const [totalUsers, totalGames, deposits, pendingWithdrawals, settings] = await Promise.all([
+    const [
+      totalUsers,
+      totalGames,
+      deposits,
+      withdrawals,
+      pendingWithdrawals,
+      pendingPayouts,
+      platformFees,
+      jackpots,
+      bonuses,
+      wagers,
+      welcomeBalances,
+      depositBalances,
+      winningBalances,
+      liveGames,
+      settings
+    ] = await Promise.all([
       prisma.user.count(),
       prisma.game.count(),
       prisma.transaction.aggregate({
         where: { type: 'DEPOSIT', status: 'COMPLETED' },
         _sum: { amount: true }
       }),
+      prisma.transaction.aggregate({
+        where: { type: 'WITHDRAW', status: 'COMPLETED' },
+        _sum: { amount: true }
+      }),
       prisma.transaction.count({ where: { type: 'WITHDRAW', status: 'PENDING' } }),
+      prisma.transaction.aggregate({
+        where: { type: 'WITHDRAW', status: 'PENDING' },
+        _sum: { amount: true }
+      }),
+      prisma.game.aggregate({ _sum: { platformFee: true } }),
+      prisma.game.aggregate({ _sum: { jackpotWon: true } }),
+      prisma.transaction.aggregate({
+        where: { type: { in: ['BONUS', 'REFERRAL'] }, status: 'COMPLETED' },
+        _sum: { amount: true }
+      }),
+      prisma.transaction.aggregate({
+        where: { type: 'BUY_CARD', status: 'COMPLETED' },
+        _sum: { amount: true }
+      }),
+      prisma.user.aggregate({ _sum: { welcomeBonus: true } }),
+      prisma.user.aggregate({ _sum: { depositBalance: true } }),
+      prisma.user.aggregate({ _sum: { winningBalance: true } }),
+      prisma.game.findMany({
+        where: { status: { in: ['WAITING', 'ACTIVE'] } },
+        select: { playerCount: true }
+      }),
       prisma.settings.findUnique({ where: { id: 'singleton' } })
     ]);
+
+    const totalDeposits = deposits._sum.amount ?? 0;
+    const totalWithdrawn = withdrawals._sum.amount ?? 0;
+    const platformRevenue = Math.round((platformFees._sum.platformFee ?? 0) * 100) / 100;
+    const jackpotPaid = Math.round((jackpots._sum.jackpotWon ?? 0) * 100) / 100;
+    const bonusesGiven = Math.round((bonuses._sum.amount ?? 0) * 100) / 100;
+    const totalWagers = Math.round((wagers._sum.amount ?? 0) * 100) / 100;
+    const liability =
+      Math.round(
+        ((welcomeBalances._sum.welcomeBonus ?? 0) +
+          (depositBalances._sum.depositBalance ?? 0) +
+          (winningBalances._sum.winningBalance ?? 0)) *
+          100
+      ) / 100;
+    const livePlayers = liveGames.reduce((sum, game) => sum + (game.playerCount || 0), 0);
 
     res.json({
       totalUsers,
       totalGames,
-      totalRevenue: deposits._sum.amount ?? 0,
+      totalRevenue: platformRevenue,
+      totalDeposits: Math.round(totalDeposits * 100) / 100,
+      totalWithdrawn: Math.round(totalWithdrawn * 100) / 100,
+      platformRevenue,
+      jackpotPaid,
+      jackpotBalance: Math.max(
+        0,
+        Number(settings?.jackpotBalance || 0),
+        Number(settings?.jackpotSeed || 0)
+      ),
+      bonusesGiven,
+      totalWagers,
+      liability,
+      livePlayers,
       pendingWithdrawals,
+      pendingPayoutAmount: Math.round((pendingPayouts._sum.amount ?? 0) * 100) / 100,
       settings: settings || {}
     });
   } catch (error) {
@@ -189,12 +259,45 @@ const numericSettings = [
   'gameIntervalSec',
   'drawIntervalSec',
   'maxCardsPerGame',
+  'minPlayersToStart',
   'platformFeePct',
   'withdrawalFee',
+  'withdrawalFeePct',
+  'withdrawalFeeMin',
+  'withdrawalFeeMax',
   'cardPrice',
   'welcomeBonus',
   'minWithdrawal',
-  'minGamesPlayed'
+  'minGamesPlayed',
+  'depositMin',
+  'depositMax',
+  'depositDailyLimit',
+  'wagerMultiplier',
+  'bonusWinCap',
+  'jackpotPct',
+  'jackpotSeed',
+  'jackpotMaxCalls',
+  'referralBonus',
+  'referralMinDeposit',
+  'referralCommissionPct',
+  'referralMaxPerUser'
+] as const;
+
+const integerSettings = [
+  'gameIntervalSec',
+  'drawIntervalSec',
+  'maxCardsPerGame',
+  'minPlayersToStart',
+  'minGamesPlayed',
+  'jackpotMaxCalls'
+];
+
+const booleanSettings = [
+  'bonusWinCapEnabled',
+  'jackpotEnabled',
+  'streakEnabled',
+  'tickerEnabled',
+  'liveCountEnabled'
 ] as const;
 
 router.post('/settings', upload.single('file'), async (req: any, res) => {
@@ -207,9 +310,33 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
       if (!Number.isFinite(value) || value < 0) {
         return res.status(400).json({ error: `Invalid value for ${field}.` });
       }
-      updateData[field] = ['gameIntervalSec', 'drawIntervalSec', 'maxCardsPerGame', 'minGamesPlayed'].includes(field)
-        ? Math.floor(value)
-        : value;
+      updateData[field] = integerSettings.includes(field) ? Math.floor(value) : value;
+    }
+
+    for (const field of booleanSettings) {
+      if (req.body[field] === undefined) continue;
+      const raw = req.body[field];
+      updateData[field] = raw === true || raw === 'true' || raw === 'on' || raw === '1' || raw === 1;
+    }
+
+    if (req.body.withdrawalFeeMode !== undefined) {
+      const mode = String(req.body.withdrawalFeeMode).toUpperCase();
+      if (mode !== 'PERCENT' && mode !== 'FLAT') {
+        return res.status(400).json({ error: 'withdrawalFeeMode must be PERCENT or FLAT.' });
+      }
+      updateData.withdrawalFeeMode = mode;
+    }
+
+    if (req.body.streakRewards !== undefined && String(req.body.streakRewards).trim() !== '') {
+      const rewards = String(req.body.streakRewards)
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+      const parsed = rewards.map((value) => Number(value));
+      if (parsed.length === 0 || parsed.some((value) => !Number.isFinite(value) || value < 0)) {
+        return res.status(400).json({ error: 'streakRewards must be comma-separated non-negative numbers.' });
+      }
+      updateData.streakRewards = parsed.join(',');
     }
 
     if (updateData.gameIntervalSec !== undefined && updateData.gameIntervalSec < 10) {
@@ -218,8 +345,17 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
     if (updateData.drawIntervalSec !== undefined && updateData.drawIntervalSec < 1) {
       return res.status(400).json({ error: 'drawIntervalSec must be at least 1 second.' });
     }
-    if (updateData.maxCardsPerGame !== undefined && (updateData.maxCardsPerGame < 1 || updateData.maxCardsPerGame > 10)) {
+    if (
+      updateData.maxCardsPerGame !== undefined &&
+      (updateData.maxCardsPerGame < 1 || updateData.maxCardsPerGame > 10)
+    ) {
       return res.status(400).json({ error: 'maxCardsPerGame must be between 1 and 10.' });
+    }
+    if (
+      updateData.minPlayersToStart !== undefined &&
+      (updateData.minPlayersToStart < 1 || updateData.minPlayersToStart > 10)
+    ) {
+      return res.status(400).json({ error: 'minPlayersToStart must be between 1 and 10.' });
     }
     if (updateData.platformFeePct !== undefined && updateData.platformFeePct > 100) {
       return res.status(400).json({ error: 'platformFeePct cannot exceed 100.' });
@@ -227,12 +363,68 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
     if (updateData.cardPrice !== undefined && updateData.cardPrice <= 0) {
       return res.status(400).json({ error: 'cardPrice must be greater than 0.' });
     }
+    if (updateData.jackpotPct !== undefined && updateData.jackpotPct > 50) {
+      return res.status(400).json({ error: 'jackpotPct cannot exceed 50.' });
+    }
+    if (
+      updateData.jackpotMaxCalls !== undefined &&
+      (updateData.jackpotMaxCalls < 1 || updateData.jackpotMaxCalls > 75)
+    ) {
+      return res.status(400).json({ error: 'jackpotMaxCalls must be between 1 and 75.' });
+    }
+    if (updateData.depositDailyLimit !== undefined && updateData.depositDailyLimit > 0 && updateData.depositDailyLimit < 10) {
+      return res.status(400).json({ error: 'depositDailyLimit must be 0 (unlimited) or at least 10.' });
+    }
+    if (
+      updateData.wagerMultiplier !== undefined &&
+      (updateData.wagerMultiplier < 0 || updateData.wagerMultiplier > 50)
+    ) {
+      return res.status(400).json({ error: 'wagerMultiplier must be between 0 and 50.' });
+    }
 
     const currentSettings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
     const effectiveMinWithdrawal = updateData.minWithdrawal ?? currentSettings?.minWithdrawal ?? 50;
-    const effectiveWithdrawalFee = updateData.withdrawalFee ?? currentSettings?.withdrawalFee ?? 20;
-    if (effectiveWithdrawalFee > 0 && effectiveMinWithdrawal <= effectiveWithdrawalFee) {
-      return res.status(400).json({ error: 'minWithdrawal must be greater than withdrawalFee.' });
+    const effectiveDepositMin = updateData.depositMin ?? currentSettings?.depositMin ?? 10;
+    const effectiveDepositMax = updateData.depositMax ?? currentSettings?.depositMax ?? 100000;
+    if (effectiveDepositMax <= effectiveDepositMin) {
+      return res.status(400).json({ error: 'depositMax must be greater than depositMin.' });
+    }
+
+    const effectiveFeeMode =
+      updateData.withdrawalFeeMode ?? currentSettings?.withdrawalFeeMode ?? 'PERCENT';
+
+    // The minimum withdrawal must still leave a positive net payout after the
+    // fee charged on that minimum amount (not after the global fee cap).
+    let feeAtMinimum: number;
+    if (effectiveFeeMode === 'FLAT') {
+      feeAtMinimum = Number(updateData.withdrawalFee ?? currentSettings?.withdrawalFee ?? 20);
+    } else {
+      const pct = Number(updateData.withdrawalFeePct ?? currentSettings?.withdrawalFeePct ?? 2);
+      const feeMin = Number(updateData.withdrawalFeeMin ?? currentSettings?.withdrawalFeeMin ?? 0);
+      const feeMax = Number(updateData.withdrawalFeeMax ?? currentSettings?.withdrawalFeeMax ?? 0);
+      feeAtMinimum = Math.max(feeMin, (effectiveMinWithdrawal * pct) / 100);
+      if (feeMax > 0) feeAtMinimum = Math.min(feeMax, feeAtMinimum);
+    }
+    if (feeAtMinimum > 0 && effectiveMinWithdrawal <= feeAtMinimum) {
+      return res.status(400).json({
+        error: 'minWithdrawal must be greater than the withdrawal fee charged at that amount.'
+      });
+    }
+
+    const effectiveFeeMin = Number(
+      updateData.withdrawalFeeMin ?? currentSettings?.withdrawalFeeMin ?? 0
+    );
+    const effectiveFeeMax = Number(
+      updateData.withdrawalFeeMax ?? currentSettings?.withdrawalFeeMax ?? 0
+    );
+    if (effectiveFeeMax > 0 && effectiveFeeMax < effectiveFeeMin) {
+      return res.status(400).json({ error: 'withdrawalFeeMax must be greater than withdrawalFeeMin (or 0 for no cap).' });
+    }
+    if (
+      updateData.referralCommissionPct !== undefined &&
+      updateData.referralCommissionPct > 100
+    ) {
+      return res.status(400).json({ error: 'referralCommissionPct cannot exceed 100.' });
     }
 
     if (
@@ -273,7 +465,7 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
       create: {
         gameIntervalSec: updateData.gameIntervalSec ?? 120,
         drawIntervalSec: updateData.drawIntervalSec ?? 2,
-        maxCardsPerGame: updateData.maxCardsPerGame ?? 2,
+        maxCardsPerGame: updateData.maxCardsPerGame ?? 5,
         ...updateData
       }
     });
@@ -351,12 +543,17 @@ router.get('/payouts', async (req, res) => {
 router.post('/payouts/:id/approve', async (req, res) => {
   try {
     const processedBy = `admin:${(req as any).adminSubject || 'unknown'}`;
+    const telebirrRef =
+      typeof req.body?.telebirrRef === 'string' ? req.body.telebirrRef.trim().slice(0, 120) : '';
     const payout = await prisma.transaction.findUnique({
       where: { id: req.params.id },
       select: {
         userId: true,
         type: true,
         status: true,
+        metadata: true,
+        payoutPhone: true,
+        amount: true,
         user: { select: { telegramId: true } }
       }
     });
@@ -364,9 +561,16 @@ router.post('/payouts/:id/approve', async (req, res) => {
       return res.status(409).json({ error: 'Payout is not pending anymore.' });
     }
 
+    const metadata = {
+      ...((payout.metadata as Record<string, unknown> | null) || {}),
+      ...(telebirrRef ? { telebirrRef } : {}),
+      paidAt: new Date().toISOString(),
+      paidBy: processedBy
+    };
+
     const result = await prisma.transaction.updateMany({
       where: { id: req.params.id, type: 'WITHDRAW', status: 'PENDING' },
-      data: { status: 'COMPLETED', processedBy }
+      data: { status: 'COMPLETED', processedBy, metadata }
     });
     if (result.count === 0) {
       return res.status(409).json({ error: 'Payout is not pending anymore.' });
@@ -374,10 +578,31 @@ router.post('/payouts/:id/approve', async (req, res) => {
     if (payout.user?.telegramId) {
       io.to(`user:${payout.user.telegramId}`).emit('payout_updated', {
         userId: payout.userId,
-        status: 'COMPLETED'
+        status: 'COMPLETED',
+        telebirrRef: telebirrRef || null
       });
     }
-    res.json({ success: true, message: 'Withdrawal marked as paid.' });
+    // Tell the player in Telegram too, so the paid status arrives even when
+    // the mini app is closed.
+    if (bot && payout.user?.telegramId) {
+      const netAmount = Number((payout.metadata as any)?.finalAmount ?? payout.amount);
+      const text = [
+        '✅ Your withdrawal was paid.',
+        `Amount: ${netAmount.toFixed(2)} ETB`,
+        telebirrRef ? `Telebirr reference: ${telebirrRef}` : '',
+        'Thank you for playing Relax Bingo!'
+      ]
+        .filter(Boolean)
+        .join('\n');
+      bot.telegram.sendMessage(payout.user.telegramId, text).catch(() => undefined);
+    }
+    res.json({
+      success: true,
+      message: telebirrRef
+        ? `Withdrawal marked as paid (Telebirr ref ${telebirrRef}).`
+        : 'Withdrawal marked as paid.',
+      telebirrRef: telebirrRef || null
+    });
   } catch (error) {
     console.error('Payout approve error:', error);
     res.status(500).json({ error: 'Failed to approve payout' });
@@ -427,6 +652,14 @@ router.post('/payouts/:id/reject', async (req, res) => {
         userId: payout.userId,
         status: 'FAILED'
       });
+    }
+    if (bot && payout.user?.telegramId) {
+      bot.telegram
+        .sendMessage(
+          payout.user.telegramId,
+          `❌ Your withdrawal of ${Number(payout.amount || 0).toFixed(2)} ETB was rejected. The money is back in your wallet.`
+        )
+        .catch(() => undefined);
     }
     res.json({ success: true, message: 'Withdrawal rejected and funds returned.' });
   } catch (error) {

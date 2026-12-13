@@ -286,8 +286,20 @@ async function processGameFinish(gameId: string) {
     } else {
       const settings = await getSettings();
       const feePct = settings?.platformFeePct ?? 10;
+      const cardPrice = Number(settings?.cardPrice ?? 10);
+      const wagerMultiplier = Math.max(0, Number(settings?.wagerMultiplier ?? 5));
+      const capEnabled = Boolean(settings?.bonusWinCapEnabled);
+      const winCap = Math.max(0, Number(settings?.bonusWinCap ?? 0));
+      const jackpotEnabled = Boolean(settings?.jackpotEnabled);
+      const jackpotMaxCalls = Math.max(1, Number(settings?.jackpotMaxCalls ?? 18));
+      const jackpotAmount =
+        jackpotEnabled && drawnNumbers.length <= jackpotMaxCalls
+          ? Math.max(0, Number(settings?.jackpotBalance || 0), Number(settings?.jackpotSeed || 0))
+          : 0;
+
       const payouts = splitPrizePool(finishedGame.prizePool, feePct, winners.length);
       const splitPrize = payouts[0] ?? 0;
+      const jackpotShares = jackpotAmount > 0 ? splitPrizePool(jackpotAmount, 0, winners.length) : [];
 
       // Settle the round and pay winners in one transaction. Only the process
       // that flips ACTIVE -> FINISHED is allowed to credit balances.
@@ -302,26 +314,91 @@ async function processGameFinish(gameId: string) {
         });
         if (updated.count === 0) return false;
 
+        let totalCredited = 0;
         for (const [index, winner] of winners.entries()) {
-          const winAmount = payouts[index] ?? 0;
+          const card = await tx.card.findUnique({
+            where: { id: winner.cardId },
+            select: { bonusStake: true, depositStake: true, winningStake: true }
+          });
+          const stakeTotal =
+            Number(card?.bonusStake || 0) +
+            Number(card?.depositStake || 0) +
+            Number(card?.winningStake || 0);
+          const bonusRatio =
+            stakeTotal > 0
+              ? Math.min(1, Math.max(0, Number(card?.bonusStake || 0) / stakeTotal))
+              : cardPrice > 0
+                ? Math.min(1, Math.max(0, Number(card?.bonusStake || 0) / cardPrice))
+                : 0;
+
+          let winAmount = payouts[index] ?? 0;
+          // Optional safety cap: a bonus-funded win can never exceed the cap.
+          if (capEnabled && winCap > 0 && bonusRatio > 0) {
+            winAmount = Math.min(winAmount, winCap);
+          }
+          const jackpotShare = jackpotShares[index] ?? 0;
+          totalCredited += winAmount + jackpotShare;
+
+          // Bonus play-through: only the bonus-funded share of a win is locked.
+          const rollover = Math.round(winAmount * bonusRatio * wagerMultiplier * 100) / 100;
+
           await tx.card.update({
             where: { id: winner.cardId },
             data: { isWinner: true }
           });
           await tx.user.update({
             where: { id: winner.userId },
-            data: { winningBalance: { increment: winAmount } }
-          });
-          await tx.transaction.create({
             data: {
-              userId: winner.userId,
-              amount: winAmount,
-              type: 'WINNING',
-              status: 'COMPLETED',
-              reference: `WIN-${gameId.substring(0, 8)}-${winner.userId.substring(0, 4)}-${crypto
-                .randomBytes(3)
-                .toString('hex')}`
+              winningBalance: { increment: winAmount + jackpotShare },
+              ...(rollover > 0 ? { wagerRequired: { increment: rollover } } : {})
             }
+          });
+          if (winAmount > 0) {
+            await tx.transaction.create({
+              data: {
+                userId: winner.userId,
+                amount: winAmount,
+                type: 'WINNING',
+                status: 'COMPLETED',
+                reference: `WIN-${gameId.substring(0, 8)}-${winner.userId.substring(0, 4)}-${crypto
+                  .randomBytes(3)
+                  .toString('hex')}`,
+                metadata: { bonusRatio, rollover }
+              }
+            });
+          }
+          if (jackpotShare > 0) {
+            await tx.transaction.create({
+              data: {
+                userId: winner.userId,
+                amount: jackpotShare,
+                type: 'WINNING',
+                status: 'COMPLETED',
+                reference: `JACKPOT-${gameId.substring(0, 8)}-${winner.userId.substring(0, 4)}-${crypto
+                  .randomBytes(3)
+                  .toString('hex')}`,
+                metadata: { jackpot: true }
+              }
+            });
+          }
+        }
+
+        // The house keeps the rake plus any amount removed by the bonus cap.
+        const feeOnly = Math.round((finishedGame.prizePool - (totalCredited - jackpotAmount)) * 100) / 100;
+
+        await tx.game.update({
+          where: { id: gameId },
+          data: {
+            platformFee: Math.max(0, feeOnly),
+            jackpotWon: jackpotAmount,
+            jackpotWinnerIds: jackpotAmount > 0 ? winners.map((winner) => winner.userId) : []
+          }
+        });
+
+        if (jackpotAmount > 0) {
+          await tx.settings.updateMany({
+            where: { id: 'singleton' },
+            data: { jackpotBalance: 0 }
           });
         }
         return true;
@@ -333,6 +410,8 @@ async function processGameFinish(gameId: string) {
       }
       await incrementGamesPlayed(gameId);
       cleanupGame(gameId);
+      // The jackpot balance may have been reset inside the transaction.
+      invalidateSettingsCache();
 
       const winnerNames = winners.map((winner) => winner.username).join(' & ');
       const splitText =
@@ -341,14 +420,31 @@ async function processGameFinish(gameId: string) {
             ? `(Split pot! ${splitPrize.toFixed(2)} ETB each)`
             : `(Split pot! ${Math.min(...payouts).toFixed(2)}-${Math.max(...payouts).toFixed(2)} ETB each)`
           : `${splitPrize.toFixed(2)} ETB!`;
+      const jackpotText =
+        jackpotAmount > 0 ? ` + ${jackpotAmount.toFixed(2)} ETB JACKPOT!` : '';
       const firstWinnerCard = await prisma.card.findUnique({ where: { id: winners[0]!.cardId } });
+
+      if (jackpotAmount > 0) {
+        io.emit('jackpot_updated', {
+          amount: Math.max(0, Number(settings?.jackpotSeed || 0)),
+          winner: winnerNames
+        });
+      }
+
+      io.emit('winner_ticker', {
+        winners: winners.map((winner) => winner.username),
+        prize: splitPrize,
+        jackpot: jackpotAmount,
+        endedAt: new Date().toISOString()
+      });
 
       io.emit('game_ended', {
         gameId,
         winners: winners.map((winner) => winner.username),
         winnerIds: winners.map((winner) => winner.userId),
         prize: splitPrize,
-        message: `BINGO! ${winnerNames} won ${splitText}`,
+        jackpotPrize: jackpotAmount,
+        message: `BINGO! ${winnerNames} won ${splitText}${jackpotText}`,
         winningCard: firstWinnerCard
           ? { gridData: firstWinnerCard.gridData, cardNumber: firstWinnerCard.cardNumber }
           : null,
@@ -538,8 +634,19 @@ async function engineLoop() {
     const remainingMs = gameState.waitingStartTime!.getTime() - Date.now();
 
     if (remainingMs <= 0) {
-      const cardCount = await prisma.card.count({ where: { gameId: gameState.waitingGameId } });
-      if (cardCount === 0) {
+      const [cardCount, joiners] = await Promise.all([
+        prisma.card.count({ where: { gameId: gameState.waitingGameId } }),
+        prisma.card.findMany({
+          where: { gameId: gameState.waitingGameId },
+          select: { userId: true },
+          distinct: ['userId']
+        })
+      ]);
+      const minPlayers = Math.max(1, Number(waitingSettings?.minPlayersToStart ?? 2));
+
+      // A round only starts with real competition. A lone player keeps their
+      // card for the next round instead of being charged a fee for a solo game.
+      if (cardCount === 0 || joiners.length < minPlayers) {
         const targetStart = new Date(Date.now() + intervalSecs * 1000);
         await prisma.game.update({
           where: { id: gameState.waitingGameId },
@@ -550,7 +657,8 @@ async function engineLoop() {
         io.emit('game_sync', {
           gameId: gameState.waitingGameId,
           startTime: targetStart.toISOString(),
-          serverTime: Date.now()
+          serverTime: Date.now(),
+          playersNeeded: Math.max(0, minPlayers - joiners.length)
         });
         return;
       }

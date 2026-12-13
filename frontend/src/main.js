@@ -1,4 +1,5 @@
 import './style.css';
+import './ui.css';
 import { syncUser, verifyDeposit, errorMessage, getApiBaseUrl } from './api.js';
 import { socket, refreshSocketAuth } from './socket.js';
 import { showToast, escapeHtml } from './utils.js';
@@ -10,6 +11,23 @@ import { renderDeposit, renderWithdraw } from './components/Transactions.js';
 const app = document.getElementById('app');
 let activeTab = 'play';
 let currentUserId = null;
+
+// Connection health banner: visible while the socket is trying to reconnect.
+const reconnectBanner = document.createElement('div');
+reconnectBanner.id = 'reconnect-banner';
+reconnectBanner.className = 'reconnect-banner';
+reconnectBanner.innerHTML = '<span class="reconnect-spinner" aria-hidden="true"></span> Reconnecting…';
+document.body.appendChild(reconnectBanner);
+
+const setConnectionState = (online) => {
+  reconnectBanner.classList.toggle('visible', !online);
+};
+socket.on('connect', () => setConnectionState(true));
+socket.on('disconnect', () => setConnectionState(false));
+socket.on('connect_error', () => setConnectionState(false));
+socket.io.on('reconnect_attempt', () => setConnectionState(false));
+window.addEventListener('offline', () => setConnectionState(false));
+window.addEventListener('online', () => setConnectionState(socket.connected));
 
 // Create view containers
 const views = {
@@ -110,6 +128,38 @@ const init = async () => {
             <li>በመስመሩ ላይ በትክክል 5 ቁጥሮች መሆናቸውን ያረጋግጡ።</li>
             <li>በማዕዘን ለማሸነፍ አራቱም ማዕዘኖች ምልክት መደረጋቸውን ያረጋግጡ።</li>
             <li>ግጧሪ የለም። በሰከናውነት ያረጋግጡ።</li>
+          </ul>
+        </div>
+
+        <div class="rule-card rule-bonus">
+          <h3>🎁 ጉርሻ እና ማሸነፊያ</h3>
+          <ul>
+            <li>የእንኳን ደህና መጡ ጉርሻ ለመጫወት ብቻ ነው።</li>
+            <li>ከጉርሻ የተገኘ ማሸነፊያ ከ5 እጥፍ ጨዋታ በኋላ ይከፈታል።</li>
+            <li>የማሸነፊያ መጠኑ በዋሌት ውስጥ ይታያል።</li>
+          </ul>
+        </div>
+
+        <div class="rule-card rule-jackpot">
+          <h3>💎 ጃክፖት</h3>
+          <p>በተወሰነ የኳስ ብዛት ውስጥ ቢንጎ ካሸኈቱ ተጨማሪውን ጃክፖት ያገኛሉ። መጠኑ በየጨዋታው ያድጋል።</p>
+        </div>
+
+        <div class="rule-card rule-referral">
+          <h3>👥 ጓደኛ ይጋብዙ እና የዕለት ተዕለት ስትሪክ</h3>
+          <ul>
+            <li>ጓደኛዎ ሲመዘገብና ሲቀዳ ጉርሻ ያገኛሉ።</li>
+            <li>በየቀኑ በመግባት የስትሪክ ጉርሻዎን በእጅዎ ይውሰዱ።</li>
+            <li>7 ቀናትን ሲሞሉ ትልቁ ጉርሻ ይጠብቅዎታል።</li>
+          </ul>
+        </div>
+
+        <div class="rule-card rule-money">
+          <h3>💳 ተቀማጭ እና ወጪ</h3>
+          <ul>
+            <li>ዝቅተኛው ተቀማጭ እና የቀን ገደብ በመተግባሪያው ላይ ይታያል።</li>
+            <li>ወጪ ከተጠየቀ በኋላ በአስተዳዳሪ ይፈተሻል።</li>
+            <li>የTelebirr ማጣቀሻ ቁጥር ከተከፈለ በኋላ በዋሌትዎ ይታያል።</li>
           </ul>
         </div>
       </div>
@@ -253,8 +303,9 @@ window.addEventListener('focus', verifyPendingDeposit);
 socket.on('payout_updated', (data) => {
   if (!data || !currentUserId || data.userId !== currentUserId) return;
   const paid = data.status === 'COMPLETED';
+  const ref = data.telebirrRef ? ` Ref: ${data.telebirrRef}.` : '';
   showToast(
-    paid ? 'Your withdrawal was paid.' : 'Withdrawal rejected — funds returned.',
+    paid ? `Your withdrawal was paid.${ref}` : 'Withdrawal rejected — funds returned.',
     paid ? 'success' : 'error'
   );
   if (activeTab === 'wallet' || activeTab === 'withdraw') loadView(activeTab);

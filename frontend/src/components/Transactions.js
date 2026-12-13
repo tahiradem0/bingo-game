@@ -13,6 +13,10 @@ export const renderDeposit = async (container) => {
     // Defaults are fine for the form.
   }
 
+  const depMin = Number(config.depositMin ?? 10);
+  const depMax = Number(config.depositMax ?? 10000);
+  const dailyLimit = Number(config.depositDailyLimit ?? 0);
+
   container.innerHTML = `
     <div class="txn-page">
       <h1 class="txn-title">Deposit</h1>
@@ -28,9 +32,15 @@ export const renderDeposit = async (container) => {
             : ''
         }
 
+        <div class="txn-chips">
+          <span>Min ${formatMoney(depMin)}</span>
+          <span>Max ${formatMoney(depMax)}</span>
+          ${dailyLimit > 0 ? `<span>Daily ${formatMoney(dailyLimit)}</span>` : ''}
+        </div>
+
         <label class="txn-field">
           <span>Amount (ETB)</span>
-          <input type="number" id="dep-amount" placeholder="100" min="10" inputmode="numeric">
+          <input type="number" id="dep-amount" placeholder="100" min="${depMin}" max="${depMax}" inputmode="numeric">
         </label>
 
         <label class="txn-field">
@@ -39,7 +49,9 @@ export const renderDeposit = async (container) => {
         </label>
 
         <button id="btn-deposit" class="btn">Proceed to Pay</button>
-        <p class="txn-note">Minimum 10 ETB. You will open the secure Chapa checkout.</p>
+        <p class="txn-note">You will open the secure Chapa checkout.${
+          dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
+        }</p>
       </div>
     </div>
   `;
@@ -74,7 +86,12 @@ export const renderDeposit = async (container) => {
     const amount = parseFloat(document.getElementById('dep-amount').value);
     const phoneNumber = document.getElementById('dep-phone').value.trim();
 
-    if (!amount || amount < 10) return showToast('Please enter a valid amount (minimum 10 ETB).', 'error');
+    if (!amount || amount < depMin) {
+      return showToast(`Please enter at least ${formatMoney(depMin)} ETB.`, 'error');
+    }
+    if (amount > depMax) {
+      return showToast(`The maximum single deposit is ${formatMoney(depMax)} ETB.`, 'error');
+    }
     if (!phoneNumber) return showToast('Please enter your phone number.', 'error');
 
     button.disabled = true;
@@ -105,7 +122,16 @@ export const renderDeposit = async (container) => {
 };
 
 export const renderWithdraw = async (container) => {
-  let config = { withdrawalFee: 20, minWithdrawal: 50, minGamesPlayed: 5 };
+  let config = {
+    withdrawalFee: 20,
+    withdrawalFeeMode: 'PERCENT',
+    withdrawalFeePct: 2,
+    withdrawalFeeMin: 10,
+    withdrawalFeeMax: 100,
+    minWithdrawal: 50,
+    minGamesPlayed: 5,
+    wagerMultiplier: 5
+  };
   let user = null;
   let withdrawals = [];
 
@@ -119,11 +145,31 @@ export const renderWithdraw = async (container) => {
   if (userRes.status === 'fulfilled') user = userRes.value;
   if (withdrawalsRes.status === 'fulfilled' && Array.isArray(withdrawalsRes.value)) withdrawals = withdrawalsRes.value;
 
-  const available = user ? Number(user.depositBalance || 0) + Number(user.winningBalance || 0) : 0;
+  const withdrawableWinning = Number(user?.withdrawableWinning ?? user?.winningBalance ?? 0);
+  const available = user ? Number(user.depositBalance || 0) + withdrawableWinning : 0;
   const pending = withdrawals.filter((item) => item.status === 'PENDING');
-  const fee = Number(config.withdrawalFee || 0);
   const min = Number(config.minWithdrawal || 0);
   const minGames = config.minGamesPlayed ?? 5;
+  const feeMode = config.withdrawalFeeMode === 'FLAT' ? 'FLAT' : 'PERCENT';
+  const feePct = Number(config.withdrawalFeePct ?? 2);
+  const feeMin = Number(config.withdrawalFeeMin ?? 0);
+  const feeMax = Number(config.withdrawalFeeMax ?? 0);
+  const flatFee = Number(config.withdrawalFee || 0);
+
+  const calcFee = (amount) => {
+    const value = Number(amount || 0);
+    if (!value) return 0;
+    if (feeMode === 'FLAT') return Math.min(value, flatFee);
+    let fee = (value * feePct) / 100;
+    fee = Math.max(feeMin, fee);
+    if (feeMax > 0) fee = Math.min(feeMax, fee);
+    return Math.min(value, Math.round(fee * 100) / 100);
+  };
+
+  const feeLabel =
+    feeMode === 'FLAT'
+      ? `Fee ${formatMoney(flatFee)}`
+      : `Fee ${feePct}% (${formatMoney(feeMin)}–${formatMoney(feeMax)})`;
   // If the balance call failed, keep the form open: the server checks the balance.
   const canWithdraw = pending.length === 0 && (!user || available >= min);
 
@@ -140,7 +186,7 @@ export const renderWithdraw = async (container) => {
 
         <div class="txn-chips">
           <span>Min ${formatMoney(min)}</span>
-          <span>Fee ${formatMoney(fee)}</span>
+          <span>${feeLabel}</span>
           <span>${minGames} games</span>
         </div>
 
@@ -148,6 +194,14 @@ export const renderWithdraw = async (container) => {
           pending.length > 0
             ? `<div class="txn-banner warn">
                  <span>${formatMoney(pending[0].amount)} ETB pending approval</span>
+               </div>`
+            : ''
+        }
+        ${
+          user && Number(user.lockedWinning || 0) > 0
+            ? `<div class="txn-banner info">
+                 ${formatMoney(user.lockedWinning)} ETB of winnings is locked by the bonus play-through.
+                 Wager ${formatMoney(user.rolloverRemaining)} ETB more to unlock it.
                </div>`
             : ''
         }
@@ -190,6 +244,7 @@ export const renderWithdraw = async (container) => {
       summary.textContent = '';
       return;
     }
+    const fee = calcFee(amount);
     const net = Math.max(0, amount - fee);
     summary.textContent = `You will receive ${formatMoney(net)} ETB after the ${formatMoney(fee)} ETB fee.`;
   };
@@ -205,8 +260,15 @@ export const renderWithdraw = async (container) => {
     if (!amount || amount < min) {
       return showToast(`Minimum withdrawal is ${formatMoney(min)} ETB.`, 'error');
     }
-    if (amount > available) return showToast('Insufficient withdrawable funds.', 'error');
-    if (amount <= fee) return showToast('Amount must be greater than the fee.', 'error');
+    if (amount > available) {
+      return showToast(
+        Number(user?.lockedWinning || 0) > 0
+          ? 'Some winnings are still locked by the bonus play-through.'
+          : 'Insufficient withdrawable funds.',
+        'error'
+      );
+    }
+    if (amount <= calcFee(amount)) return showToast('Amount must be greater than the fee.', 'error');
     if (!phoneNumber) return showToast('Please enter your Telebirr phone number.', 'error');
     if (!fullName) return showToast('Please enter the account holder name.', 'error');
 

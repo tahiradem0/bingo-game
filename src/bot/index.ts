@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Telegraf } from 'telegraf';
 import { prisma } from '../db';
 import { config } from '../config';
@@ -30,9 +31,35 @@ export const setupBot = (bot: Telegraf) => {
           username,
           firstName,
           lastName,
-          welcomeBonus: settings?.welcomeBonus ?? 10
+          welcomeBonus: settings?.welcomeBonus ?? 10,
+          referralCode: crypto.randomBytes(4).toString('hex')
         },
       });
+
+      // A /start ref_<code> payload attaches the new player to their referrer.
+      if (!user.referralCode) {
+        await prisma.user
+          .update({ where: { id: user.id }, data: { referralCode: crypto.randomBytes(4).toString('hex') } })
+          .catch(() => undefined);
+      }
+      const payload = String((ctx as any).startPayload || '').trim();
+      const refCode = payload.replace(/^ref[_-]?/i, '');
+      if (refCode && !user.referredById) {
+        const referrer = await prisma.user.findUnique({
+          where: { referralCode: refCode },
+          select: { id: true }
+        });
+        if (referrer && referrer.id !== user.id) {
+          const completedDeposits = await prisma.transaction.count({
+            where: { userId: user.id, type: 'DEPOSIT', status: 'COMPLETED' }
+          });
+          if (completedDeposits === 0) {
+            await prisma.user
+              .update({ where: { id: user.id }, data: { referredById: referrer.id } })
+              .catch(() => undefined);
+          }
+        }
+      }
 
       // Telegram requires HTTPS for Web Apps. MINI_APP_URL wins when FRONTEND_URL is http.
       let frontendUrl = config.miniAppUrl || config.frontendUrl;
