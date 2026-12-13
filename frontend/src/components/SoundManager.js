@@ -72,9 +72,12 @@ export const toggleMute = () => {
   return isMuted;
 };
 
+const SPEAKER_ON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>`;
+const SPEAKER_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></svg>`;
+
 export const renderSoundToggle = () => {
-  return `<button id="btn-sound-toggle" class="sound-toggle" title="Toggle Sound">
-    ${isMuted ? '🔇' : '🔊'}
+  return `<button id="btn-sound-toggle" class="sound-toggle" title="Toggle Sound" aria-label="${isMuted ? 'Unmute sound' : 'Mute sound'}">
+    ${isMuted ? SPEAKER_OFF : SPEAKER_ON}
   </button>`;
 };
 
@@ -83,7 +86,8 @@ export const attachSoundToggleEvent = () => {
   if (btn) {
     btn.addEventListener('click', () => {
       const muted = toggleMute();
-      btn.innerText = muted ? '🔇' : '🔊';
+      btn.innerHTML = muted ? SPEAKER_OFF : SPEAKER_ON;
+      btn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
       // Try to resume audio context on first interaction
       if (!muted && audioCtx.state === 'suspended') {
         audioCtx.resume();

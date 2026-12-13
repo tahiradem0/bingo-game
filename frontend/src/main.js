@@ -274,7 +274,6 @@ if (inTelegram) {
   const botUrl = import.meta.env.VITE_TELEGRAM_BOT_URL;
   landingPage.innerHTML = `
     <div class="landing-content" style="text-align:center; padding: 20px;">
-      <img src="/logo.png" alt="Relax Bingo" class="landing-logo" onerror="this.style.display='none'" />
       <h2 style="margin-bottom: 12px;">Open Relax Bingo in Telegram</h2>
       <p style="margin-bottom: 20px; color: #ddd;">This game is a Telegram Mini App. Open it from the Relax Bingo bot to play.</p>
       ${botUrl ? `<a class="btn" href="${botUrl}" target="_blank" rel="noopener">Open Telegram Bot</a>` : ''}

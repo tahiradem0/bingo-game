@@ -19,6 +19,7 @@ let isFirstLoad = true;
 
 let localTimerInterval = null;
 let currentTargetTime = 0;
+let currentIntervalSec = 120;
 let serverTimeOffset = 0;
 let timeStuckOnZero = 0;
 let autoBingoPending = false;
@@ -89,21 +90,10 @@ export const renderPlay = async (container) => {
 
   if (isFirstLoad) {
     container.innerHTML = `
-      <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; width: 100%;">
-        <img src="/logo.png" alt="Relax Bingo" style="width: 200px; margin-bottom: 30px; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.5));" onerror="this.style.display='none'" />
-        <div class="progress-container" style="width: 80%; max-width: 300px;">
-          <div class="progress-bar">
-            <div class="progress-fill" style="width: 100%; background-size: 40px 40px; animation: progressMove 1s linear infinite;"></div>
-          </div>
-          <div class="progress-text" style="color: white; font-weight: 900; margin-top: 15px; font-size: 1.4rem; text-shadow: 0 3px 6px rgba(0,0,0,0.6);">Loading...</div>
-        </div>
+      <div class="play-loading">
+        <div class="play-loading-ring" aria-hidden="true"></div>
+        <p class="play-loading-text">Loading...</p>
       </div>
-      <style>
-        @keyframes progressMove {
-          0% { background-position: 0 0; }
-          100% { background-position: 40px 0; }
-        }
-      </style>
     `;
     isFirstLoad = false;
   }
@@ -180,16 +170,23 @@ const updatePlayUI = (container, game) => {
 
   ui += `
     <div class="controls-row">
-      <div class="toggle-container" id="toggle-automark">
-        <input type="checkbox" id="automark-cb" ${autoMarkEnabled ? 'checked' : ''} style="accent-color: var(--primary);">
-        <label for="automark-cb">Auto Mode <b id="automark-state" style="color: ${autoMarkEnabled ? '#4cd964' : '#ff3b30'};">${autoMarkEnabled ? 'ON' : 'OFF'}</b></label>
+      <div class="toggle-container ${autoMarkEnabled ? 'is-on' : ''}" id="toggle-automark">
+        <span class="toggle-bolt" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg>
+        </span>
+        <span class="toggle-label">Auto Mode</span>
+        <span class="toggle-state" id="automark-state">${autoMarkEnabled ? 'ON' : 'OFF'}</span>
+        <input type="checkbox" id="automark-cb" class="automark-input" ${autoMarkEnabled ? 'checked' : ''}>
       </div>
       ${renderSoundToggle()}
     </div>
   `;
 
   if (game.status === 'WAITING') {
+    currentIntervalSec = Math.max(1, Number(runtimeConfig.gameIntervalSec) || 120);
+
     let initialTimer = '--:--';
+    let initialProgress = 0;
     if (game.startTime) {
       const remainingSeconds = Math.max(
         0,
@@ -198,52 +195,91 @@ const updatePlayUI = (container, game) => {
       const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
       const s = (remainingSeconds % 60).toString().padStart(2, '0');
       initialTimer = `${m}:${s}`;
+      initialProgress = Math.max(
+        0,
+        Math.min(100, ((currentIntervalSec - remainingSeconds) / currentIntervalSec) * 100)
+      );
     }
-    const countdownUI = `<div class="countdown" id="countdown-timer" style="font-size: 2.5rem; color: #ffcc00; margin: 10px 0 15px 0; font-weight: 900; text-shadow: 0 0 10px rgba(255, 204, 0, 0.8), 0 4px 0 rgba(0,0,0,0.3); font-variant-numeric: tabular-nums;">${initialTimer}</div>`;
+
+    const countdownUI = `
+      <div class="countdown" id="countdown-timer">${initialTimer}</div>
+      <div class="countdown-track" aria-hidden="true">
+        <div class="countdown-fill" id="countdown-progress" style="width: ${initialProgress.toFixed(1)}%"></div>
+      </div>
+    `;
 
     // Taken numbers are removed from the grid, not shown as black cells.
     const availableNumbers = Array.from({ length: 400 }, (_, i) => i + 1).filter(
       (num) => !takenCardsList.has(num)
     );
 
+    const cartelSlots = Array.from({ length: maxCards })
+      .map((_, i) => {
+        const owned = myCards.length > i;
+        return `
+          <div class="cartel-slot ${owned ? 'owned' : myCards.length === i ? 'next' : ''}">
+            <span class="cartel-dot" aria-hidden="true"></span>
+            <div class="cartel-text">
+              <span class="cartel-name">Cartel ${String.fromCharCode(65 + i)}</span>
+              <span class="cartel-sub">${owned ? 'Card #' + myCards[i].cardNumber : 'Select below'}</span>
+            </div>
+            ${
+              owned
+                ? `<span class="cartel-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg></span>`
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    ui += `
+      <div class="waiting-panel">
+        <div class="waiting-pill">
+          <span class="waiting-pill-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>
+          </span>
+          <span>Next Game In</span>
+        </div>
+
+        ${countdownUI}
+
+        <div class="shelf-head">
+          <span>Your cards</span>
+          <span class="shelf-count">${myCards.length} / ${maxCards}</span>
+        </div>
+
+        <div class="cartel-row">${cartelSlots}</div>
+    `;
+
     if (myCards.length < maxCards) {
       ui += `
-        <div style="background: linear-gradient(145deg, #16213e, #0f3460); border: 2px solid #4a69bd; box-shadow: 0 15px 35px rgba(0,0,0,0.5), inset 0 0 25px rgba(74, 105, 189, 0.3); border-radius: 24px; overflow: hidden; padding: 25px 10px; margin: 0 -10px; text-align: center;">
-          <h2 style="color: #ff4757; text-transform: uppercase; font-size: 1.6rem; font-weight: 900; text-shadow: 0 0 15px rgba(255, 71, 87, 0.6); letter-spacing: 1.5px; margin: 0;">Next Game In</h2>
-          ${countdownUI}
-
-          <div class="cartel-row">
-            ${Array.from({ length: maxCards }).map((_, i) => `
-              <div class="cartel-slot ${myCards.length > i ? 'active' : ''}" style="${myCards.length === i ? 'border-color: var(--accent);' : ''}">
-                <h3>Cartel ${String.fromCharCode(65 + i)}</h3>
-                <p>${myCards.length > i ? 'Card #' + myCards[i].cardNumber : 'Select below'}</p>
-              </div>
-            `).join('')}
+        <div class="buy-grid-wrap">
+          <div class="card-selection-grid">
+            ${availableNumbers
+              .map((num) => `<div class="select-card-cell available" data-num="${num}">${num}</div>`)
+              .join('')}
           </div>
-
-          <div style="background: rgba(0,0,0,0.3); border-radius: 12px; padding: 10px 5px; border: 1px solid rgba(255,255,255,0.1);">
-            <div class="card-selection-grid">
-              ${availableNumbers
-                .map((num) => `<div class="select-card-cell available" data-num="${num}">${num}</div>`)
-                .join('')}
-            </div>
-            ${availableNumbers.length === 0 ? '<div style="padding: 12px; color: var(--text-muted);">All cards are taken for this game.</div>' : ''}
-          </div>
-
-          <div style="margin-top: 20px; font-size: 0.9rem; color: var(--text-muted);">
-            Tap an available card number to buy it immediately.
-          </div>
+          ${availableNumbers.length === 0 ? '<div class="grid-empty">All cards are taken for this game.</div>' : ''}
         </div>
+
+        <div class="buy-hint">Tap a number to buy · <b>${runtimeConfig.cardPrice ?? 10} ETB</b> per card</div>
       `;
     } else {
       ui += `
-        <div class="glass wallet-card">
-          <h2>Waiting for game to start...</h2>
-          ${countdownUI}
-          <p>You have purchased the maximum (${maxCards}) cards.</p>
+        <div class="full-message">
+          <span class="full-check" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
+          </span>
+          <div class="full-text">
+            <strong>You're in!</strong>
+            <span>Maximum ${maxCards} cards purchased</span>
+          </div>
         </div>
       `;
     }
+
+    ui += `</div>`;
 
     if (myCards.length > 0) {
       ui += `<div class="my-cards-stack">`;
@@ -356,7 +392,6 @@ const buyCardNow = async (num) => {
   if (cell) {
     cell.classList.remove('available', 'selected');
     cell.classList.add('taken', 'pending');
-    cell.innerText = 'X';
   }
 
   try {
@@ -450,10 +485,10 @@ const bindStaticEvents = (container) => {
       localStorage.setItem('joybingo_automark', String(autoMarkEnabled));
 
       const stateEl = document.getElementById('automark-state');
-      if (stateEl) {
-        stateEl.textContent = autoMarkEnabled ? 'ON' : 'OFF';
-        stateEl.style.color = autoMarkEnabled ? '#4cd964' : '#ff3b30';
-      }
+      if (stateEl) stateEl.textContent = autoMarkEnabled ? 'ON' : 'OFF';
+
+      const toggleEl = document.getElementById('toggle-automark');
+      if (toggleEl) toggleEl.classList.toggle('is-on', autoMarkEnabled);
 
       // Update marks in place instead of re-rendering the whole page.
       // Turning Auto Mode on marks every called number. Turning it off keeps
@@ -475,6 +510,7 @@ function startLocalTimer() {
     if (document.hidden) return;
     const remainingSeconds = Math.max(0, Math.floor((currentTargetTime - (Date.now() + serverTimeOffset)) / 1000));
     const timerEl = document.getElementById('countdown-timer');
+    const progressEl = document.getElementById('countdown-progress');
 
     if (!timerEl) {
       stopLocalTimer();
@@ -483,7 +519,8 @@ function startLocalTimer() {
 
     if (remainingSeconds === 0) {
       timerEl.innerText = 'Starting...';
-      timerEl.style.color = '#50e372';
+      timerEl.classList.add('is-starting');
+      if (progressEl) progressEl.style.width = '100%';
       timeStuckOnZero += 1000;
       if (timeStuckOnZero === 2000 && playContainer) {
         renderPlay(playContainer);
@@ -494,7 +531,14 @@ function startLocalTimer() {
       const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
       const s = (remainingSeconds % 60).toString().padStart(2, '0');
       timerEl.innerText = `${m}:${s}`;
-      timerEl.style.color = '';
+      timerEl.classList.remove('is-starting');
+      if (progressEl) {
+        const pct = Math.max(
+          0,
+          Math.min(100, ((currentIntervalSec - remainingSeconds) / currentIntervalSec) * 100)
+        );
+        progressEl.style.width = `${pct.toFixed(1)}%`;
+      }
     }
   }, 1000);
 }
@@ -529,12 +573,11 @@ socket.on('player_count_updated', (data) => {
 socket.on('card_purchased', (data) => {
   if (!currentGameId || data.gameId === currentGameId) {
     takenCardsList.add(data.cardNumber);
+    // Taken numbers disappear from the shelf instead of turning into an X.
+    // Keep an optimistic "pending" cell: the buyer's own request is still in
+    // flight and has to restore it if the purchase fails.
     const cell = document.querySelector(`.select-card-cell[data-num="${data.cardNumber}"]`);
-    if (cell) {
-      cell.classList.remove('available', 'selected');
-      cell.classList.add('taken');
-      cell.innerText = 'X';
-    }
+    if (cell && !cell.classList.contains('pending')) cell.remove();
   }
 });
 
