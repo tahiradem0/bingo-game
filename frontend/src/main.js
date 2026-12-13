@@ -213,6 +213,8 @@ const switchTab = (tabId) => {
 };
 
 const loadView = (tabId) => {
+  // Money pages use a plain black theme: serious, high-contrast, easy to read.
+  document.body.classList.toggle('txn-mode', tabId === 'deposit' || tabId === 'withdraw');
   switch(tabId) {
     case 'play':
       renderPlay(views.play);

@@ -1,17 +1,19 @@
 import { deposit, withdraw, verifyDeposit, getConfig, getUser, getWithdrawals, errorMessage } from '../api.js';
-import { showToast } from '../utils.js';
+import { showToast, escapeHtml } from '../utils.js';
 
 const formatMoney = (value) => Number(value || 0).toFixed(2);
 
 export const renderDeposit = async (container) => {
   const pendingTx = localStorage.getItem('pending_deposit_tx');
   let config = {};
+  let user = null;
 
-  try {
-    config = await getConfig();
-  } catch {
-    // Defaults are fine for the form.
-  }
+  const [configRes, userRes] = await Promise.allSettled([getConfig(), getUser()]);
+  if (configRes.status === 'fulfilled' && configRes.value) config = configRes.value;
+  if (userRes.status === 'fulfilled') user = userRes.value;
+
+  // The phone number is saved after the first payment, so the user types it once.
+  const savedPhone = user?.phoneNumber || localStorage.getItem('txn_phone') || '';
 
   const depMin = Number(config.depositMin ?? 10);
   const depMax = Number(config.depositMax ?? 10000);
@@ -45,13 +47,22 @@ export const renderDeposit = async (container) => {
 
         <label class="txn-field">
           <span>Phone number</span>
-          <input type="tel" id="dep-phone" placeholder="+251 911 234 567" inputmode="tel">
+          <input type="tel" id="dep-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(savedPhone)}">
         </label>
 
-        <button id="btn-deposit" class="btn">Proceed to Pay</button>
-        <p class="txn-note">You will open the secure Chapa checkout.${
-          dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
-        }</p>
+        <button id="btn-deposit" class="btn txn-submit">Proceed to Pay</button>
+
+        <div class="txn-guide">
+          <p class="txn-guide-title">How to deposit</p>
+          <ol>
+            <li>Enter how much ETB you want to add.</li>
+            <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
+            <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
+            <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${
+              dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
+            }</li>
+          </ol>
+        </div>
       </div>
     </div>
   `;
@@ -94,6 +105,7 @@ export const renderDeposit = async (container) => {
     }
     if (!phoneNumber) return showToast('Please enter your phone number.', 'error');
 
+    localStorage.setItem('txn_phone', phoneNumber);
     button.disabled = true;
     button.innerText = 'Opening payment...';
 
@@ -172,6 +184,7 @@ export const renderWithdraw = async (container) => {
       : `Fee ${feePct}% (${formatMoney(feeMin)}–${formatMoney(feeMax)})`;
   // If the balance call failed, keep the form open: the server checks the balance.
   const canWithdraw = pending.length === 0 && (!user || available >= min);
+  const savedPhone = user?.phoneNumber || localStorage.getItem('txn_phone') || '';
 
   container.innerHTML = `
     <div class="txn-page">
@@ -220,7 +233,7 @@ export const renderWithdraw = async (container) => {
 
         <label class="txn-field">
           <span>Telebirr phone</span>
-          <input type="tel" id="wd-phone" placeholder="+251 911 234 567" inputmode="tel">
+          <input type="tel" id="wd-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(savedPhone)}">
         </label>
 
         <label class="txn-field">
@@ -229,8 +242,17 @@ export const renderWithdraw = async (container) => {
         </label>
 
         <div id="wd-summary" class="txn-note"></div>
-        <button id="btn-withdraw" class="btn" ${canWithdraw ? '' : 'disabled'}>Request Withdrawal</button>
-        <p class="txn-note">Your request stays pending until an admin sends the Telebirr transfer.</p>
+        <button id="btn-withdraw" class="btn txn-submit" ${canWithdraw ? '' : 'disabled'}>Request Withdrawal</button>
+
+        <div class="txn-guide">
+          <p class="txn-guide-title">How to withdraw</p>
+          <ol>
+            <li>Enter the amount you want to cash out.</li>
+            <li>Enter your Telebirr phone number. We keep it for next time.</li>
+            <li>Enter the name on the Telebirr account.</li>
+            <li>Tap Request Withdrawal. An admin sends the transfer. Your request shows as Pending until then.</li>
+          </ol>
+        </div>
       </div>
     </div>
   `;
@@ -272,6 +294,7 @@ export const renderWithdraw = async (container) => {
     if (!phoneNumber) return showToast('Please enter your Telebirr phone number.', 'error');
     if (!fullName) return showToast('Please enter the account holder name.', 'error');
 
+    localStorage.setItem('txn_phone', phoneNumber);
     button.disabled = true;
     button.innerText = 'Sending...';
 

@@ -1008,6 +1008,15 @@ router.post('/wallet/deposit', async (req, res) => {
     const depositMax = Math.max(depositMin, Number(settings?.depositMax ?? 10000));
     const dailyLimit = Math.max(0, Number(settings?.depositDailyLimit ?? 0));
 
+    // Remember the paying phone number so the user does not retype it.
+    const depositPhone = String(req.body?.phoneNumber ?? '').replace(/[^0-9]/g, '');
+    if (depositPhone.length < 9 || depositPhone.length > 15) {
+      return res.status(400).json({ error: 'Please provide a valid Telebirr phone number.' });
+    }
+    if (depositPhone !== user.phoneNumber) {
+      await prisma.user.update({ where: { id: user.id }, data: { phoneNumber: depositPhone } });
+    }
+
     const amount = Math.round(Number(req.body?.amount) * 100) / 100;
     if (!Number.isFinite(amount) || amount < depositMin || amount > depositMax) {
       return res.status(400).json({
@@ -1084,7 +1093,7 @@ router.post('/wallet/deposit', async (req, res) => {
         email: user.username ? `${user.username}@t.me` : 'test@relaxbingo.com',
         first_name: user.firstName || 'Player',
         last_name: user.lastName || 'RelaxBingo',
-        phone_number: typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : undefined,
+        phone_number: depositPhone,
         tx_ref: txRef,
         callback_url: `${backendUrl}/api/wallet/webhook`,
         return_url: returnUrl.includes('?') ? `${returnUrl}&tx_ref=${txRef}` : `${returnUrl}?tx_ref=${txRef}`,
