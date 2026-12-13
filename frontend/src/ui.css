@@ -1,9 +1,9 @@
 /* ── UI fixes: card picker and stats bar ───────────────────────────── */
 
-/* Card picker: fill the width, no horizontal scrollbar, round cells. */
+/* Card picker: 10 numbers in one row, no horizontal scrollbar, round cells. */
 .card-selection-grid {
-  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 5px;
   max-height: 340px;
   overflow-x: hidden;
   padding: 6px;
@@ -15,12 +15,17 @@
   aspect-ratio: 1;
   padding: 0;
   border-radius: 50%;
-  font-size: 12.5px;
+  font-size: 11px;
+  font-weight: 700;
 }
 
-@media (max-width: 360px) {
+@media (max-width: 340px) {
+  .card-selection-grid {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+
   .select-card-cell {
-    font-size: 11px;
+    font-size: 10.5px;
   }
 }
 
