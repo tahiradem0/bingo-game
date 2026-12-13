@@ -95,22 +95,6 @@ const renderBallHistory = () => {
 
 const money = (value) => Number(value || 0).toFixed(2);
 
-const renderJackpotBanner = (game) => {
-  const jackpot = game?.jackpot;
-  if (!jackpot?.enabled || !(Number(jackpot.amount) > 0)) return '';
-  return `
-    <div class="jackpot-banner">
-      <span class="jackpot-spark" aria-hidden="true">✦</span>
-      <div class="jackpot-body">
-        <span class="jackpot-label">MEGA JACKPOT</span>
-        <span class="jackpot-amount" id="jackpot-amount">${money(jackpot.amount)} ETB</span>
-        <span class="jackpot-sub">Win in ${jackpot.maxCalls || 18} calls or fewer</span>
-      </div>
-      <span class="jackpot-glow" aria-hidden="true"></span>
-    </div>
-  `;
-};
-
 const renderWinnersTicker = () => {
   if (!cachedWinners.length) return '';
   const items = cachedWinners
@@ -202,7 +186,6 @@ export const renderPlay = async (container) => {
       stopLocalTimer();
       container.innerHTML = `
         ${renderStatsBar(game, totalBalanceOf(game))}
-        ${renderJackpotBanner(game)}
         ${renderWinnersTicker()}
         <div class="glass wallet-card">
           <h2>${game.message}</h2>
@@ -265,7 +248,6 @@ const updatePlayUI = (container, game) => {
   const roomPlayers = Number(game?.playerCount || 0);
 
   let ui = renderStatsBar(game, totalBalance);
-  ui += renderJackpotBanner(game);
   ui += renderWinnersTicker();
 
   ui += `
@@ -918,23 +900,59 @@ const showHowToModal = () => {
   const overlay = document.createElement('div');
   overlay.id = 'howto-overlay';
   overlay.className = 'howto-overlay';
+  const maxCards = runtimeConfig.maxCardsPerGame || 5;
+  const wager = runtimeConfig.wagerMultiplier || 5;
   overlay.innerHTML = `
     <div class="howto-sheet">
+      <span class="howto-orb" aria-hidden="true"></span>
+      <span class="howto-grab" aria-hidden="true"></span>
       <div class="howto-head">
-        <h3>How to play</h3>
+        <div class="howto-head-text">
+          <span class="howto-kicker">Relax Bingo guide</span>
+          <h3>How to play</h3>
+          <p class="howto-sub">Win a round in 4 simple steps.</p>
+        </div>
         <button id="btn-howto-close" class="howto-close" aria-label="Close">×</button>
       </div>
-      <ol class="howto-steps">
-        <li><b>Buy a card.</b> Tap any free number. You can hold up to ${runtimeConfig.maxCardsPerGame || 5} cards in one round.</li>
-        <li><b>Mark numbers.</b> Auto Mode marks every called number for you, or tap the cells yourself.</li>
-        <li><b>Complete a line.</b> A full row, column, diagonal, or all four corners wins the pot.</li>
-        <li><b>Win automatically.</b> The server checks every card after every ball, so you never miss a win.</li>
-      </ol>
-      <div class="howto-tip">
-        <span>💡</span>
-        <p>Bonus winnings unlock after ${runtimeConfig.wagerMultiplier || 5}× wagering. Claim your daily streak and invite friends for extra bonus balance.</p>
+      <div class="howto-list">
+        <div class="howto-step">
+          <span class="howto-step-icon" aria-hidden="true">🎟️</span>
+          <div class="howto-step-body">
+            <span class="howto-step-title">Buy a card</span>
+            <p>Tap any free number on the shelf. You can hold up to ${maxCards} cards in one round.</p>
+          </div>
+          <span class="howto-step-num" aria-hidden="true">1</span>
+        </div>
+        <div class="howto-step">
+          <span class="howto-step-icon" aria-hidden="true">🖍️</span>
+          <div class="howto-step-body">
+            <span class="howto-step-title">Mark the numbers</span>
+            <p>Auto Mode marks every called ball for you. Or tap the cells yourself.</p>
+          </div>
+          <span class="howto-step-num" aria-hidden="true">2</span>
+        </div>
+        <div class="howto-step">
+          <span class="howto-step-icon" aria-hidden="true">✨</span>
+          <div class="howto-step-body">
+            <span class="howto-step-title">Complete a line</span>
+            <p>A full row, column, diagonal, or all four corners wins the pot.</p>
+          </div>
+          <span class="howto-step-num" aria-hidden="true">3</span>
+        </div>
+        <div class="howto-step">
+          <span class="howto-step-icon" aria-hidden="true">🏆</span>
+          <div class="howto-step-body">
+            <span class="howto-step-title">Win automatically</span>
+            <p>The server checks every card after every ball. You never miss a win.</p>
+          </div>
+          <span class="howto-step-num" aria-hidden="true">4</span>
+        </div>
       </div>
-      <button id="btn-howto-ok" class="btn">Got it</button>
+      <div class="howto-tip">
+        <span class="howto-tip-icon" aria-hidden="true">💡</span>
+        <p>Bonus winnings unlock after ${wager}× wagering. Claim your daily streak and invite friends for extra bonus balance.</p>
+      </div>
+      <button id="btn-howto-ok" class="btn howto-cta">Got it, let's play</button>
     </div>
   `;
   document.body.appendChild(overlay);

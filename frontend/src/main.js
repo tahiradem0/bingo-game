@@ -197,7 +197,10 @@ const init = async () => {
   }
 };
 
-const switchTab = (tabId) => {
+// Tab order used by the left/right swipe on touch screens.
+const TAB_ORDER = ['play', 'deposit', 'wallet', 'withdraw', 'rules'];
+
+const switchTab = (tabId, direction = 0) => {
   if (tabId === activeTab) return;
   
   // Hide current
@@ -207,10 +210,58 @@ const switchTab = (tabId) => {
   // Show new
   activeTab = tabId;
   views[activeTab].classList.add('active');
+  const activeView = views[activeTab];
+  activeView.classList.remove('slide-in-left', 'slide-in-right');
+  if (direction) {
+    void activeView.offsetWidth;
+    activeView.classList.add(direction > 0 ? 'slide-in-left' : 'slide-in-right');
+  }
   document.querySelector(`.nav-item[data-tab="${activeTab}"]`).classList.add('active');
 
   loadView(activeTab);
 };
+
+// Swipe left or right to move to the next or previous page.
+let swipeStartX = 0;
+let swipeStartY = 0;
+let swipeTracking = false;
+
+const SWIPE_BLOCKERS =
+  '.howto-overlay, #celebration-overlay, .bottom-nav, .card-shelf, .ticker-viewport, .howto-steps, input, textarea, select, button, a';
+
+app.addEventListener(
+  'touchstart',
+  (event) => {
+    swipeTracking = false;
+    if (event.touches.length !== 1) return;
+    if (event.target.closest?.(SWIPE_BLOCKERS)) return;
+    swipeStartX = event.touches[0].clientX;
+    swipeStartY = event.touches[0].clientY;
+    swipeTracking = true;
+  },
+  { passive: true }
+);
+
+app.addEventListener(
+  'touchend',
+  (event) => {
+    if (!swipeTracking) return;
+    swipeTracking = false;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - swipeStartX;
+    const dy = touch.clientY - swipeStartY;
+    // Ignore short moves and mostly vertical scrolls.
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+
+    const index = TAB_ORDER.indexOf(activeTab);
+    if (index === -1) return;
+    const nextIndex = index + (dx < 0 ? 1 : -1);
+    if (nextIndex < 0 || nextIndex >= TAB_ORDER.length) return;
+    switchTab(TAB_ORDER[nextIndex], dx < 0 ? 1 : -1);
+  },
+  { passive: true }
+);
 
 const loadView = (tabId) => {
   // Money pages use a plain black theme: serious, high-contrast, easy to read.
