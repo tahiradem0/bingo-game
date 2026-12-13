@@ -153,6 +153,11 @@ export async function registerBingoCall(
   }
 
   if (now > grace.endTime) {
+    // The server check may already have registered this player. A late phone
+    // call must not look like a loss while the payout is on its way.
+    if (grace.winners.some((winner) => winner.userId === userId)) {
+      return { success: true };
+    }
     return { success: false, reason: 'Too late! This round has already been settled.' };
   }
 
@@ -171,7 +176,11 @@ export async function registerBingoCall(
  * together are both registered and share the pot.
  */
 async function checkServerBingo(gameId: string, drawnNumbers: number[]) {
-  if (endingGames.has(gameId) || gracePeriods.has(gameId)) return;
+  if (endingGames.has(gameId)) return;
+
+  // Do not add winners after the grace window closed: settlement is running.
+  const openGrace = gracePeriods.get(gameId);
+  if (openGrace && Date.now() > openGrace.endTime) return;
 
   const cards = await prisma.card.findMany({
     where: { gameId, isDisqualified: false },
@@ -195,6 +204,22 @@ async function checkServerBingo(gameId: string, drawnNumbers: number[]) {
   }
 
   if (winners.length === 0) return;
+
+  // A fast phone may have called BINGO first and opened the grace window.
+  // Merge the server-found winners into it, so nobody who won on this same
+  // draw loses the tie because their phone was slower.
+  if (openGrace) {
+    let added = 0;
+    for (const winner of winners) {
+      if (openGrace.winners.some((known) => known.userId === winner.userId)) continue;
+      openGrace.winners.push(winner);
+      added++;
+    }
+    if (added > 0) {
+      console.log(`Server added ${added} winner(s) to the open grace window of game ${gameId}.`);
+    }
+    return;
+  }
 
   gracePeriods.set(gameId, { endTime: Date.now() + GRACE_MS, winners });
   console.log(`Server detected ${winners.length} winning card(s) in game ${gameId}.`);
