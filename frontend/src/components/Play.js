@@ -162,7 +162,10 @@ export const renderPlay = async (container) => {
 };
 
 const updatePlayUI = (container, game) => {
-  if (game?.serverTime) serverTimeOffset = game.serverTime - Date.now();
+  // Never re-derive the clock offset from `game.serverTime` here: that value
+  // was captured when the game was fetched, so using it on a later local
+  // re-render (e.g. right after buying a card) would shift the offset by the
+  // seconds that have elapsed and make the countdown jump forward.
   const totalBalance = totalBalanceOf(game);
   const maxCards = runtimeConfig.maxCardsPerGame || game?.settings?.maxCardsPerGame || 2;
 
