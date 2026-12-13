@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '../db';
 import { io } from '../server';
+import { checkBingo } from '../gameEngine';
 
 const serverId = crypto.randomUUID();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -160,6 +161,43 @@ export async function registerBingoCall(
     console.log(`Registered BINGO for ${username} in game ${gameId}.`);
   }
   return { success: true };
+}
+
+/**
+ * Server-side win check. After each draw the server checks every card in the
+ * round. If a card has a line, the server opens the grace window itself and
+ * registers that player, so the win is paid even when the phone is slow, asleep
+ * or offline. All cards are checked on the same draw, so two players who win
+ * together are both registered and share the pot.
+ */
+async function checkServerBingo(gameId: string, drawnNumbers: number[]) {
+  if (endingGames.has(gameId) || gracePeriods.has(gameId)) return;
+
+  const cards = await prisma.card.findMany({
+    where: { gameId, isDisqualified: false },
+    select: {
+      id: true,
+      userId: true,
+      gridData: true,
+      user: { select: { username: true, firstName: true } }
+    }
+  });
+
+  const winners: Winner[] = [];
+  for (const card of cards) {
+    if (winners.some((winner) => winner.userId === card.userId)) continue;
+    if (!checkBingo(card.gridData as number[][], drawnNumbers)) continue;
+    winners.push({
+      userId: card.userId,
+      cardId: card.id,
+      username: card.user?.username || card.user?.firstName || 'A Player'
+    });
+  }
+
+  if (winners.length === 0) return;
+
+  gracePeriods.set(gameId, { endTime: Date.now() + GRACE_MS, winners });
+  console.log(`Server detected ${winners.length} winning card(s) in game ${gameId}.`);
 }
 
 async function incrementGamesPlayed(gameId: string) {
@@ -634,6 +672,9 @@ async function drawNumber(gameId: string) {
       number: drawnNumber,
       calledCount
     });
+
+    // The round can end here without any phone calling BINGO.
+    await checkServerBingo(gameId, rows[0]!.drawnNumbers);
 
     if (calledCount >= 75) {
       await finishGameWithAllNumbers(gameId, rows[0]!.drawnNumbers);

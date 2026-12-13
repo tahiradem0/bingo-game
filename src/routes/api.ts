@@ -492,7 +492,23 @@ router.post('/game/bingo', async (req, res) => {
       where: { status: 'ACTIVE' },
       orderBy: { createdAt: 'desc' }
     });
-    if (!game) return res.status(400).json({ error: 'No active game to call BINGO on.' });
+    if (!game) {
+      // The server checks every card on every draw. A phone that was slow or
+      // offline can call BINGO after the round is already settled: tell the
+      // player the win was paid instead of showing a "too late" error.
+      const paidRound = await prisma.game.findFirst({
+        where: { status: 'FINISHED', winnerIds: { has: user.id } },
+        orderBy: { endTime: 'desc' },
+        select: { id: true }
+      });
+      if (paidRound) {
+        return res.json({
+          success: true,
+          message: 'BINGO! The server already paid this win for you.'
+        });
+      }
+      return res.status(400).json({ error: 'No active game to call BINGO on.' });
+    }
 
     const cards = await prisma.card.findMany({
       where: { gameId: game.id, userId: user.id }
@@ -506,7 +522,7 @@ router.post('/game/bingo', async (req, res) => {
     let validCard: (typeof cards)[number] | null = null;
     for (const card of cards) {
       if ((card as any).isDisqualified) continue;
-      if (checkBingo(card.gridData as number[][], game.drawnNumbers)) {
+      if (checkBingo(card.gridData as number[][], game.drawnNumbers || [])) {
         validCard = card;
         break;
       }
@@ -576,6 +592,16 @@ router.post('/game/bingo', async (req, res) => {
     const winnerName = user.username || user.firstName || 'A Player';
     const result = await registerBingoCall(game.id, user.id, validCard.id, winnerName);
     if (!result.success) {
+      const settled = await prisma.game.findUnique({
+        where: { id: game.id },
+        select: { winnerIds: true }
+      });
+      if (settled?.winnerIds.includes(user.id)) {
+        return res.json({
+          success: true,
+          message: 'BINGO! The server already paid this win for you.'
+        });
+      }
       return res.status(400).json({ error: result.reason || 'BINGO call rejected.' });
     }
 

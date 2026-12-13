@@ -692,7 +692,7 @@ const showWinnerCelebration = (data, isMe) => {
 
   document.body.appendChild(overlay);
 
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 26; i++) {
     const confetti = document.createElement('div');
     confetti.className = 'confetti';
     confetti.style.left = Math.random() * 100 + 'vw';

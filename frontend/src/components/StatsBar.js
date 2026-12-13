@@ -1,3 +1,6 @@
+// Money always shows two decimals: no long floats like 78.79999999999998.
+const money = (value) => Number(value || 0).toFixed(2);
+
 export const renderStatsBar = (game, totalBalance) => {
   const playerCount = game?.playerCount || 0;
   const prizePool = game?.prizePool || 0;
@@ -11,11 +14,11 @@ export const renderStatsBar = (game, totalBalance) => {
       </div>
       <div class="stat-item highlight">
         <span class="stat-label">Derash</span>
-        <span class="stat-value" id="stat-prize">${prizePool} <small>ETB</small></span>
+        <span class="stat-value" id="stat-prize">${money(prizePool)} <small>ETB</small></span>
       </div>
       <div class="stat-item">
         <span class="stat-label">Wallet</span>
-        <span class="stat-value" id="stat-wallet">${totalBalance.toFixed(2)}</span>
+        <span class="stat-value" id="stat-wallet">${money(totalBalance)}</span>
       </div>
       <div class="stat-item">
         <span class="stat-label">Called</span>
@@ -27,11 +30,12 @@ export const renderStatsBar = (game, totalBalance) => {
 
 export const updateStat = (key, value) => {
   const el = document.getElementById(`stat-${key}`);
-  if (el) {
-    if (key === 'prize') {
-      el.innerHTML = `${value} <small>ETB</small>`;
-    } else {
-      el.innerText = value;
-    }
+  if (!el) return;
+  if (key === 'prize') {
+    el.innerHTML = `${money(value)} <small>ETB</small>`;
+  } else if (key === 'wallet') {
+    el.innerText = money(value);
+  } else {
+    el.innerText = value;
   }
 };
