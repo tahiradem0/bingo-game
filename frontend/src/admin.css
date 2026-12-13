@@ -82,23 +82,27 @@ input:focus, textarea:focus {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px;
   margin-top: 15px;
 }
 .stat-card {
   background: #111111;
-  padding: 24px;
+  padding: 18px 12px;
   border-radius: 8px;
   text-align: center;
   border: 1px solid #333333;
+  min-width: 0;
+  container-type: inline-size;
 }
 .stat-value {
-  font-size: 36px;
+  font-size: clamp(0.95rem, 13cqw, 30px);
   font-weight: 300;
   color: #ffffff;
   margin-bottom: 5px;
   font-family: monospace;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .stat-label {
   font-size: 12px;
@@ -272,4 +276,114 @@ select {
   margin-top: 8px;
   padding: 8px 10px;
   font-size: 0.78rem;
+}
+
+/* ── Mobile: the admin dashboard must work on a phone ────────────────── */
+#app {
+  box-sizing: border-box;
+}
+
+#admin-main {
+  min-width: 0;
+}
+
+#admin-main > .glass {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stat-value {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  #app {
+    max-width: 100% !important;
+    padding: 12px !important;
+  }
+
+  #app > nav {
+    flex-wrap: wrap !important;
+    padding: 12px !important;
+  }
+
+  #app > nav > div:first-child {
+    font-size: 17px !important;
+    letter-spacing: 0.5px !important;
+  }
+
+  #app > nav > div:last-child {
+    width: 100%;
+  }
+
+  #app > nav .btn {
+    flex: 1;
+    padding: 9px 10px !important;
+    font-size: 0.78rem !important;
+  }
+
+  #admin-main {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 14px !important;
+  }
+
+  #admin-main > .glass {
+    padding: 14px !important;
+  }
+
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .stat-card {
+    padding: 14px 8px;
+  }
+
+  .stat-label {
+    font-size: 10px;
+    letter-spacing: 1.2px;
+  }
+
+  .glass h3 {
+    font-size: 1.05rem;
+  }
+
+  .admin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-grid input,
+  .admin-grid select,
+  #stats-container input {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  /* Game history: keep the table usable inside its scroll box. */
+  table th,
+  table td {
+    padding: 8px 6px !important;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
+  .payout-actions .btn {
+    padding: 10px 8px !important;
+  }
+}
+
+@media (max-width: 340px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stat-value {
+    font-size: 1.05rem;
+  }
+}
+
+/* Keep header buttons on one line when the dashboard is wide. */
+#app > nav .btn {
+  white-space: nowrap;
 }
