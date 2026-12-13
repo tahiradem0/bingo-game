@@ -849,84 +849,68 @@ socket.on('connect', () => {
 });
 
 const showWinnerCelebration = (data, isMe) => {
+  document.querySelector('.celebration-overlay')?.remove();
+
+  const winners = Array.isArray(data.winners) ? data.winners.filter(Boolean) : [];
+  const hasWinner = winners.length > 0;
+  const isSplit = winners.length > 1;
+
+  // The player who did not win sees a quiet slate screen, not the gold win screen.
   const overlay = document.createElement('div');
-  overlay.className = 'celebration-overlay';
+  overlay.className = `celebration-overlay ${isMe ? 'is-win' : 'is-loss'}`;
 
-  const netPrize = parseFloat(data.prize || 0).toFixed(2);
-  const jackpotPrize = parseFloat(data.jackpotPrize || 0).toFixed(2);
-  const isSplit = data.winners && data.winners.length > 1;
-  const splitMessage = isSplit ? `<div class="celebration-split">Split pot with other winners</div>` : '';
-  const jackpotMessage =
-    Number(jackpotPrize) > 0
-      ? `<div class="celebration-jackpot">💎 JACKPOT +${jackpotPrize} ETB</div>`
-      : '';
-
-  let titleText = '';
-  if (!data.winners || data.winners.length === 0) titleText = `❌ ${data.message || 'Game Ended!'} ❌`;
-  else titleText = isMe ? '🎉 YOU WON! 🎉' : `🎉 ${data.winners.join(' & ')} WON! 🎉`;
-  // Player names come from Telegram profiles, so escape before inserting HTML.
-  titleText = escapeHtml(titleText);
+  let badge = 'ROUND OVER';
+  let headline = escapeHtml(data.message || 'No winner this round');
+  let subline = 'Next round starts soon';
+  if (hasWinner) {
+    badge = isMe ? (isSplit ? 'YOU WON — SPLIT' : 'YOU WON') : `WINNER${isSplit ? 'S' : ''}`;
+    headline = escapeHtml(winners.join(' & '));
+    subline = isMe ? 'Your card is complete' : 'Better luck in the next round';
+  }
 
   let winnerCardHtml = '';
-  let matchedNumbersHtml = '';
   if (data.winningCard) {
     const drawnSet = new Set(data.drawnNumbers || []);
     winnerCardHtml = renderBingoCard(data.winningCard.gridData, drawnSet, true);
-    const matched = [];
-    for (let r = 0; r < 5; r++) {
-      for (let c = 0; c < 5; c++) {
-        const num = data.winningCard.gridData[r][c];
-        if (num !== 0 && drawnSet.has(num)) matched.push(num);
-      }
-    }
-    matched.sort((a, b) => a - b);
-    if (matched.length > 0) {
-      matchedNumbersHtml = `<div class="matched-numbers-bar">${matched.slice(-5).join(' • ')}</div>`;
-    }
   }
 
+  const lastBallHtml = Number(data.lastDrawnNumber) > 0
+    ? `<div class="celebration-last-ball"><span class="last-ball-label">Last ball</span><span class="recent-ball">${data.lastDrawnNumber}</span></div>`
+    : '';
+
   overlay.innerHTML = `
-    <div class="celebration-panel">
-      <div class="celebration-title">${titleText}</div>
-      ${data.lastDrawnNumber ? `<div class="celebration-last-ball"><span>Last ball</span><span class="recent-ball">${data.lastDrawnNumber}</span></div>` : ''}
+    <div class="celebration-panel" role="dialog" aria-modal="true" aria-label="${badge}">
+      <header class="celebration-head">
+        <span class="celebration-badge">${badge}</span>
+        <h2 class="celebration-winner">${headline}</h2>
+        <p class="celebration-sub">${subline}</p>
+      </header>
+      ${lastBallHtml}
       ${winnerCardHtml ? `<div class="celebration-card">${winnerCardHtml}</div>` : ''}
-      ${matchedNumbersHtml}
-      ${
-        data.winners && data.winners.length > 0
-          ? `<div class="celebration-prize">
-               <span class="prize-label">${isMe ? 'You won' : 'Prize'}</span>
-               <span class="prize-amount">${netPrize} ETB</span>
-               ${jackpotMessage}
-               ${splitMessage}
-             </div>`
-          : ''
-      }
-      <button id="btn-close-celebration" class="btn celebration-continue">Continue</button>
+      <div class="celebration-footer">
+        <button id="btn-close-celebration" class="btn celebration-continue">Continue</button>
+      </div>
     </div>
   `;
 
   document.body.appendChild(overlay);
 
-  for (let i = 0; i < 26; i++) {
-    const confetti = document.createElement('div');
-    confetti.className = 'confetti';
-    confetti.style.left = Math.random() * 100 + 'vw';
-    confetti.style.animationDuration = Math.random() * 3 + 2 + 's';
-    confetti.style.animationDelay = Math.random() * 2 + 's';
-    overlay.appendChild(confetti);
-  }
-
   const close = () => {
+    document.removeEventListener('keydown', onKey);
     if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
     const container = document.getElementById('view-play');
     if (container && container.classList.contains('active')) renderPlay(container);
+  };
+  const onKey = (event) => {
+    if (event.key === 'Escape') close();
   };
 
   overlay.querySelector('#btn-close-celebration')?.addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
   });
-  setTimeout(close, 6000);
+  document.addEventListener('keydown', onKey);
+  setTimeout(close, 9000);
 };
 
 const showHowToModal = () => {
