@@ -389,3 +389,78 @@
     min-height: 46px;
   }
 }
+
+/* ── Landing page: bold arcade look ───────────────────────────────── */
+.landing-page {
+  background: radial-gradient(circle at 50% 30%, #1fd8ff 0%, #0096d1 38%, #005f92 70%, #03314d 100%);
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+
+.landing-page::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 42%, rgba(0, 0, 0, 0) 46%, rgba(2, 20, 34, 0.26) 100%);
+}
+
+.sunburst {
+  opacity: 0.85;
+}
+
+.landing-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 40px;
+  font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
+  font-size: clamp(2.3rem, 11.5vw, 3.3rem);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-shadow: 0 3px 0 rgba(0, 45, 70, 0.45), 0 16px 34px rgba(0, 0, 0, 0.38);
+  animation: float 4s ease-in-out infinite;
+}
+
+.landing-brand b {
+  font-weight: 400;
+  letter-spacing: 2px;
+  transform: rotate(-1.5deg);
+  text-shadow: none;
+  background: linear-gradient(180deg, #fffbe0 0%, #ffe066 42%, #ffb300 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 0 rgba(150, 78, 0, 0.45)) drop-shadow(0 10px 20px rgba(255, 190, 40, 0.28));
+}
+
+.landing-play-btn {
+  font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
+  font-size: 1.18rem;
+  font-weight: 400;
+  letter-spacing: 1.5px;
+  min-height: 64px;
+  padding: 18px 34px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #ffe680 0%, #ffbb1c 48%, #f08c00 100%);
+  color: #231600;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 8px 0 #b35c00, 0 20px 34px rgba(0, 12, 20, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.65);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.landing-play-btn:active {
+  transform: translateY(5px);
+  box-shadow: 0 3px 0 #b35c00, 0 10px 20px rgba(0, 12, 20, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.65);
+}
+
+.landing-content .progress-text {
+  font-family: 'Outfit', system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
