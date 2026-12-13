@@ -219,7 +219,7 @@ const fetchHistory = async () => {
 
     tbody.innerHTML = history.map((game) => `
       <tr style="border-bottom: 1px solid #222;">
-        <td style="padding: 10px; font-family: monospace; color: #888;">#${escapeHtml(game.id.split('-')[0])}</td>
+        <td style="padding: 10px; font-family: monospace; color: #888;">#${escapeHtml(game.id.length > 12 ? game.id.split('-')[0] : game.id)}</td>
         <td style="padding: 10px;">${new Date(game.endTime).toLocaleString()}</td>
         <td style="padding: 10px; font-weight: bold; color: #fff;">${game.winningNumber ?? '-'}</td>
         <td style="padding: 10px; color: #4ade80;">${Number(game.prizePool).toFixed(2)} ETB</td>

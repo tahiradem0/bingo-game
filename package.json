@@ -12,7 +12,8 @@
     "prisma:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate deploy",
-    "test": "npm run build && node --test tests/gameEngine.test.js"
+    "test": "npm run build && node --test tests/gameEngine.test.js",
+    "seed:test": "ts-node --transpile-only scripts/seed-test-data.ts"
   },
   "keywords": [],
   "author": "",

@@ -248,7 +248,13 @@ server.listen(config.port, async () => {
     console.error('[schema] could not update database columns:', error);
   }
 
-  startEngine();
+  // Tests and data tools can run the API without the draw loop so they do not
+  // touch a live round.
+  if (process.env.DISABLE_ENGINE === 'true') {
+    console.log('[engine] DISABLE_ENGINE=true: draw loop not started.');
+  } else {
+    startEngine();
+  }
 
   // Render's Free plan spins a web service down after 15 minutes without
   // inbound traffic. UptimeRobot sends those requests from outside; this
