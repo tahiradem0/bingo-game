@@ -5,6 +5,7 @@ import { prisma } from '../db';
 import { io, bot } from '../server';
 import { config } from '../config';
 import { invalidateSettingsCache } from '../game/engine';
+import { splitPrizePool } from '../gameEngine';
 
 const router = Router();
 const upload = multer({
@@ -155,17 +156,24 @@ router.get('/history', async (_req, res) => {
         })
       : [];
     const winnerById = new Map(winners.map((winner) => [winner.id, winner]));
+    const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+    const feePct = settings?.platformFeePct ?? 10;
 
     const history = games.map((game) => {
       const drawnNumbers = game.drawnNumbers || [];
+      const winnerIds = game.winnerIds || [];
+      const payouts = splitPrizePool(game.prizePool, feePct, winnerIds.length);
       return {
         id: game.id,
         endTime: game.endTime,
         prizePool: game.prizePool,
         drawnCount: drawnNumbers.length,
         winningNumber: drawnNumbers.length > 0 ? drawnNumbers[drawnNumbers.length - 1] : null,
-        winners: (game.winnerIds || [])
-          .map((winnerId) => winnerById.get(winnerId))
+        winners: winnerIds
+          .map((winnerId, index) => {
+            const winner = winnerById.get(winnerId);
+            return winner ? { ...winner, prize: payouts[index] ?? 0 } : null;
+          })
           .filter(Boolean)
       };
     });

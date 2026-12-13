@@ -113,3 +113,17 @@ export function checkBingo(grid: number[][], drawnNumbers: number[]): boolean {
     drawn.has(grid[4]![4]!)
   );
 }
+
+/**
+ * Split the pot in cents, so the payouts always add up to the exact net prize.
+ * The last winner gets the leftover cent(s).
+ */
+export function splitPrizePool(pool: number, feePct: number, winnerCount: number): number[] {
+  if (winnerCount <= 0) return [];
+  const netCents = Math.round(pool * (1 - feePct / 100) * 100);
+  const baseCents = Math.floor(netCents / winnerCount);
+  const remainder = netCents - baseCents * winnerCount;
+  return Array.from({ length: winnerCount }, (_, index) =>
+    (baseCents + (index === winnerCount - 1 ? remainder : 0)) / 100
+  );
+}

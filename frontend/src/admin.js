@@ -224,7 +224,7 @@ const fetchHistory = async () => {
         <td style="padding: 10px; font-weight: bold; color: #fff;">${game.winningNumber ?? '-'}</td>
         <td style="padding: 10px; color: #4ade80;">${Number(game.prizePool).toFixed(2)} ETB</td>
         <td style="padding: 10px;">
-          ${game.winners.map((winner) => `<span style="background: #333; padding: 2px 6px; border-radius: 4px; font-size: 0.8rem; margin-right: 4px;">@${escapeHtml(winner.username || winner.firstName || 'player')}</span>`).join('') || '-'}
+          ${game.winners.map((winner) => `<span style="background: #333; padding: 2px 6px; border-radius: 4px; font-size: 0.8rem; margin-right: 4px;">@${escapeHtml(winner.username || winner.firstName || 'player')}${winner.prize != null ? ` <span style="color: #4ade80;">${Number(winner.prize).toFixed(2)} ETB</span>` : ''}</span>`).join('') || '-'}
         </td>
       </tr>
     `).join('');

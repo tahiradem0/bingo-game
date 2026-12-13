@@ -1,7 +1,7 @@
 // Read-only check of the test data against the real game rules.
 require('dotenv/config');
 const { PrismaClient } = require('@prisma/client');
-const { checkBingo } = require('../dist/gameEngine.js');
+const { checkBingo, splitPrizePool } = require('../dist/gameEngine.js');
 
 const prisma = new PrismaClient();
 const money = (v) => Math.round(v * 100) / 100;
@@ -46,9 +46,15 @@ async function main() {
 
     const tx = await prisma.transaction.findMany({ where: { reference: { startsWith: `SIM-WIN-${game.id.slice(-3)}-` } } });
     const paid = money(tx.reduce((s, t) => s + t.amount, 0));
-    console.log(`  winnerTx=${tx.length} paidTotal=${paid} pool=${game.prizePool}`);
+    const expected = splitPrizePool(game.prizePool, settings.platformFeePct, game.winnerIds.length);
+    const expectedTotal = money(expected.reduce((s, v) => s + v, 0));
+    const amounts = tx.map((t) => t.amount).sort((a, b) => a - b);
+    console.log(`  winnerTx=${tx.length} paidTotal=${paid} netPrize=${expectedTotal} each=${expected.join(',')}`);
     if (tx.length !== game.winnerIds.length) problems.push(`${game.id}: winner payouts ${tx.length} != ${game.winnerIds.length}`);
-    if (paid > game.prizePool) problems.push(`${game.id}: payouts ${paid} exceed pool ${game.prizePool}`);
+    if (paid !== expectedTotal) problems.push(`${game.id}: payouts ${paid} != net prize ${expectedTotal}`);
+    if (JSON.stringify(amounts) !== JSON.stringify([...expected].sort((a, b) => a - b))) {
+      problems.push(`${game.id}: paid amounts ${amounts.join(',')} != split ${expected.join(',')}`);
+    }
   }
 
   const users = await prisma.user.findMany({ where: { telegramId: { startsWith: 'test-sim-' } } });

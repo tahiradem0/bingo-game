@@ -13,7 +13,7 @@
 // touched.
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
-import { generateCardGridFor, checkBingo } from '../src/gameEngine';
+import { generateCardGridFor, checkBingo, splitPrizePool } from '../src/gameEngine';
 
 const prisma = new PrismaClient();
 
@@ -30,6 +30,9 @@ function argValue(name: string, fallback: number): number {
 
 const USERS = argValue('users', 100);
 const GAMES = argValue('games', 5);
+// Retry the draw order until this many cards win on the same draw.
+const MIN_WINNERS = argValue('minWinners', 1);
+const MAX_TRIES = 20000;
 
 const FIRST = [
   'abebe', 'kebede', 'sara', 'hana', 'dawit', 'mimi', 'yonas', 'tigist', 'samuel', 'meron',
@@ -85,6 +88,7 @@ type RoundReport = {
   winners: string[];
   prizeEach: number;
   balls: number;
+  tries: number;
   lastBall: number;
 };
 
@@ -163,16 +167,28 @@ async function seedTestData() {
     });
 
     // Draw until at least one card has a line, exactly like the server does.
-    const order = shuffle(75);
-    const drawn: number[] = [];
+    // With MIN_WINNERS > 1, try new ball orders until the first BINGO draw
+    // has that many winning cards, so the pot is really split.
+    let drawn: number[] = [];
     let winners: typeof cards = [];
-    for (const number of order) {
-      drawn.push(number);
-      winners = cards.filter((card) => checkBingo(card.grid, drawn));
-      if (winners.length > 0) break;
+    let tries = 0;
+    for (tries = 1; tries <= MAX_TRIES; tries++) {
+      const order = shuffle(75);
+      drawn = [];
+      winners = [];
+      for (const number of order) {
+        drawn.push(number);
+        winners = cards.filter((card) => checkBingo(card.grid, drawn));
+        if (winners.length > 0) break;
+      }
+      if (winners.length >= MIN_WINNERS) break;
+    }
+    if (winners.length < MIN_WINNERS) {
+      throw new Error(`${gameId}: no draw with ${MIN_WINNERS} winners in ${MAX_TRIES} tries`);
     }
 
-    const prizeEach = money((pool - fee) / winners.length);
+    const payouts = splitPrizePool(pool, FEE_PCT, winners.length);
+    const prizeEach = payouts[0] ?? 0;
     const endTime = new Date(startTime.getTime() + drawn.length * 2000);
 
     await prisma.game.update({
@@ -194,14 +210,14 @@ async function seedTestData() {
       data: { isWinner: true }
     });
 
-    for (const winner of winners) {
-      balances.set(winner.userId, (balances.get(winner.userId) || 0) + prizeEach);
-    }
+    winners.forEach((winner, index) => {
+      balances.set(winner.userId, (balances.get(winner.userId) || 0) + (payouts[index] ?? 0));
+    });
 
     await prisma.transaction.createMany({
       data: winners.map((winner, index) => ({
         userId: winner.userId,
-        amount: prizeEach,
+        amount: payouts[index] ?? 0,
         type: 'WINNING' as const,
         status: 'COMPLETED' as const,
         reference: `SIM-WIN-${String(round + 1).padStart(3, '0')}-${index + 1}`,
@@ -216,6 +232,7 @@ async function seedTestData() {
       winners: winners.map((winner) => winner.username),
       prizeEach,
       balls: drawn.length,
+      tries,
       lastBall: drawn[drawn.length - 1]!
     });
   }
@@ -268,6 +285,7 @@ async function seedTestData() {
     console.log(
       `  ${report.gameId} | pool ${report.pool} | fee ${report.fee} | winners ${report.winners.length}` +
         ` | each ${report.prizeEach.toFixed(2)} | ended on ball ${report.balls} (${report.lastBall})` +
+        ` | tries ${report.tries}` +
         ` | ${report.winners.slice(0, 4).join(', ')}`
     );
   }

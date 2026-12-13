@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '../db';
 import { io } from '../server';
-import { checkBingo } from '../gameEngine';
+import { checkBingo, splitPrizePool } from '../gameEngine';
 
 const serverId = crypto.randomUUID();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -261,9 +261,8 @@ async function processGameFinish(gameId: string) {
     } else {
       const settings = await getSettings();
       const feePct = settings?.platformFeePct ?? 10;
-      const platformFee = finishedGame.prizePool * (feePct / 100);
-      const netPrize = finishedGame.prizePool - platformFee;
-      const splitPrize = Math.round((netPrize / winners.length) * 100) / 100;
+      const payouts = splitPrizePool(finishedGame.prizePool, feePct, winners.length);
+      const splitPrize = payouts[0] ?? 0;
 
       // Settle the round and pay winners in one transaction. Only the process
       // that flips ACTIVE -> FINISHED is allowed to credit balances.
@@ -278,19 +277,20 @@ async function processGameFinish(gameId: string) {
         });
         if (updated.count === 0) return false;
 
-        for (const winner of winners) {
+        for (const [index, winner] of winners.entries()) {
+          const winAmount = payouts[index] ?? 0;
           await tx.card.update({
             where: { id: winner.cardId },
             data: { isWinner: true }
           });
           await tx.user.update({
             where: { id: winner.userId },
-            data: { winningBalance: { increment: splitPrize } }
+            data: { winningBalance: { increment: winAmount } }
           });
           await tx.transaction.create({
             data: {
               userId: winner.userId,
-              amount: splitPrize,
+              amount: winAmount,
               type: 'WINNING',
               status: 'COMPLETED',
               reference: `WIN-${gameId.substring(0, 8)}-${winner.userId.substring(0, 4)}-${crypto
@@ -312,7 +312,9 @@ async function processGameFinish(gameId: string) {
       const winnerNames = winners.map((winner) => winner.username).join(' & ');
       const splitText =
         winners.length > 1
-          ? `(Split pot! ${splitPrize.toFixed(2)} ETB each)`
+          ? Math.min(...payouts) === Math.max(...payouts)
+            ? `(Split pot! ${splitPrize.toFixed(2)} ETB each)`
+            : `(Split pot! ${Math.min(...payouts).toFixed(2)}-${Math.max(...payouts).toFixed(2)} ETB each)`
           : `${splitPrize.toFixed(2)} ETB!`;
       const firstWinnerCard = await prisma.card.findUnique({ where: { id: winners[0]!.cardId } });
 
