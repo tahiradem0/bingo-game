@@ -209,6 +209,7 @@ const bindControls = () => {
     const message = document.getElementById('broadcast-msg').value;
     const imageUrl = document.getElementById('broadcast-img').value;
     const videoUrl = document.getElementById('broadcast-vid').value;
+    const buttonText = document.getElementById('broadcast-button')?.value || '';
     const file = document.getElementById('broadcast-file').files[0];
 
     if (!message && !imageUrl && !videoUrl && !file) {
@@ -226,10 +227,11 @@ const bindControls = () => {
         if (message) payload.append('message', message);
         if (imageUrl) payload.append('imageUrl', imageUrl);
         if (videoUrl) payload.append('videoUrl', videoUrl);
+        if (buttonText) payload.append('buttonText', buttonText);
         payload.append('file', file);
         headers = { 'Content-Type': 'multipart/form-data' };
       } else {
-        payload = { message, imageUrl, videoUrl };
+        payload = { message, imageUrl, videoUrl, buttonText };
       }
 
       const response = await api.post('/admin/broadcast', payload, { headers });
@@ -237,6 +239,9 @@ const bindControls = () => {
       document.getElementById('broadcast-msg').value = '';
       document.getElementById('broadcast-img').value = '';
       document.getElementById('broadcast-vid').value = '';
+      if (buttonText && !response.data.button) {
+        showToast('No game link is set (MINI_APP_URL), so the message has no button.', 'error');
+      }
     } catch (error) {
       showToast(errorMessage(error, 'Failed to broadcast'), 'error');
     } finally {

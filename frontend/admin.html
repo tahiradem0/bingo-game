@@ -39,10 +39,14 @@
         
         <div class="glass" style="padding: 20px; grid-column: 1 / -1;">
           <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Broadcast Advertisements (Telegram Bot)</h3>
-          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Send a message to ALL registered users. Can include an image or video.</p>
+          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Send a message to ALL registered users. Can include an image or video. The button under the message opens the game, so the user can start in one tap.</p>
           
           <div style="display: grid; gap: 15px; margin-bottom: 20px;">
             <textarea id="broadcast-msg" rows="4" placeholder="Enter advertisement text here..." style="width: 100%; padding: 10px;"></textarea>
+            <div>
+              <label style="color: #ffffff; display: block; margin-bottom: 5px;">Start button text (leave empty for no button):</label>
+              <input type="text" id="broadcast-button" value="▶ Play Now" maxlength="64" placeholder="▶ Play Now" style="width: 100%; padding: 10px;" />
+            </div>
             <div>
               <label style="color: #ffffff; display: block; margin-bottom: 5px;">Upload Image/Video (Max 50MB):</label>
               <input type="file" id="broadcast-file" accept="image/*,video/mp4" style="width: 100%; padding: 10px;" />

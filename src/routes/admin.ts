@@ -5,6 +5,7 @@ import { prisma } from '../db';
 import { io, bot } from '../server';
 import { config } from '../config';
 import { invalidateSettingsCache } from '../game/engine';
+import { promoKeyboard } from '../bot/promo';
 import { splitPrizePool } from '../gameEngine';
 
 const router = Router();
@@ -672,16 +673,20 @@ router.post('/broadcast', upload.single('file'), async (req: any, res) => {
   try {
     if (!bot) return res.status(503).json({ error: 'Telegram Bot is not running on this server instance.' });
 
-    const { message, imageUrl, videoUrl } = req.body;
+    const { message, imageUrl, videoUrl, buttonText } = req.body;
     if (!message && !imageUrl && !videoUrl && !req.file) {
       return res.status(400).json({ error: 'Message, image, or video is required.' });
     }
+
+    // The button opens the Mini App. No link configured → send without a button.
+    const replyMarkup = promoKeyboard(buttonText);
 
     const users = await prisma.user.findMany({ select: { telegramId: true } });
     if (users.length === 0) return res.status(400).json({ error: 'No registered users to broadcast to.' });
 
     res.json({
       success: true,
+      button: Boolean(replyMarkup),
       message: `Broadcast started to ${users.length} users in the background.`
     });
 
@@ -692,28 +697,29 @@ router.post('/broadcast', upload.single('file'), async (req: any, res) => {
 
       for (const user of users) {
         try {
+          const extra = replyMarkup ? { reply_markup: replyMarkup } : {};
           if (req.file) {
             if (req.file.mimetype.startsWith('video/')) {
               if (cachedFileId) {
-                await bot!.telegram.sendVideo(user.telegramId, cachedFileId, { caption: message });
+                await bot!.telegram.sendVideo(user.telegramId, cachedFileId, { caption: message, ...extra });
               } else {
-                const msg = await bot!.telegram.sendVideo(user.telegramId, { source: req.file.buffer }, { caption: message });
+                const msg = await bot!.telegram.sendVideo(user.telegramId, { source: req.file.buffer }, { caption: message, ...extra });
                 cachedFileId = (msg as any).video.file_id;
               }
             } else {
               if (cachedFileId) {
-                await bot!.telegram.sendPhoto(user.telegramId, cachedFileId, { caption: message });
+                await bot!.telegram.sendPhoto(user.telegramId, cachedFileId, { caption: message, ...extra });
               } else {
-                const msg = await bot!.telegram.sendPhoto(user.telegramId, { source: req.file.buffer }, { caption: message });
+                const msg = await bot!.telegram.sendPhoto(user.telegramId, { source: req.file.buffer }, { caption: message, ...extra });
                 cachedFileId = (msg as any).photo[(msg as any).photo.length - 1].file_id;
               }
             }
           } else if (videoUrl) {
-            await bot.telegram.sendVideo(user.telegramId, videoUrl, { caption: message });
+            await bot.telegram.sendVideo(user.telegramId, videoUrl, { caption: message, ...extra });
           } else if (imageUrl) {
-            await bot.telegram.sendPhoto(user.telegramId, imageUrl, { caption: message });
+            await bot.telegram.sendPhoto(user.telegramId, imageUrl, { caption: message, ...extra });
           } else if (message) {
-            await bot.telegram.sendMessage(user.telegramId, message);
+            await bot.telegram.sendMessage(user.telegramId, message, extra);
           }
           successCount++;
           await new Promise((resolve) => setTimeout(resolve, 50));

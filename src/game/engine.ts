@@ -3,6 +3,7 @@ import { prisma } from '../db';
 import { io } from '../server';
 import { checkBingo, splitPrizePool } from '../gameEngine';
 import { refundWaitingGame } from './refund';
+import { promoKeyboard, DEFAULT_PROMO_BUTTON } from '../bot/promo';
 
 const serverId = crypto.randomUUID();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -736,16 +737,20 @@ async function maybeRunDailyAdvert(now: Date) {
           (async () => {
             for (const user of users) {
               try {
+                const replyMarkup = promoKeyboard(DEFAULT_PROMO_BUTTON);
+                const extra = replyMarkup ? { reply_markup: replyMarkup } : {};
                 if (settings.autoAdvertVideoUrl) {
                   await bot.telegram.sendVideo(user.telegramId, settings.autoAdvertVideoUrl, {
-                    caption: settings.autoAdvertMessage
+                    caption: settings.autoAdvertMessage,
+                    ...extra
                   });
                 } else if (settings.autoAdvertImageUrl) {
                   await bot.telegram.sendPhoto(user.telegramId, settings.autoAdvertImageUrl, {
-                    caption: settings.autoAdvertMessage
+                    caption: settings.autoAdvertMessage,
+                    ...extra
                   });
                 } else {
-                  await bot.telegram.sendMessage(user.telegramId, settings.autoAdvertMessage);
+                  await bot.telegram.sendMessage(user.telegramId, settings.autoAdvertMessage, extra);
                 }
                 successCount++;
                 await new Promise((resolve) => setTimeout(resolve, 50));
