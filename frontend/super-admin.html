@@ -56,18 +56,70 @@
       .sa-empty { color: #777777; padding: 18px; text-align: center; }
       .sa-warning { color: #ffb74d; font-size: 0.82rem; margin-top: 8px; }
       .sa-hint { color: #888888; font-size: 0.82rem; margin: 0 0 12px; }
-      .sa-accounts { display: grid; gap: 10px; margin-bottom: 12px; }
+      .sa-methods { display: grid; gap: 12px; margin-bottom: 14px; }
+      .sa-method {
+        border: 1px solid #2a2a2a;
+        border-radius: 12px;
+        background: #0b0b0b;
+        overflow: hidden;
+        transition: border-color 0.15s, opacity 0.15s;
+      }
+      .sa-method.is-on { border-color: #3f7d4a; }
+      .sa-method.is-off { opacity: 0.62; }
+      .sa-method-head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 14px;
+        border-bottom: 1px solid #1f1f1f;
+      }
+      .sa-method-logo {
+        position: relative;
+        width: 42px;
+        height: 42px;
+        flex: 0 0 42px;
+        border-radius: 10px;
+        overflow: hidden;
+        display: grid;
+        place-items: center;
+        background: #161616;
+      }
+      .sa-method-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .sa-method-logo b { font-size: 0.62rem; letter-spacing: 0.4px; color: #cfcfcf; }
+      .sa-method-name { flex: 1; min-width: 0; }
+      .sa-method-name strong { display: block; color: #ffffff; font-size: 0.94rem; font-weight: 600; }
+      .sa-method-name small { display: block; margin-top: 3px; color: #8f8f8f; font-size: 0.76rem; }
+      .sa-switch { position: relative; display: inline-flex; cursor: pointer; }
+      .sa-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+      .sa-switch-track {
+        width: 48px;
+        height: 28px;
+        border-radius: 999px;
+        background: #2a2a2a;
+        border: 1px solid #3a3a3a;
+        display: inline-flex;
+        align-items: center;
+        padding: 3px;
+        transition: background 0.15s, border-color 0.15s;
+      }
+      .sa-switch-thumb {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: #8a8a8a;
+        transition: transform 0.15s, background 0.15s;
+      }
+      .sa-switch input:checked + .sa-switch-track { background: #1f5130; border-color: #3f9d5c; }
+      .sa-switch input:checked + .sa-switch-track .sa-switch-thumb { transform: translateX(20px); background: #7bd88f; }
+      .sa-switch input:focus-visible + .sa-switch-track { outline: 2px solid #f7c948; outline-offset: 2px; }
+      .sa-method-body { padding: 10px 14px 14px; display: grid; gap: 8px; }
+      .sa-method-empty { color: #7d7d7d; font-size: 0.8rem; margin: 0; }
       .sa-account {
         display: grid;
-        grid-template-columns: minmax(150px, 1.1fr) minmax(130px, 1fr) minmax(130px, 1fr) 36px;
+        grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) 36px;
         gap: 8px;
         align-items: center;
-        padding: 10px;
-        border: 1px solid #2a2a2a;
-        border-radius: 10px;
-        background: #0b0b0b;
       }
-      .sa-account select,
       .sa-account input {
         width: 100%;
         padding: 9px 10px;
@@ -78,6 +130,7 @@
         font-size: 0.85rem;
         min-width: 0;
       }
+      .sa-account input:disabled { color: #777777; background: #0d0d0d; }
       .sa-account-remove {
         background: #2a1414;
         border: 1px solid #4a2020;
@@ -86,9 +139,32 @@
         height: 36px;
         cursor: pointer;
       }
+      .sa-account-remove:disabled { opacity: 0.4; cursor: default; }
+      .sa-add-account {
+        justify-self: start;
+        background: none;
+        border: 1px dashed #3a3a3a;
+        color: #b9b9b9;
+        border-radius: 8px;
+        padding: 7px 12px;
+        font-size: 0.8rem;
+        cursor: pointer;
+      }
+      .sa-add-account:hover { border-color: #5a5a5a; color: #ffffff; }
+      .sa-add-account:disabled { opacity: 0.45; cursor: default; }
+      .sa-form-error {
+        margin-top: 14px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid #7a2b2b;
+        background: #1a0f0f;
+        color: #ffb3b3;
+        font-size: 0.84rem;
+        line-height: 1.45;
+      }
       @media (max-width: 620px) {
         .sa-account { grid-template-columns: 1fr 36px; }
-        .sa-account select { grid-column: 1 / -1; }
+        .sa-account input[data-field="name"] { grid-column: 1 / -1; }
       }
     </style>
   </head>
@@ -139,13 +215,16 @@
           <div class="sa-warning" id="mode-warning" style="display: none;"></div>
 
           <h4 class="admin-group-title">Payment accounts (manual mode)</h4>
-          <p class="sa-hint">Players pick one method and pay that number. These numbers appear only in manual mode. In a Chapa mode the player sees no account.</p>
-          <div id="accounts-list" class="sa-accounts"></div>
-          <button id="btn-add-account" class="btn" style="width: auto; padding: 8px 16px; margin-bottom: 16px;">+ Add account</button>
+          <p class="sa-hint">Switch a method on to show it to players, then add the number to pay. Switch it off to hide it without losing the number. These numbers appear only in manual mode.</p>
+          <div id="methods-list" class="sa-methods">
+            <div class="sa-empty">Loading payment methods...</div>
+          </div>
 
           <label style="display: block; margin-top: 12px; color: #ffffff;">Message shown to players (optional)
             <textarea id="input-manual-note" rows="2" placeholder="Example: Send the exact amount. Your deposit is checked in 5 minutes."></textarea>
           </label>
+
+          <div id="mode-error" class="sa-form-error" role="alert" style="display: none;"></div>
 
           <button id="btn-save-mode" class="btn" style="margin-top: 16px;">Save payment mode</button>
         </section>

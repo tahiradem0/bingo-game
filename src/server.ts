@@ -164,6 +164,9 @@ if (hasFrontendBuild) {
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
     if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) return next();
+    // HTML must never be cached: it points at hashed asset names, and a cached
+    // page paired with a fresh deploy is what produced the admin-*.css 404.
+    res.set('Cache-Control', 'no-store, must-revalidate');
     const file =
       req.path === '/admin'
         ? path.join(frontendDist, 'admin.html')

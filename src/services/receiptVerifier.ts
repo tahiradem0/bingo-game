@@ -9,7 +9,7 @@
 //
 // UNVERIFIABLE is never a rejection. The deposit goes to the super admin list.
 
-import type { ManualAccount } from '../paymentAccounts';
+import type { ManualAccount, ManualMethod } from '../paymentAccounts';
 
 export type ReceiptOutcome = 'VERIFIED' | 'FAILED' | 'UNVERIFIABLE';
 
@@ -294,6 +294,62 @@ async function checkCbeMobile(reference: string, expected: ManualAccount, amount
   });
 }
 
+const REFERENCE_FORMATS: Record<ManualMethod, RegExp> = {
+  TELEBIRR: /^[A-Za-z0-9]{10}$/,
+  CBE: /^[A-Za-z0-9]{12}-\d{8}$/,
+  BOA: /^FT\d{5}[A-Za-z0-9]{5}\d{5}$/i
+};
+
+// "Transaction number: ABC1234567", "Ref - ABC1234567", "Txn ID #ABC1234567"
+const LABELED_REFERENCE =
+  /(?:transaction|trx|txn|transfer|reference|ref|receipt)\s*(?:number|no\.?|id|code)?\s*[:#\-–]?\s*([A-Za-z0-9][A-Za-z0-9-]{5,39})/i;
+
+// Players often paste the whole SMS instead of the reference. Pull the
+// reference out of that text, but never guess: a result still has to match the
+// method's own format before it is used.
+export function extractReference(method: ManualMethod, raw: unknown): string | null {
+  const text = String(raw ?? '')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+  if (!text) return null;
+
+  const format = REFERENCE_FORMATS[method];
+  if (!format) return null;
+
+  // A bare reference has no spaces inside it. (Stripping spaces here turned
+  // ordinary words like "hello there" into a fake 10-character Telebirr ref.)
+  if (format.test(text)) return text.toUpperCase();
+
+  const labeled = text.match(LABELED_REFERENCE);
+  const labeledValue = labeled?.[1];
+  if (labeledValue) {
+    const candidate = labeledValue.replace(/[^A-Za-z0-9-]/g, '').toUpperCase();
+    if (format.test(candidate)) return candidate;
+  }
+
+  const scanned = scanForReference(method, text);
+  if (scanned && format.test(scanned)) return scanned;
+  return null;
+}
+
+function scanForReference(method: ManualMethod, text: string): string | null {
+  if (method === 'BOA') {
+    const match = text.match(/\bFT\d{5}[A-Za-z0-9]{5}\d{5}\b/i);
+    return match ? match[0].toUpperCase() : null;
+  }
+  if (method === 'CBE') {
+    const match = text.match(/\b[A-Za-z0-9]{12}-\d{8}\b/);
+    return match ? match[0].toUpperCase() : null;
+  }
+  // Telebirr: a 10-character code that contains a letter, so the payer's phone
+  // number is never mistaken for the transaction number.
+  const tokens = text.match(/(?<![A-Za-z0-9])[A-Za-z0-9]{10}(?![A-Za-z0-9])/g) ?? [];
+  for (const token of tokens) {
+    if (/[A-Za-z]/.test(token)) return token.toUpperCase();
+  }
+  return null;
+}
+
 // The automatic check. A slow or broken bank page is not a rejection.
 export async function checkReceipt(
   expected: ManualAccount,
@@ -305,14 +361,14 @@ export async function checkReceipt(
 
   try {
     if (expected.method === 'TELEBIRR') {
-      if (!/^[A-Za-z0-9]{10}$/.test(compact)) {
+      if (!REFERENCE_FORMATS.TELEBIRR.test(compact)) {
         return { outcome: 'UNVERIFIABLE', reason: 'This is not a Telebirr transaction number' };
       }
       return await checkTelebirr(compact.toUpperCase(), expected, amount);
     }
 
     if (expected.method === 'BOA') {
-      if (!/^FT\d{5}[A-Za-z0-9]{5}\d{5}$/i.test(compact)) {
+      if (!REFERENCE_FORMATS.BOA.test(compact)) {
         return { outcome: 'UNVERIFIABLE', reason: 'This is not a Bank of Abyssinia transaction number' };
       }
       return await checkBoa(compact.toUpperCase(), expected, amount);
@@ -321,7 +377,7 @@ export async function checkReceipt(
     if (expected.method === 'CBE') {
       // The mobile receipt API is public. The old PDF branch is not readable
       // without a PDF parser, so those go to the super admin.
-      if (!/^[A-Za-z0-9]{12}-\d{8}$/.test(compact)) {
+      if (!REFERENCE_FORMATS.CBE.test(compact)) {
         return { outcome: 'UNVERIFIABLE', reason: 'This CBE receipt needs a manual check' };
       }
       return await checkCbeMobile(compact.toUpperCase(), expected, amount);

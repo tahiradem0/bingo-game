@@ -925,10 +925,10 @@ body.txn-mode .pay-methods {
 
 body.txn-mode .pay-method {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid #2b2b2b;
   background: #141414;
@@ -937,21 +937,72 @@ body.txn-mode .pay-method {
   cursor: pointer;
 }
 
-body.txn-mode .pay-method span {
-  font-size: 0.9rem;
+body.txn-mode .pay-method-logo {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: #0b0b0b;
+}
+
+body.txn-mode .pay-method-logo-sm {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 6px;
+}
+
+body.txn-mode .pay-method-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+body.txn-mode .pay-method-text strong {
+  font-size: 0.88rem;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 body.txn-mode .pay-method small {
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   color: #8f8f8f;
   letter-spacing: 0.3px;
+}
+
+body.txn-mode .pay-method-check {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 50%;
+  border: 1px solid #3a3a3a;
+  display: grid;
+  place-items: center;
+  font-size: 0.68rem;
+  color: transparent;
 }
 
 body.txn-mode .pay-method.selected {
   border-color: #f2f2f2;
   background: #1d1d1d;
   box-shadow: inset 0 0 0 1px #f2f2f2;
+}
+
+body.txn-mode .pay-method.selected .pay-method-check {
+  border-color: #50e372;
+  background: #173b23;
+  color: #7bd88f;
+}
+
+body.txn-mode .pay-method-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
 }
 
 body.txn-mode .pay-warning {
@@ -1139,3 +1190,118 @@ body.txn-mode .pay-link.warn {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* ── Verification screen (image-7 layout) ─────────────────────────── */
+body.txn-mode .verify-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid #242424;
+  background: #0b0b0b;
+}
+
+body.txn-mode .verify-method {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #d8d8d8;
+  text-align: right;
+}
+
+body.txn-mode .txn-field textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid #2b2b2b;
+  background: #111111;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+body.txn-mode .txn-field textarea::placeholder {
+  color: #6f6f6f;
+}
+
+body.txn-mode .txn-field textarea:focus {
+  outline: none;
+  border-color: #f2f2f2;
+  box-shadow: 0 0 0 1px #f2f2f2 inset;
+}
+
+body.txn-mode .verify-error {
+  margin: 10px 0 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid #6f2b2b;
+  background: #1a0f0f;
+  color: #ffb3b3;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+body.txn-mode .verify-error[hidden] {
+  display: none;
+}
+
+body.txn-mode .verify-chat {
+  margin-top: 10px;
+  background: #161616 !important;
+  color: #ffffff !important;
+  border: 1px solid #2b2b2b;
+}
+
+body.txn-mode .referral-card {
+  margin-top: 18px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed #2f4a35;
+  background: #0d1710;
+}
+
+body.txn-mode .referral-card-title {
+  margin: 0 0 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #7bd88f;
+}
+
+body.txn-mode .referral-card-text {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #b6c4ba;
+}
+
+body.txn-mode .referral-card-row {
+  display: flex;
+  gap: 8px;
+}
+
+body.txn-mode .referral-card-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #2b2b2b;
+  background: #101010;
+  color: #d8d8d8;
+  font-size: 0.76rem;
+}
+
+body.txn-mode .referral-card-row .pay-copy {
+  flex: 0 0 auto;
+  align-self: stretch;
+}
+

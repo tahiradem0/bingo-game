@@ -66,6 +66,59 @@ body {
   display: block;
 }
 
+/* ── Play screen: pool table drawn in CSS (no image request) ─────────
+   Felt, overhead light, wooden rails, corner pockets and a few billiard
+   balls peeking out of the side gutters. Only the Play tab gets this. */
+body.play-mode {
+  background-color: #08351f;
+  background-image:
+    /* corner pockets */
+    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
+    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
+    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
+    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
+    /* billiard balls resting in the side gutters */
+    radial-gradient(circle at 45% 40%, #ffffff 0 1.5px, #ff5a5a 2px 7px, #b21f1f 7.5px 9px, rgba(0, 0, 0, 0.35) 9px, rgba(0, 0, 0, 0) 10px),
+    radial-gradient(circle at 45% 40%, #ffffff 0 1.5px, #ffd45a 2px 7px, #c98a00 7.5px 9px, rgba(0, 0, 0, 0.35) 9px, rgba(0, 0, 0, 0) 10px),
+    /* wooden rails */
+    linear-gradient(90deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
+    linear-gradient(180deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
+    linear-gradient(270deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
+    linear-gradient(0deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
+    /* overhead light */
+    radial-gradient(ellipse 85% 55% at 50% 4%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 70%),
+    /* felt */
+    radial-gradient(ellipse at 50% 42%, #1a7a50 0%, #0f5738 55%, #07341f 100%);
+  background-repeat: no-repeat;
+  background-size:
+    26px 26px,
+    26px 26px,
+    26px 26px,
+    26px 26px,
+    24px 24px,
+    24px 24px,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    100% 100%;
+  background-position:
+    4px 4px,
+    calc(100% - 4px) 4px,
+    4px calc(100% - 4px),
+    calc(100% - 4px) calc(100% - 4px),
+    max(0px, calc(50% - 235px)) 42%,
+    min(calc(100% - 24px), calc(50% + 211px)) 64%,
+    0 0,
+    0 0,
+    0 0,
+    0 0,
+    50% 0,
+    50% 50%;
+  background-attachment: fixed;
+}
+
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }
@@ -1213,26 +1266,62 @@ h2 {
 
 .countdown {
   position: relative;
-  margin: 10px 0 8px;
-  font-size: 3.2rem;
-  line-height: 1.05;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+  margin: 12px 0 8px;
+  font-size: 3.4rem;
+  line-height: 1;
   font-weight: 900;
   letter-spacing: 1px;
   font-variant-numeric: tabular-nums;
-  background: linear-gradient(180deg, #ffffff 25%, var(--accent) 100%);
+  color: #ffffff;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.45));
+}
+
+.countdown #cd-min {
+  color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
+  text-shadow: 0 4px 16px rgba(255, 255, 255, 0.18);
+}
+
+.countdown .cd-colon {
+  color: var(--accent);
+  -webkit-text-fill-color: var(--accent);
+  transform: translateY(-2px);
+  animation: cd-pulse 1.6s ease-in-out infinite;
+}
+
+.countdown #cd-sec {
+  background: linear-gradient(180deg, #ffe9a8 0%, #f4b62a 58%, #d98f00 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 4px 14px rgba(255, 204, 0, 0.25));
+  filter: drop-shadow(0 4px 16px rgba(244, 182, 42, 0.35));
+}
+
+@keyframes cd-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
 }
 
 .countdown.is-starting {
   font-size: 2.1rem;
-  background: none;
   color: #50e372;
   -webkit-text-fill-color: currentColor;
   filter: none;
+}
+
+.countdown.is-starting #cd-min,
+.countdown.is-starting #cd-sec,
+.countdown.is-starting .cd-colon {
+  background: none;
+  color: inherit;
+  -webkit-text-fill-color: currentColor;
+  filter: none;
+  animation: none;
 }
 
 .countdown-track {

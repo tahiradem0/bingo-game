@@ -3,7 +3,14 @@ import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { config } from '../config';
-import { MANUAL_METHODS, manualAccountsOf, normalizeAccounts } from '../paymentAccounts';
+import {
+  MANUAL_METHODS,
+  METHOD_LABELS,
+  cleanAccountNumber,
+  isManualMethod,
+  manualAccountsOf,
+  normalizeAccounts
+} from '../paymentAccounts';
 import { getSettings, invalidateSettingsCache } from '../game/engine';
 import { bot, io } from '../server';
 import { creditReferralForDeposit } from './api';
@@ -65,38 +72,63 @@ function normalizeMode(raw: unknown): PaymentMode | null {
 }
 
 async function paymentState() {
-  const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+  // A stale deployment (or a database that has not run the schema sync yet)
+  // must not turn the whole panel into a 500. Read what we can and flag the
+  // rest, so the screen can say exactly what is missing.
+  let settings: any = null;
+  let degraded = false;
+  try {
+    settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+  } catch (error) {
+    degraded = true;
+    console.error('Super admin: could not read payment settings:', error);
+  }
+
+  const count = async (where: Prisma.TransactionWhereInput) => {
+    try {
+      return await prisma.transaction.count({ where });
+    } catch (error) {
+      degraded = true;
+      console.error('Super admin: could not count manual deposits:', error);
+      return 0;
+    }
+  };
+
   const [pendingVerifications, approvedToday, rejectedToday] = await Promise.all([
-    prisma.transaction.count({
-      where: { type: 'DEPOSIT', paymentMethod: 'MANUAL', status: 'PENDING' }
+    count({ type: 'DEPOSIT', paymentMethod: 'MANUAL', status: 'PENDING' }),
+    count({
+      type: 'DEPOSIT',
+      paymentMethod: 'MANUAL',
+      status: 'COMPLETED',
+      createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
     }),
-    prisma.transaction.count({
-      where: {
-        type: 'DEPOSIT',
-        paymentMethod: 'MANUAL',
-        status: 'COMPLETED',
-        createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
-      }
-    }),
-    prisma.transaction.count({
-      where: {
-        type: 'DEPOSIT',
-        paymentMethod: 'MANUAL',
-        status: 'FAILED',
-        createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
-      }
+    count({
+      type: 'DEPOSIT',
+      paymentMethod: 'MANUAL',
+      status: 'FAILED',
+      createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
     })
   ]);
 
+  const accounts = manualAccountsOf(settings);
+
   return {
     mode: normalizeMode(settings?.paymentMode) ?? 'CHAPA_TEST',
+    degraded,
     chapaLiveConfigured: Boolean(config.chapaSecretKey),
     chapaTestConfigured: Boolean(config.chapaTestSecretKey || config.chapaSecretKey),
     manualPaymentPhone: settings?.manualPaymentPhone ?? '',
     manualPaymentName: settings?.manualPaymentName ?? '',
     manualPaymentNote: settings?.manualPaymentNote ?? '',
-    paymentAccounts: manualAccountsOf(settings),
-    methods: MANUAL_METHODS,
+    paymentAccounts: accounts,
+    methods: MANUAL_METHODS.map((method) => {
+      const own = accounts.filter((account) => account.method === method.value);
+      return {
+        ...method,
+        enabled: own.some((account) => account.enabled),
+        accountCount: own.length
+      };
+    }),
     paymentModeChangedAt: settings?.paymentModeChangedAt ?? null,
     pendingVerifications,
     approvedToday,
@@ -151,8 +183,45 @@ router.post('/payment-mode', async (req, res) => {
     }
 
     const accounts = normalizeAccounts(req.body?.manualPaymentAccounts);
-    if (mode === 'MANUAL' && accounts.length === 0) {
-      return res.status(400).json({ error: 'Add one payment account before you turn manual mode on.' });
+    if (mode === 'MANUAL') {
+      // Name the exact problem instead of the old vague "add one account".
+      const rawAccounts = Array.isArray(req.body?.manualPaymentAccounts)
+        ? (req.body.manualPaymentAccounts as unknown[])
+        : [];
+      const missingNumbers = new Map<string, string>();
+      for (const item of rawAccounts) {
+        if (!item || typeof item !== 'object') continue;
+        const source = item as Record<string, unknown>;
+        if (source.enabled === false) continue;
+        const method = String(source.method ?? '').toUpperCase();
+        if (!isManualMethod(method)) continue;
+        if (cleanAccountNumber(source.number).length >= 6) continue;
+        missingNumbers.set(method, METHOD_LABELS[method]);
+      }
+
+      if (missingNumbers.size > 0) {
+        const [label] = missingNumbers.values();
+        return res.status(400).json({
+          error: `${label} is switched on but has no account number. Add the number or switch ${label} off.`,
+          code: 'MISSING_NUMBER',
+          missingMethods: [...missingNumbers.keys()]
+        });
+      }
+
+      if (accounts.length === 0) {
+        return res.status(400).json({
+          error:
+            'Manual mode needs at least one payment method. Turn on Telebirr, CBE, or BOA and add its account number.',
+          code: 'NO_METHODS'
+        });
+      }
+
+      if (!accounts.some((account) => account.enabled)) {
+        return res.status(400).json({
+          error: 'All payment methods are switched off. Turn on at least one of Telebirr, CBE, or BOA.',
+          code: 'ALL_DISABLED'
+        });
+      }
     }
 
     const note = String(req.body?.manualPaymentNote ?? '').trim().slice(0, 500);

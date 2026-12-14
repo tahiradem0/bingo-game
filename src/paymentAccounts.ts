@@ -1,37 +1,62 @@
 // Manual payment accounts. The super admin picks which of these players may pay.
-// Each account has a method, the number to pay and the holder name.
+// Each account has a method, the number to pay and the holder name. A method can
+// be switched off without losing its saved number, so it can come back later.
 
-export type ManualMethod = 'TELEBIRR' | 'CBE' | 'CBE_BIRR' | 'M_PESA' | 'BOA';
+export type ManualMethod = 'TELEBIRR' | 'CBE' | 'BOA';
 
 export interface ManualAccount {
   id: string;
   method: ManualMethod;
   number: string;
   name: string;
+  // Switched off methods stay saved but are hidden from players.
+  enabled: boolean;
 }
 
-export const MANUAL_METHODS: { value: ManualMethod; label: string; hint: string }[] = [
-  { value: 'TELEBIRR', label: 'Telebirr', hint: 'Telebirr wallet number' },
-  { value: 'CBE', label: 'Commercial Bank of Ethiopia', hint: 'CBE account number' },
-  { value: 'CBE_BIRR', label: 'CBE Birr', hint: 'CBE Birr wallet number' },
-  { value: 'M_PESA', label: 'M-PESA', hint: 'M-PESA number' },
-  { value: 'BOA', label: 'Bank of Abyssinia', hint: 'Bank of Abyssinia account number' }
+export interface ManualMethodInfo {
+  value: ManualMethod;
+  label: string;
+  short: string;
+  hint: string;
+  logo: string;
+}
+
+export const MANUAL_METHODS: ManualMethodInfo[] = [
+  {
+    value: 'TELEBIRR',
+    label: 'Telebirr',
+    short: 'Telebirr',
+    hint: 'Telebirr wallet number',
+    logo: '/logos/telebirr.svg'
+  },
+  {
+    value: 'CBE',
+    label: 'Commercial Bank of Ethiopia',
+    short: 'CBE',
+    hint: 'CBE account number',
+    logo: '/logos/cbe.svg'
+  },
+  {
+    value: 'BOA',
+    label: 'Bank of Abyssinia',
+    short: 'BOA',
+    hint: 'Bank of Abyssinia account number',
+    logo: '/logos/boa.svg'
+  }
 ];
 
 export const METHOD_LABELS: Record<ManualMethod, string> = {
   TELEBIRR: 'Telebirr',
   CBE: 'Commercial Bank of Ethiopia',
-  CBE_BIRR: 'CBE Birr',
-  M_PESA: 'M-PESA',
   BOA: 'Bank of Abyssinia'
 };
 
 // The accounts the operator gave us. They show until the super admin saves
 // a different list, so manual mode works on the first day.
 export const DEFAULT_MANUAL_ACCOUNTS: ManualAccount[] = [
-  { id: 'telebirr-default', method: 'TELEBIRR', number: '0933980707', name: '' },
-  { id: 'cbe-default', method: 'CBE', number: '1000902902116', name: '' },
-  { id: 'boa-default', method: 'BOA', number: '179679148', name: '' }
+  { id: 'telebirr-default', method: 'TELEBIRR', number: '0933980707', name: '', enabled: true },
+  { id: 'cbe-default', method: 'CBE', number: '1000902902116', name: '', enabled: true },
+  { id: 'boa-default', method: 'BOA', number: '179679148', name: '', enabled: true }
 ];
 
 export function isManualMethod(value: unknown): value is ManualMethod {
@@ -65,7 +90,9 @@ export function normalizeAccounts(raw: unknown): ManualAccount[] {
       id: String(source.id ?? '').slice(0, 60) || `${method.toLowerCase()}-${number}`,
       method,
       number,
-      name: String(source.name ?? '').trim().slice(0, 80)
+      name: String(source.name ?? '').trim().slice(0, 80),
+      // Old saved lists had no flag, so they stay on.
+      enabled: source.enabled !== false
     });
 
     if (accounts.length >= 12) break;
@@ -87,7 +114,8 @@ export function manualAccountsOf(settings: any): ManualAccount[] {
         id: 'legacy-telebirr',
         method: 'TELEBIRR',
         number: legacyPhone,
-        name: String(settings?.manualPaymentName ?? '').trim().slice(0, 80)
+        name: String(settings?.manualPaymentName ?? '').trim().slice(0, 80),
+        enabled: true
       }
     ];
   }
@@ -95,11 +123,16 @@ export function manualAccountsOf(settings: any): ManualAccount[] {
   return DEFAULT_MANUAL_ACCOUNTS;
 }
 
-export function manualModeReady(settings: any): boolean {
-  return manualAccountsOf(settings).length > 0;
+// The accounts players may actually pay right now.
+export function enabledAccountsOf(settings: any): ManualAccount[] {
+  return manualAccountsOf(settings).filter((account) => account.enabled);
 }
 
-// A short label for messages, for example "Telebirr ...0707".
+export function manualModeReady(settings: any): boolean {
+  return enabledAccountsOf(settings).length > 0;
+}
+
+// A short label for messages, for example "Telebirr 093…0707".
 export function maskAccountNumber(number: string): string {
   const digits = cleanAccountNumber(number);
   if (digits.length <= 4) return digits;

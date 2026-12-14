@@ -7,6 +7,7 @@ const TOKEN_KEY = 'SUPERADMIN_TOKEN';
 let refreshTimer = null;
 let accounts = [];
 let methods = [];
+let stateLoaded = false;
 
 const escapeHtml = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -88,65 +89,111 @@ const renderMode = (state) => {
 
   accounts = Array.isArray(state.paymentAccounts) ? state.paymentAccounts.map((item) => ({ ...item })) : [];
   methods = Array.isArray(state.methods) ? state.methods : [];
-  renderAccounts();
+  renderMethods();
   document.getElementById('input-manual-note').value = state.manualPaymentNote || '';
 
+  const enabledCount = accounts.filter((account) => account.enabled).length;
   const warning = document.getElementById('mode-warning');
-  if (state.mode === 'CHAPA_LIVE' && !state.chapaLiveConfigured) {
+  if (state.degraded) {
+    warning.textContent =
+      'Some payment settings could not be read. The server may be running an old build or the database schema is behind. Redeploy the latest version.';
+    warning.style.display = 'block';
+  } else if (state.mode === 'CHAPA_LIVE' && !state.chapaLiveConfigured) {
     warning.textContent = 'Chapa live is on, but CHAPA_SECRET_KEY is empty. Deposits will fail.';
     warning.style.display = 'block';
   } else if (state.mode === 'CHAPA_TEST' && !state.chapaTestConfigured) {
     warning.textContent = 'Chapa test is on, but no Chapa key is set. Deposits will fail.';
     warning.style.display = 'block';
-  } else if (state.mode === 'MANUAL' && (!state.paymentAccounts || state.paymentAccounts.length === 0)) {
-    warning.textContent = 'Manual mode is on, but no account is saved. Add an account and save.';
+  } else if (state.mode === 'MANUAL' && enabledCount === 0) {
+    warning.textContent = 'Manual mode is on, but every payment method is switched off. Turn one on and save.';
     warning.style.display = 'block';
   } else {
     warning.style.display = 'none';
   }
+
+  stateLoaded = true;
 };
 
-const methodLabel = (value) => methods.find((item) => item.value === value)?.label || value;
-
-const renderAccounts = () => {
-  const list = document.getElementById('accounts-list');
+const renderMethods = () => {
+  const list = document.getElementById('methods-list');
   if (!list) return;
-  if (!accounts.length) {
-    list.innerHTML = '<div class="sa-empty">No account yet. Add one before you turn manual mode on.</div>';
+  if (!methods.length) {
+    list.innerHTML = '<div class="sa-empty">No payment methods are available. Refresh the page.</div>';
     return;
   }
 
-  list.innerHTML = accounts
-    .map(
-      (account, index) => `
-        <div class="sa-account" data-index="${index}">
-          <select data-field="method">
-            ${methods
-              .map(
-                (method) =>
-                  `<option value="${escapeHtml(method.value)}" ${
-                    method.value === account.method ? 'selected' : ''
-                  }>${escapeHtml(method.label)}</option>`
-              )
-              .join('')}
-          </select>
-          <input type="text" data-field="number" value="${escapeHtml(account.number)}" placeholder="Account number" inputmode="numeric" autocomplete="off">
-          <input type="text" data-field="name" value="${escapeHtml(
-            account.name || ''
-          )}" placeholder="Account holder name" autocomplete="off">
-          <button class="sa-account-remove" data-remove="${index}" title="Remove this account">✕</button>
-        </div>
-      `
-    )
-    .join('');
+  list.innerHTML = methods
+    .map((method) => {
+      const own = accounts
+        .map((account, index) => ({ ...account, index }))
+        .filter((account) => account.method === method.value);
+      const on = own.some((account) => account.enabled);
+      const subtitle = !on
+        ? 'Hidden from players'
+        : own.some((account) => String(account.number || '').replace(/\D/g, '').length >= 6)
+          ? 'Shown to players'
+          : 'On — add a number below';
 
-  if (accounts.length && !accounts[0].id) {
-    // First render only: show the method for the new rows.
-    accounts = accounts.map((account, index) => ({
-      ...account,
-      id: account.id || `account-${index}`
-    }));
-  }
+      const rows = own.length
+        ? own
+            .map(
+              (account) => `
+                <div class="sa-account" data-index="${account.index}">
+                  <input type="text" data-field="number" value="${escapeHtml(account.number)}" placeholder="${escapeHtml(
+                    method.hint
+                  )}" inputmode="numeric" autocomplete="off" ${on ? '' : 'disabled'}>
+                  <input type="text" data-field="name" value="${escapeHtml(
+                    account.name || ''
+                  )}" placeholder="Account holder name" autocomplete="off" ${on ? '' : 'disabled'}>
+                  <button type="button" class="sa-account-remove" data-remove="${account.index}" title="Remove this number">✕</button>
+                </div>
+              `
+            )
+            .join('')
+        : '<p class="sa-method-empty">No number saved yet.</p>';
+
+      return `
+        <div class="sa-method ${on ? 'is-on' : 'is-off'}" data-method="${escapeHtml(method.value)}">
+          <div class="sa-method-head">
+            <span class="sa-method-logo">
+              <b>${escapeHtml(method.short || method.label)}</b>
+              <img src="${escapeHtml(method.logo || '')}" alt="" loading="lazy">
+            </span>
+            <div class="sa-method-name">
+              <strong>${escapeHtml(method.label)}</strong>
+              <small>${escapeHtml(subtitle)}</small>
+            </div>
+            <label class="sa-switch">
+              <input type="checkbox" data-method-toggle="${escapeHtml(method.value)}" ${
+                on ? 'checked' : ''
+              } aria-label="Show ${escapeHtml(method.label)} to players">
+              <span class="sa-switch-track"><span class="sa-switch-thumb"></span></span>
+            </label>
+          </div>
+          <div class="sa-method-body">
+            ${rows}
+            <button type="button" class="sa-add-account" data-add-account="${escapeHtml(method.value)}" ${
+              on ? '' : 'disabled'
+            }>+ Add another number</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+};
+
+const showFormError = (message) => {
+  const box = document.getElementById('mode-error');
+  if (!box) return;
+  box.textContent = message;
+  box.style.display = 'block';
+};
+
+const clearFormError = () => {
+  const box = document.getElementById('mode-error');
+  if (!box) return;
+  box.textContent = '';
+  box.style.display = 'none';
 };
 
 const money = (value) => Number(value || 0).toFixed(2);
@@ -224,7 +271,41 @@ const refreshAll = async () => {
 const saveMode = async () => {
   const button = document.getElementById('btn-save-mode');
   const mode = document.querySelector('input[name="payment-mode"]:checked')?.value;
-  if (!mode) return showToast('Choose one payment mode.', 'error');
+  clearFormError();
+  if (!mode) return showFormError('Choose one payment mode.');
+  if (!stateLoaded) {
+    return showFormError('Payment settings are still loading. Wait a moment and try again.');
+  }
+
+  // Only rows with a real number are saved. The server applies the same rule.
+  const payable = accounts
+    .map((account) => ({
+      id: account.id,
+      method: account.method,
+      number: String(account.number || '').replace(/[^0-9]/g, ''),
+      name: account.name || '',
+      enabled: account.enabled !== false
+    }))
+    .filter((account) => account.number.length >= 6);
+
+  if (mode === 'MANUAL') {
+    for (const method of methods) {
+      const switchedOn = accounts.some(
+        (account) => account.method === method.value && account.enabled !== false
+      );
+      if (!switchedOn) continue;
+      if (!payable.some((account) => account.method === method.value && account.enabled)) {
+        return showFormError(
+          `${method.label} is switched on but has no account number. Add the number or switch it off.`
+        );
+      }
+    }
+    if (!payable.some((account) => account.enabled)) {
+      return showFormError(
+        'Turn on at least one payment method (Telebirr, CBE, or BOA) and add its number.'
+      );
+    }
+  }
 
   button.disabled = true;
   button.innerText = 'Saving...';
@@ -233,14 +314,15 @@ const saveMode = async () => {
       method: 'POST',
       body: JSON.stringify({
         mode,
-        manualPaymentAccounts: accounts,
+        manualPaymentAccounts: payable,
         manualPaymentNote: document.getElementById('input-manual-note').value
       })
     });
     renderMode(state);
+    clearFormError();
     showToast('Payment mode saved. All new deposits use this mode now.', 'success');
   } catch (error) {
-    showToast(error.message, 'error');
+    showFormError(error.message);
   } finally {
     button.disabled = false;
     button.innerText = 'Save payment mode';
@@ -309,18 +391,7 @@ const bind = () => {
     loadVerifications().catch((error) => showToast(error.message, 'error'));
   });
 
-  document.getElementById('btn-add-account')?.addEventListener('click', () => {
-    accounts.push({ id: '', method: methods[0]?.value || 'TELEBIRR', number: '', name: '' });
-    renderAccounts();
-  });
-
-  document.getElementById('accounts-list')?.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-remove]');
-    if (!button) return;
-    const index = Number(button.dataset.remove);
-    accounts.splice(index, 1);
-    renderAccounts();
-  });
+  const methodsList = document.getElementById('methods-list');
 
   const readAccountField = (event) => {
     const input = event.target.closest('[data-field]');
@@ -331,11 +402,60 @@ const bind = () => {
     const account = accounts[index];
     if (!account) return;
     const field = input.dataset.field;
-    account[field] = field === 'number' ? input.value.replace(/[^0-9]/g, '') : input.value;
-    if (field === 'number' && input.value !== account[field]) input.value = account[field];
+    if (field === 'number') {
+      account.number = input.value.replace(/[^0-9]/g, '');
+      if (input.value !== account.number) input.value = account.number;
+    } else if (field === 'name') {
+      account.name = input.value;
+    }
+    clearFormError();
   };
-  document.getElementById('accounts-list')?.addEventListener('input', readAccountField);
-  document.getElementById('accounts-list')?.addEventListener('change', readAccountField);
+
+  const toggleMethod = (toggle) => {
+    const method = toggle.dataset.methodToggle;
+    const on = toggle.checked;
+    const own = accounts.filter((account) => account.method === method);
+    if (on && own.length === 0) {
+      accounts.push({ id: '', method, number: '', name: '', enabled: true });
+    } else {
+      own.forEach((account) => {
+        account.enabled = on;
+      });
+    }
+    clearFormError();
+    renderMethods();
+  };
+
+  methodsList?.addEventListener('change', (event) => {
+    const toggle = event.target.closest('[data-method-toggle]');
+    if (toggle) return toggleMethod(toggle);
+    readAccountField(event);
+  });
+  methodsList?.addEventListener('input', (event) => {
+    if (event.target.closest('[data-field]')) readAccountField(event);
+  });
+  methodsList?.addEventListener('click', (event) => {
+    const add = event.target.closest('[data-add-account]');
+    if (add) {
+      accounts.push({
+        id: '',
+        method: add.dataset.addAccount,
+        number: '',
+        name: '',
+        enabled: true
+      });
+      clearFormError();
+      renderMethods();
+      return;
+    }
+
+    const remove = event.target.closest('[data-remove]');
+    if (remove) {
+      accounts.splice(Number(remove.dataset.remove), 1);
+      clearFormError();
+      renderMethods();
+    }
+  });
 
   document.getElementById('mode-grid')?.addEventListener('click', (event) => {
     const card = event.target.closest('.sa-mode');

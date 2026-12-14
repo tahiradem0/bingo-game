@@ -261,6 +261,8 @@ app.addEventListener(
 const loadView = (tabId) => {
   // Money pages use a plain black theme: serious, high-contrast, easy to read.
   document.body.classList.toggle('txn-mode', tabId === 'deposit' || tabId === 'withdraw');
+  // The Play tab sits on a pool-table background drawn in CSS.
+  document.body.classList.toggle('play-mode', tabId === 'play');
   switch(tabId) {
     case 'play':
       renderPlay(views.play);

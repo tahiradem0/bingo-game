@@ -18,8 +18,8 @@ import {
 } from '../middleware/telegramAuth';
 import { config } from '../config';
 import { signSession } from '../session';
-import { manualAccountsOf } from '../paymentAccounts';
-import { checkReceipt } from '../services/receiptVerifier';
+import { enabledAccountsOf, manualAccountsOf, METHOD_LABELS } from '../paymentAccounts';
+import { checkReceipt, extractReference } from '../services/receiptVerifier';
 
 const router = express.Router();
 
@@ -53,6 +53,31 @@ function sendError(res: express.Response, error: unknown) {
     return res.status(503).json({ error: 'Server is busy. Please try again.', code: 'SERVER_BUSY' });
   }
   return res.status(500).json({ error: 'Internal server error' });
+}
+
+// Manual deposits are checked against a public receipt page. Cap the attempts
+// so a player cannot hammer the checkers or guess transaction numbers.
+const MANUAL_ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
+const MANUAL_ATTEMPT_LIMIT = 8;
+const manualAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function takeManualAttempt(userId: string): boolean {
+  const now = Date.now();
+  // Keep the map from growing forever in a long-running process.
+  if (manualAttempts.size > 2000) {
+    for (const [key, entry] of manualAttempts) {
+      if (entry.resetAt <= now) manualAttempts.delete(key);
+    }
+  }
+
+  const entry = manualAttempts.get(userId);
+  if (!entry || entry.resetAt <= now) {
+    manualAttempts.set(userId, { count: 1, resetAt: now + MANUAL_ATTEMPT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= MANUAL_ATTEMPT_LIMIT) return false;
+  entry.count += 1;
+  return true;
 }
 
 // Retry work that never reached the database because it was unavailable or the
@@ -154,7 +179,7 @@ function publicSettings(settings: any) {
     // not see a bank number.
     manualPaymentAccounts:
       paymentModeOf(settings) === 'MANUAL'
-        ? manualAccountsOf(settings).map((account) => ({
+        ? enabledAccountsOf(settings).map((account) => ({
             id: account.id,
             method: account.method,
             number: account.number,
@@ -1067,10 +1092,19 @@ router.post('/wallet/deposit', async (req, res) => {
     // transaction number. A public receipt check runs first. A clear match
     // credits at once. Everything else waits for the super admin.
     if (paymentMode === 'MANUAL') {
-      const accounts = manualAccountsOf(settings);
+      const allAccounts = manualAccountsOf(settings);
+      const accounts = allAccounts.filter((item) => item.enabled);
       if (accounts.length === 0) {
         return res.status(503).json({
-          error: 'Manual payment is not set up yet. Please try again later.'
+          error: 'Manual payment is not available right now. Please try again later.',
+          code: 'MANUAL_OFF'
+        });
+      }
+
+      if (!takeManualAttempt(user.id)) {
+        return res.status(429).json({
+          error: 'Too many payment checks. Wait a few minutes and try again.',
+          code: 'TOO_MANY_CHECKS'
         });
       }
 
@@ -1081,17 +1115,38 @@ router.post('/wallet/deposit', async (req, res) => {
         (requestedNumber ? accounts.find((item) => item.number === requestedNumber) : undefined) ??
         (accounts.length === 1 ? accounts[0] : null);
       if (!account) {
-        return res.status(400).json({ error: 'Choose a payment method.' });
+        const turnedOff = allAccounts.find(
+          (item) =>
+            item.id === requestedAccount || (requestedNumber ? item.number === requestedNumber : false)
+        );
+        if (turnedOff) {
+          return res.status(400).json({
+            error: `${METHOD_LABELS[turnedOff.method]} is turned off right now. Choose another payment method.`,
+            code: 'METHOD_OFF'
+          });
+        }
+        return res.status(400).json({ error: 'Choose a payment method.', code: 'NO_METHOD' });
       }
 
-      const proofRef = String(req.body?.proofRef ?? '')
-        .replace(/[^A-Za-z0-9]/g, '')
+      // The player can type the number or paste the whole SMS. Both are
+      // normalised to the reference the checker expects. CBE references keep
+      // their dash.
+      const typedRef = String(req.body?.proofRef ?? '')
+        .replace(/[^A-Za-z0-9-]/g, '')
         .slice(0, 40);
+      const proofTextRaw =
+        typeof req.body?.proofText === 'string' ? req.body.proofText.trim().slice(0, 600) : '';
+      const proofRef = (
+        (proofTextRaw ? extractReference(account.method, proofTextRaw) : null) ||
+        typedRef ||
+        ''
+      ).toUpperCase();
       const proofUrlRaw = typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : '';
 
       if (proofRef.length < 6) {
         return res.status(400).json({
-          error: 'Enter the transaction number from your payment message (at least 6 characters).'
+          error: `We could not find a ${METHOD_LABELS[account.method]} transaction number. Paste the full payment message or type the number.`,
+          code: 'NO_REFERENCE'
         });
       }
       if (proofUrlRaw && !/^https?:\/\/[^\s]+$/i.test(proofUrlRaw)) {
@@ -1103,7 +1158,10 @@ router.post('/wallet/deposit', async (req, res) => {
         select: { id: true }
       });
       if (usedRef) {
-        return res.status(409).json({ error: 'This transaction number was already used.' });
+        return res.status(409).json({
+          error: 'This transaction number was already used. Check your history or contact support.',
+          code: 'REFERENCE_USED'
+        });
       }
 
       const auto = await checkReceipt(account, proofRef, amount);
@@ -1114,6 +1172,7 @@ router.post('/wallet/deposit', async (req, res) => {
         accountNumber: account.number,
         accountName: account.name,
         payerPhone: depositPhone,
+        proofText: proofTextRaw || null,
         autoCheck: auto.outcome,
         autoReason: auto.reason,
         autoCheckedAt: new Date().toISOString()

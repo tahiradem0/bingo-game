@@ -285,7 +285,7 @@ const updatePlayUI = (container, game) => {
     }
 
     const countdownUI = `
-      <div class="countdown" id="countdown-timer">${initialTimer}</div>
+      <div class="countdown" id="countdown-timer">${countdownMarkup(initialTimer)}</div>
       <div class="countdown-track" aria-hidden="true">
         <div class="countdown-fill" id="countdown-progress" style="width: ${initialProgress.toFixed(1)}%"></div>
       </div>
@@ -598,6 +598,31 @@ const bindStaticEvents = (container) => {
   };
 };
 
+// The countdown is drawn as white minutes and gold seconds. The seconds span
+// keeps its own colour even when only the text changes each tick.
+function countdownMarkup(value) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(value));
+  if (!match) return value;
+  return `<span id="cd-min">${match[1]}</span><span class="cd-colon" aria-hidden="true">:</span><span id="cd-sec">${match[2]}</span>`;
+}
+
+function setCountdownText(element, value) {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(value));
+  const minutes = element.querySelector('#cd-min');
+  const seconds = element.querySelector('#cd-sec');
+  if (match && minutes && seconds) {
+    minutes.textContent = match[1];
+    seconds.textContent = match[2];
+    return;
+  }
+  if (match) {
+    // "Starting..." replaced the spans. Put the split markup back.
+    element.innerHTML = countdownMarkup(value);
+    return;
+  }
+  element.innerText = value;
+}
+
 function startLocalTimer() {
   if (localTimerInterval) return;
   localTimerInterval = setInterval(() => {
@@ -624,7 +649,7 @@ function startLocalTimer() {
       timeStuckOnZero = 0;
       const m = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
       const s = (remainingSeconds % 60).toString().padStart(2, '0');
-      timerEl.innerText = `${m}:${s}`;
+      setCountdownText(timerEl, `${m}:${s}`);
       timerEl.classList.remove('is-starting');
       if (progressEl) {
         const pct = Math.max(

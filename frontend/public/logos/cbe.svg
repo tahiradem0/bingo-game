@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Commercial Bank of Ethiopia">
+  <defs>
+    <linearGradient id="cbe" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b2a86"/>
+      <stop offset="1" stop-color="#2f1450"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#cbe)"/>
+  <text x="32" y="40" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
+        font-size="19" font-weight="800" fill="#ffd166" letter-spacing="0.5">CBE</text>
+  <rect x="16" y="46" width="32" height="3" rx="1.5" fill="#ffd166"/>
+</svg>

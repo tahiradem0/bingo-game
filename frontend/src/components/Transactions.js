@@ -1,4 +1,4 @@
-import { deposit, withdraw, verifyDeposit, getConfig, getUser, getWithdrawals, errorMessage } from '../api.js';
+import { deposit, withdraw, verifyDeposit, getConfig, getUser, getWithdrawals, getReferral, errorMessage } from '../api.js';
 import { showToast, escapeHtml } from '../utils.js';
 
 const formatMoney = (value) => Number(value || 0).toFixed(2);
@@ -6,10 +6,20 @@ const formatMoney = (value) => Number(value || 0).toFixed(2);
 const METHOD_TITLES = {
   TELEBIRR: 'Telebirr',
   CBE: 'Commercial Bank of Ethiopia',
-  CBE_BIRR: 'CBE Birr',
-  M_PESA: 'M-PESA',
   BOA: 'Bank of Abyssinia'
 };
+
+const METHOD_LOGOS = {
+  TELEBIRR: '/logos/telebirr.svg',
+  CBE: '/logos/cbe.svg',
+  BOA: '/logos/boa.svg'
+};
+
+const methodLogo = (method, extraClass = '') =>
+  METHOD_LOGOS[method]
+    ? `<img class="pay-method-logo ${extraClass}" src="${METHOD_LOGOS[method]}" alt="" loading="lazy">`
+    : '';
+
 
 const SUPPORT_LINK = 'https://t.me/relaxbingo0_bot';
 
@@ -33,6 +43,12 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
   if (manualTimer) {
     clearInterval(manualTimer);
     manualTimer = null;
+  }
+
+  // Step 3: the player sends the transaction number for a check.
+  if (step === 'verify' && draft) {
+    renderVerifyStep(container, ctx, draft);
+    return;
   }
 
   const pendingBanner = pendingTx
@@ -88,10 +104,14 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
                          <button type="button" class="pay-method${index === 0 ? ' selected' : ''}" data-account="${escapeHtml(
                            account.id
                          )}">
-                           <span>${escapeHtml(METHOD_TITLES[account.method] || account.method)}</span>
-                           <small>${escapeHtml(account.number)}${
-                             account.name ? ` · ${escapeHtml(account.name)}` : ''
-                           }</small>
+                           ${methodLogo(account.method)}
+                           <span class="pay-method-text">
+                             <strong>${escapeHtml(METHOD_TITLES[account.method] || account.method)}</strong>
+                             <small>${escapeHtml(account.number)}${
+                               account.name ? ` · ${escapeHtml(account.name)}` : ''
+                             }</small>
+                           </span>
+                           <span class="pay-method-check" aria-hidden="true">✓</span>
                          </button>`
                      )
                      .join('')}
@@ -100,7 +120,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
 
           <p class="txn-note">${escapeHtml(notes)}</p>
 
-          <button id="btn-deposit" class="btn txn-submit" ${noAccounts ? 'disabled' : ''}>Continue</button>
+          <button id="btn-deposit" class="btn txn-submit" ${noAccounts ? 'disabled' : ''}>Deposit</button>
 
           <div class="txn-guide">
             <p class="txn-guide-title">How to deposit</p>
@@ -219,32 +239,16 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
           </div>
           <div class="pay-row">
             <span>Payment method</span>
-            <strong>${escapeHtml(methodTitle)}</strong>
+            <strong class="pay-method-inline">
+              ${methodLogo(account.method, 'pay-method-logo-sm')}
+              <span>${escapeHtml(methodTitle)}</span>
+            </strong>
           </div>
         </div>
 
         <p class="txn-note" id="pay-expiry-note">${escapeHtml(note)}</p>
 
         <button id="btn-paid" class="btn txn-submit" type="button">✓ I've Paid</button>
-
-        <div id="pay-proof-box" class="pay-proof" hidden>
-          <p class="pay-section-title">Confirm your payment</p>
-          <label class="txn-field">
-            <span>Phone number that paid</span>
-            <input type="tel" id="pay-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(
-              savedPhone
-            )}">
-          </label>
-          <label class="txn-field">
-            <span>Transaction number</span>
-            <input type="text" id="pay-ref" placeholder="From your payment message" autocomplete="off">
-          </label>
-          <label class="txn-field">
-            <span>Receipt link (optional)</span>
-            <input type="url" id="pay-url" placeholder="https://...">
-          </label>
-          <button id="btn-manual-submit" class="btn txn-submit" type="button">Send for check</button>
-        </div>
 
         <div class="pay-footer">
           <button id="btn-cancel-deposit" class="pay-link danger" type="button">Cancel deposit</button>
@@ -272,11 +276,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
   });
 
   document.getElementById('btn-paid')?.addEventListener('click', () => {
-    const box = document.getElementById('pay-proof-box');
-    if (!box) return;
-    box.hidden = false;
-    document.getElementById('btn-paid').style.display = 'none';
-    document.getElementById('pay-ref')?.focus();
+    renderManualDeposit(container, ctx, 'verify', { ...draft, phone: savedPhone });
   });
 
   // Countdown. It stops when the player leaves this screen.
@@ -304,16 +304,127 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
   };
   tick();
   manualTimer = setInterval(tick, 1000);
+};
 
-  document.getElementById('btn-manual-submit')?.addEventListener('click', async (event) => {
+const renderVerifyStep = (container, ctx, draft) => {
+  const { amount, account } = draft;
+  const savedPhone = draft.phone || ctx.savedPhone || '';
+  const methodTitle = METHOD_TITLES[account.method] || account.method;
+
+  container.innerHTML = `
+    <div class="txn-page">
+      <div class="pay-head">
+        <button id="btn-verify-back" class="pay-back" type="button" aria-label="Back">←</button>
+        <h1 class="txn-title">Verify payment</h1>
+      </div>
+      <p class="txn-sub">Paste the payment message. We check it and update your balance.</p>
+
+      <div class="txn-card">
+        <div class="verify-summary">
+          <div>
+            <span class="pay-label">Amount to verify</span>
+            <div class="pay-amount">${formatMoney(amount)} <small>ETB</small></div>
+          </div>
+          <div class="verify-method">
+            ${methodLogo(account.method)}
+            <span>${escapeHtml(methodTitle)}</span>
+          </div>
+        </div>
+
+        <label class="txn-field">
+          <span>Phone number that paid</span>
+          <input type="tel" id="verify-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(
+            savedPhone
+          )}">
+        </label>
+
+        <label class="txn-field">
+          <span>Transaction ID / payment message</span>
+          <textarea id="verify-ref" rows="4" placeholder="Paste the SMS you received, or type the transaction number." autocomplete="off"></textarea>
+        </label>
+
+        <p class="verify-error" id="verify-error" role="alert" hidden></p>
+
+        <button id="btn-submit-verify" class="btn txn-submit" type="button">Submit verification</button>
+        <button id="btn-chat-agent" class="btn txn-submit verify-chat" type="button">Chat with agent</button>
+
+        <div class="referral-card" id="verify-referral">
+          <p class="referral-card-title">Invite friends and earn</p>
+          <p class="referral-card-text" id="verify-referral-text">Loading your referral link…</p>
+          <div class="referral-card-row">
+            <input id="verify-referral-link" type="text" readonly value="">
+            <button id="btn-copy-referral" class="pay-copy" type="button">Copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const showError = (message) => {
+    const box = document.getElementById('verify-error');
+    if (!box) return;
+    box.textContent = message;
+    box.hidden = false;
+  };
+  const clearError = () => {
+    const box = document.getElementById('verify-error');
+    if (box) box.hidden = true;
+  };
+
+  document.getElementById('btn-verify-back')?.addEventListener('click', () => {
+    renderManualDeposit(container, ctx, 'pay', draft);
+  });
+  document.getElementById('btn-chat-agent')?.addEventListener('click', openSupport);
+
+  // The referral share card is loaded here so the deposit screen stays fast.
+  getReferral()
+    .then((data) => {
+      const text = document.getElementById('verify-referral-text');
+      const link = document.getElementById('verify-referral-link');
+      if (!text || !link) return;
+      const bonus = Number(data?.bonus || 0);
+      if (data?.link) {
+        text.textContent =
+          bonus > 0
+            ? `Share your link. You earn ${formatMoney(bonus)} ETB when a friend joins and deposits.`
+            : 'Share your link with friends who want to play.';
+        link.value = data.link;
+      } else if (data?.code) {
+        text.textContent = `Your referral code is ${data.code}. Share it with friends.`;
+        link.value = data.code;
+      } else {
+        text.textContent = 'Your referral link will appear here after your first game.';
+        link.value = '';
+      }
+    })
+    .catch(() => {
+      const text = document.getElementById('verify-referral-text');
+      if (text) text.textContent = 'Your referral link is not available right now.';
+    });
+
+  document.getElementById('btn-copy-referral')?.addEventListener('click', async () => {
+    const link = document.getElementById('verify-referral-link');
+    if (!link?.value) return showToast('No referral link to copy yet.', 'info');
+    try {
+      await navigator.clipboard.writeText(link.value);
+      showToast('Referral link copied.', 'success');
+    } catch {
+      link.select();
+      showToast('Press and hold the link to copy it.', 'info');
+    }
+  });
+
+  document.getElementById('btn-submit-verify')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
-    const phoneNumber = document.getElementById('pay-phone').value.trim();
-    const proofRef = document.getElementById('pay-ref').value.trim();
-    const proofUrl = document.getElementById('pay-url').value.trim();
+    const phoneNumber = document.getElementById('verify-phone').value.trim();
+    const proofText = document.getElementById('verify-ref').value.trim();
 
-    if (!phoneNumber) return showToast('Please enter the phone number that paid.', 'error');
-    if (proofRef.replace(/[^A-Za-z0-9]/g, '').length < 6) {
-      return showToast('Enter the transaction number from your payment message.', 'error');
+    clearError();
+    if (phoneNumber.replace(/\D/g, '').length < 9) {
+      return showError('Enter the phone number that made the payment.');
+    }
+    if (proofText.length < 6) {
+      return showError('Paste the payment message or type the transaction number.');
     }
 
     localStorage.setItem('txn_phone', phoneNumber);
@@ -322,8 +433,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
 
     try {
       const result = await deposit(amount, phoneNumber, {
-        proofRef,
-        proofUrl,
+        proofText,
         payMethod: account.id,
         payNumber: account.number
       });
@@ -335,9 +445,9 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
       );
       setTimeout(() => renderDeposit(container), 900);
     } catch (error) {
-      showToast(errorMessage(error, 'We could not send the payment. Please try again.'), 'error');
+      showError(errorMessage(error, 'We could not send the payment. Please try again.'));
       button.disabled = false;
-      button.innerText = 'Send for check';
+      button.innerText = 'Submit verification';
     }
   });
 };
