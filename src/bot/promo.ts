@@ -15,7 +15,7 @@ export function miniAppUrl(): string {
  * Empty button text or a missing link gives no keyboard.
  */
 export function promoKeyboard(buttonText?: string): InlineKeyboardMarkup | undefined {
-  const text = (buttonText || '').trim();
+  const text = (buttonText || '').replace(/\s+/g, ' ').trim();
   const url = miniAppUrl();
   if (!text || !url) return undefined;
 

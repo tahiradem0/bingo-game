@@ -45,7 +45,8 @@
             <textarea id="broadcast-msg" rows="4" placeholder="Enter advertisement text here..." style="width: 100%; padding: 10px;"></textarea>
             <div>
               <label style="color: #ffffff; display: block; margin-bottom: 5px;">Start button text (leave empty for no button):</label>
-              <input type="text" id="broadcast-button" value="▶ Play Now" maxlength="64" placeholder="▶ Play Now" style="width: 100%; padding: 10px;" />
+              <input type="text" id="broadcast-button" maxlength="64" placeholder="e.g. ▶ Play Now" onfocus="this.select()" style="width: 100%; padding: 10px;" />
+              <p style="color: #888888; margin-top: 5px; font-size: 0.85rem;">The button shows exactly this text. Do not type the same words twice.</p>
             </div>
             <div>
               <label style="color: #ffffff; display: block; margin-bottom: 5px;">Upload Image/Video (Max 50MB):</label>
