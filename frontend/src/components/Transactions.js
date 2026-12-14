@@ -3,6 +3,345 @@ import { showToast, escapeHtml } from '../utils.js';
 
 const formatMoney = (value) => Number(value || 0).toFixed(2);
 
+const METHOD_TITLES = {
+  TELEBIRR: 'Telebirr',
+  CBE: 'Commercial Bank of Ethiopia',
+  CBE_BIRR: 'CBE Birr',
+  M_PESA: 'M-PESA',
+  BOA: 'Bank of Abyssinia'
+};
+
+const SUPPORT_LINK = 'https://t.me/relaxbingo0_bot';
+
+let manualTimer = null;
+
+const openSupport = () => {
+  if (window.Telegram?.WebApp?.openTelegramLink) {
+    window.Telegram.WebApp.openTelegramLink(SUPPORT_LINK);
+  } else {
+    window.open(SUPPORT_LINK, '_blank');
+  }
+};
+
+// Manual mode: the player picks a method, pays, then confirms the payment.
+// The first screen picks the amount and method. The second screen shows the
+// account to pay with a timer, like a normal payment page.
+const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
+  const { accountList, depMin, depMax, dailyLimit, manualNote, pendingTx } = ctx;
+  const savedPhone = ctx.savedPhone;
+
+  if (manualTimer) {
+    clearInterval(manualTimer);
+    manualTimer = null;
+  }
+
+  const pendingBanner = pendingTx
+    ? `<div class="txn-banner warn">
+         <span>Payment pending</span>
+         <button id="btn-verify-pending" class="txn-banner-btn">Verify</button>
+       </div>`
+    : '';
+
+  if (step !== 'pay' || !draft) {
+    const quick = [100, 300, 500, 1000, 3000, 5000].filter(
+      (value) => value >= depMin && value <= depMax
+    );
+    const notes = manualNote || 'Send the exact amount. A different amount can fail the check.';
+    const noAccounts = accountList.length === 0;
+
+    container.innerHTML = `
+      <div class="txn-page">
+        <h1 class="txn-title">Deposit</h1>
+        <p class="txn-sub">Pay by Telebirr or bank transfer, then confirm your payment.</p>
+
+        <div class="txn-card">
+          ${pendingBanner}
+
+          <div class="txn-chips">
+            <span>Min ${formatMoney(depMin)}</span>
+            <span>Max ${formatMoney(depMax)}</span>
+            ${dailyLimit > 0 ? `<span>Daily ${formatMoney(dailyLimit)}</span>` : ''}
+          </div>
+
+          <label class="txn-field">
+            <span>Amount (ETB)</span>
+            <input type="number" id="dep-amount" placeholder="100" min="${depMin}" max="${depMax}" inputmode="numeric">
+          </label>
+
+          ${
+            quick.length
+              ? `<div class="pay-quick" id="pay-quick">
+                   ${quick.map((value) => `<button type="button" data-amount="${value}">${value}</button>`).join('')}
+                 </div>`
+              : ''
+          }
+
+          <p class="pay-section-title">Select payment method</p>
+
+          ${
+            noAccounts
+              ? `<div class="txn-banner warn">Deposits are paused. Please ask support for the payment number.</div>`
+              : `<div class="pay-methods" id="pay-methods">
+                   ${accountList
+                     .map(
+                       (account, index) => `
+                         <button type="button" class="pay-method${index === 0 ? ' selected' : ''}" data-account="${escapeHtml(
+                           account.id
+                         )}">
+                           <span>${escapeHtml(METHOD_TITLES[account.method] || account.method)}</span>
+                           <small>${escapeHtml(account.number)}${
+                             account.name ? ` · ${escapeHtml(account.name)}` : ''
+                           }</small>
+                         </button>`
+                     )
+                     .join('')}
+                 </div>`
+          }
+
+          <p class="txn-note">${escapeHtml(notes)}</p>
+
+          <button id="btn-deposit" class="btn txn-submit" ${noAccounts ? 'disabled' : ''}>Continue</button>
+
+          <div class="txn-guide">
+            <p class="txn-guide-title">How to deposit</p>
+            <ol>
+              <li>Enter the amount you want to add.</li>
+              <li>Choose Telebirr or your bank.</li>
+              <li>Send the exact amount to the account number shown.</li>
+              <li>Tap I've Paid and enter the transaction number. We check it and update your balance.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (pendingTx) {
+      document.getElementById('btn-verify-pending')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.innerText = '...';
+        try {
+          const result = await verifyDeposit(pendingTx);
+          if (result.success) {
+            showToast(result.message || 'Payment verified!', 'success');
+            localStorage.removeItem('pending_deposit_tx');
+          } else {
+            if (result.status === 'FAILED') localStorage.removeItem('pending_deposit_tx');
+            showToast(result.message || 'This payment is still waiting for a check.', 'info');
+          }
+          setTimeout(() => renderDeposit(container), 800);
+        } catch (error) {
+          showToast(errorMessage(error, 'Payment has not completed yet.'), 'error');
+          button.disabled = false;
+          button.innerText = 'Verify';
+        }
+      });
+    }
+
+    document.getElementById('pay-quick')?.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-amount]');
+      if (!button) return;
+      const input = document.getElementById('dep-amount');
+      if (input) input.value = button.dataset.amount;
+    });
+
+    document.getElementById('pay-methods')?.addEventListener('click', (event) => {
+      const button = event.target.closest('.pay-method');
+      if (!button) return;
+      document.querySelectorAll('.pay-method').forEach((item) => {
+        item.classList.toggle('selected', item === button);
+      });
+    });
+
+    document.getElementById('btn-deposit')?.addEventListener('click', () => {
+      const amount = parseFloat(document.getElementById('dep-amount').value);
+      const selected = document.querySelector('.pay-method.selected');
+      const account = accountList.find((item) => item.id === selected?.dataset.account) || accountList[0];
+
+      if (!amount || amount < depMin) {
+        return showToast(`Please enter at least ${formatMoney(depMin)} ETB.`, 'error');
+      }
+      if (amount > depMax) {
+        return showToast(`The maximum single deposit is ${formatMoney(depMax)} ETB.`, 'error');
+      }
+      if (!account) return showToast('Payment is not set up. Please try later.', 'error');
+
+      renderManualDeposit(
+        container,
+        ctx,
+        'pay',
+        { amount, account, expiresAt: Date.now() + 30 * 60 * 1000 }
+      );
+    });
+    return;
+  }
+
+  const { amount, account } = draft;
+  const methodTitle = METHOD_TITLES[account.method] || account.method;
+  const note = manualNote || 'After you pay, tap I\'ve Paid and enter the transaction number.';
+
+  container.innerHTML = `
+    <div class="txn-page">
+      <div class="pay-head">
+        <button id="btn-pay-back" class="pay-back" type="button" aria-label="Back">←</button>
+        <h1 class="txn-title">Payment details</h1>
+      </div>
+      <p class="txn-sub">Send the exact amount, then confirm.</p>
+
+      <div class="txn-card">
+        <div class="pay-warning">
+          <span>⚠</span>
+          <p>IMPORTANT: Send payment only to the account number shown below. Sending money to a different account can lose your funds.</p>
+        </div>
+
+        <div class="pay-details">
+          <div class="pay-amount-row">
+            <div>
+              <span class="pay-label">Amount to pay</span>
+              <div class="pay-amount">${formatMoney(amount)} <small>ETB</small></div>
+            </div>
+            <div class="pay-clock" id="pay-clock">
+              <span id="pay-countdown">30:00</span>
+              <small>Expiration time</small>
+            </div>
+          </div>
+
+          <div class="pay-row">
+            <span>Account number</span>
+            <strong>
+              <span id="pay-account-number">${escapeHtml(account.number)}</span>
+              <button id="btn-copy-account" class="pay-copy" type="button">Copy</button>
+            </strong>
+          </div>
+          <div class="pay-row">
+            <span>Account name</span>
+            <strong>${escapeHtml(account.name || '-')}</strong>
+          </div>
+          <div class="pay-row">
+            <span>Payment method</span>
+            <strong>${escapeHtml(methodTitle)}</strong>
+          </div>
+        </div>
+
+        <p class="txn-note" id="pay-expiry-note">${escapeHtml(note)}</p>
+
+        <button id="btn-paid" class="btn txn-submit" type="button">✓ I've Paid</button>
+
+        <div id="pay-proof-box" class="pay-proof" hidden>
+          <p class="pay-section-title">Confirm your payment</p>
+          <label class="txn-field">
+            <span>Phone number that paid</span>
+            <input type="tel" id="pay-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(
+              savedPhone
+            )}">
+          </label>
+          <label class="txn-field">
+            <span>Transaction number</span>
+            <input type="text" id="pay-ref" placeholder="From your payment message" autocomplete="off">
+          </label>
+          <label class="txn-field">
+            <span>Receipt link (optional)</span>
+            <input type="url" id="pay-url" placeholder="https://...">
+          </label>
+          <button id="btn-manual-submit" class="btn txn-submit" type="button">Send for check</button>
+        </div>
+
+        <div class="pay-footer">
+          <button id="btn-cancel-deposit" class="pay-link danger" type="button">Cancel deposit</button>
+          <button id="btn-dispute" class="pay-link warn" type="button">⚠ Raise a dispute</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const backToAmount = () => renderManualDeposit(container, ctx, 'amount');
+  document.getElementById('btn-pay-back')?.addEventListener('click', backToAmount);
+  document.getElementById('btn-cancel-deposit')?.addEventListener('click', backToAmount);
+  document.getElementById('btn-dispute')?.addEventListener('click', () => {
+    showToast('Tell support your transaction number.', 'info');
+    openSupport();
+  });
+
+  document.getElementById('btn-copy-account')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(account.number);
+      showToast('Account number copied.', 'success');
+    } catch {
+      showToast('Copy failed. Select the number and copy it.', 'error');
+    }
+  });
+
+  document.getElementById('btn-paid')?.addEventListener('click', () => {
+    const box = document.getElementById('pay-proof-box');
+    if (!box) return;
+    box.hidden = false;
+    document.getElementById('btn-paid').style.display = 'none';
+    document.getElementById('pay-ref')?.focus();
+  });
+
+  // Countdown. It stops when the player leaves this screen.
+  const expiresAt = draft.expiresAt;
+  const tick = () => {
+    const element = document.getElementById('pay-countdown');
+    if (!element || !document.body.contains(element)) {
+      if (manualTimer) clearInterval(manualTimer);
+      manualTimer = null;
+      return;
+    }
+    const left = Math.max(0, expiresAt - Date.now());
+    const minutes = Math.floor(left / 60000);
+    const seconds = Math.floor((left % 60000) / 1000);
+    element.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    if (left <= 0) {
+      document.getElementById('pay-clock')?.classList.add('expired');
+      const expiryNote = document.getElementById('pay-expiry-note');
+      if (expiryNote && !expiryNote.dataset.updated) {
+        expiryNote.dataset.updated = '1';
+        expiryNote.textContent =
+          'The time is up. If you already paid, send the transaction number. If not, start the deposit again.';
+      }
+    }
+  };
+  tick();
+  manualTimer = setInterval(tick, 1000);
+
+  document.getElementById('btn-manual-submit')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const phoneNumber = document.getElementById('pay-phone').value.trim();
+    const proofRef = document.getElementById('pay-ref').value.trim();
+    const proofUrl = document.getElementById('pay-url').value.trim();
+
+    if (!phoneNumber) return showToast('Please enter the phone number that paid.', 'error');
+    if (proofRef.replace(/[^A-Za-z0-9]/g, '').length < 6) {
+      return showToast('Enter the transaction number from your payment message.', 'error');
+    }
+
+    localStorage.setItem('txn_phone', phoneNumber);
+    button.disabled = true;
+    button.innerText = 'Checking your payment...';
+
+    try {
+      const result = await deposit(amount, phoneNumber, {
+        proofRef,
+        proofUrl,
+        payMethod: account.id,
+        payNumber: account.number
+      });
+      if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
+      if (result.autoVerified && result.txRef) localStorage.removeItem('pending_deposit_tx');
+      showToast(
+        result.message || 'Payment sent for a check.',
+        result.autoVerified ? 'success' : 'info'
+      );
+      setTimeout(() => renderDeposit(container), 900);
+    } catch (error) {
+      showToast(errorMessage(error, 'We could not send the payment. Please try again.'), 'error');
+      button.disabled = false;
+      button.innerText = 'Send for check';
+    }
+  });
+};
+
 export const renderDeposit = async (container) => {
   const pendingTx = localStorage.getItem('pending_deposit_tx');
   let config = {};
@@ -20,16 +359,24 @@ export const renderDeposit = async (container) => {
   const dailyLimit = Number(config.depositDailyLimit ?? 0);
   // The super admin picks one payment mode for the whole site.
   const manualMode = config.paymentMode === 'MANUAL';
-  const manualPhone = config.manualPaymentPhone || '';
-  const manualName = config.manualPaymentName || '';
-  const manualNote = config.manualPaymentNote || '';
+
+  if (manualMode) {
+    renderManualDeposit(container, {
+      accountList: Array.isArray(config.manualPaymentAccounts) ? config.manualPaymentAccounts : [],
+      depMin,
+      depMax,
+      dailyLimit,
+      manualNote: config.manualPaymentNote || '',
+      pendingTx,
+      savedPhone
+    });
+    return;
+  }
 
   container.innerHTML = `
     <div class="txn-page">
       <h1 class="txn-title">Deposit</h1>
-      <p class="txn-sub">${
-        manualMode ? 'Pay by Telebirr, then send the transaction number for a check.' : 'Add funds with Telebirr or Chapa.'
-      }</p>
+      <p class="txn-sub">Add funds with Telebirr or Chapa.</p>
 
       <div class="txn-card">
         ${
@@ -38,19 +385,6 @@ export const renderDeposit = async (container) => {
                  <span>Payment pending</span>
                  <button id="btn-verify-pending" class="txn-banner-btn">Verify</button>
                </div>`
-            : ''
-        }
-
-        ${
-          manualMode
-            ? `<div class="txn-balance" style="align-items: flex-start; flex-direction: column; gap: 6px;">
-                 <span>Step 1 — Pay this Telebirr number</span>
-                 <strong>${escapeHtml(manualPhone || 'Ask support for the number')}</strong>
-                 ${manualName ? `<span>${escapeHtml(manualName)}</span>` : ''}
-               </div>
-               <p class="txn-note">${escapeHtml(
-                 manualNote || 'Send the exact amount. Then write the transaction number below.'
-               )}</p>`
             : ''
         }
 
@@ -70,42 +404,18 @@ export const renderDeposit = async (container) => {
           <input type="tel" id="dep-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(savedPhone)}">
         </label>
 
-        ${
-          manualMode
-            ? `<label class="txn-field">
-                 <span>Transaction number</span>
-                 <input type="text" id="dep-proof-ref" placeholder="From your Telebirr message" autocomplete="off">
-               </label>
-               <label class="txn-field">
-                 <span>Receipt link (optional)</span>
-                 <input type="url" id="dep-proof-url" placeholder="https://...">
-               </label>`
-            : ''
-        }
-
-        <button id="btn-deposit" class="btn txn-submit">${
-          manualMode ? 'Submit for verification' : 'Proceed to Pay'
-        }</button>
+        <button id="btn-deposit" class="btn txn-submit">Proceed to Pay</button>
 
         <div class="txn-guide">
           <p class="txn-guide-title">How to deposit</p>
-          ${
-            manualMode
-              ? `<ol>
-                   <li>Send the amount to the Telebirr number above.</li>
-                   <li>Copy the transaction number from your Telebirr message.</li>
-                   <li>Enter your phone number, the transaction number and the receipt link.</li>
-                   <li>Tap Submit for verification. An admin checks it, then your balance goes up.</li>
-                 </ol>`
-              : `<ol>
-                   <li>Enter how much ETB you want to add.</li>
-                   <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
-                   <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
-                   <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${
-                     dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
-                   }</li>
-                 </ol>`
-          }
+          <ol>
+            <li>Enter how much ETB you want to add.</li>
+            <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
+            <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
+            <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${
+              dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
+            }</li>
+          </ol>
         </div>
       </div>
     </div>
@@ -140,8 +450,6 @@ export const renderDeposit = async (container) => {
     const button = event.currentTarget;
     const amount = parseFloat(document.getElementById('dep-amount').value);
     const phoneNumber = document.getElementById('dep-phone').value.trim();
-    const proofRef = document.getElementById('dep-proof-ref')?.value.trim() || '';
-    const proofUrl = document.getElementById('dep-proof-url')?.value.trim() || '';
 
     if (!amount || amount < depMin) {
       return showToast(`Please enter at least ${formatMoney(depMin)} ETB.`, 'error');
@@ -150,24 +458,14 @@ export const renderDeposit = async (container) => {
       return showToast(`The maximum single deposit is ${formatMoney(depMax)} ETB.`, 'error');
     }
     if (!phoneNumber) return showToast('Please enter your phone number.', 'error');
-    if (manualMode && !manualPhone) {
-      return showToast('Manual payment is not set up yet. Please try later.', 'error');
-    }
-    if (manualMode && proofRef.replace(/[^A-Za-z0-9]/g, '').length < 6) {
-      return showToast('Enter the transaction number from your Telebirr message.', 'error');
-    }
 
     localStorage.setItem('txn_phone', phoneNumber);
     button.disabled = true;
-    button.innerText = manualMode ? 'Sending...' : 'Opening payment...';
+    button.innerText = 'Opening payment...';
 
     try {
-      const result = await deposit(amount, phoneNumber, manualMode ? { proofRef, proofUrl } : {});
-      if (result.manual) {
-        if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
-        showToast(result.message || 'Payment sent for a check.', 'success');
-        setTimeout(() => renderDeposit(container), 800);
-      } else if (result.checkoutUrl) {
+      const result = await deposit(amount, phoneNumber);
+      if (result.checkoutUrl) {
         if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
         if (window.Telegram?.WebApp?.openLink) {
           window.Telegram.WebApp.openLink(result.checkoutUrl);
@@ -184,7 +482,7 @@ export const renderDeposit = async (container) => {
       showToast(errorMessage(error, 'Deposit failed. Please try again.'), 'error');
     } finally {
       button.disabled = false;
-      button.innerText = manualMode ? 'Submit for verification' : 'Proceed to Pay';
+      button.innerText = 'Proceed to Pay';
     }
   });
 };

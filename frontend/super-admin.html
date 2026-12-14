@@ -55,6 +55,41 @@
       .sa-verify-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
       .sa-empty { color: #777777; padding: 18px; text-align: center; }
       .sa-warning { color: #ffb74d; font-size: 0.82rem; margin-top: 8px; }
+      .sa-hint { color: #888888; font-size: 0.82rem; margin: 0 0 12px; }
+      .sa-accounts { display: grid; gap: 10px; margin-bottom: 12px; }
+      .sa-account {
+        display: grid;
+        grid-template-columns: minmax(150px, 1.1fr) minmax(130px, 1fr) minmax(130px, 1fr) 36px;
+        gap: 8px;
+        align-items: center;
+        padding: 10px;
+        border: 1px solid #2a2a2a;
+        border-radius: 10px;
+        background: #0b0b0b;
+      }
+      .sa-account select,
+      .sa-account input {
+        width: 100%;
+        padding: 9px 10px;
+        background: #111111;
+        border: 1px solid #333333;
+        color: #ffffff;
+        border-radius: 6px;
+        font-size: 0.85rem;
+        min-width: 0;
+      }
+      .sa-account-remove {
+        background: #2a1414;
+        border: 1px solid #4a2020;
+        color: #ff8b8b;
+        border-radius: 6px;
+        height: 36px;
+        cursor: pointer;
+      }
+      @media (max-width: 620px) {
+        .sa-account { grid-template-columns: 1fr 36px; }
+        .sa-account select { grid-column: 1 / -1; }
+      }
     </style>
   </head>
   <body>
@@ -97,17 +132,17 @@
             <label class="sa-mode" data-mode="MANUAL">
               <input type="radio" name="payment-mode" value="MANUAL" />
               <span class="sa-mode-title">Verifiers (manual)</span>
-              <span class="sa-mode-desc">Players pay the Telebirr number, then send the transaction number. You check it here.</span>
+              <span class="sa-mode-desc">Players pick Telebirr or a bank, pay the account, then send the transaction number. You check it here.</span>
               <span class="sa-badge" id="mode-manual-badge">Waiting list</span>
             </label>
           </div>
           <div class="sa-warning" id="mode-warning" style="display: none;"></div>
 
-          <h4 class="admin-group-title">Manual payment details</h4>
-          <div class="admin-grid">
-            <label>Telebirr number to pay<input type="tel" id="input-manual-phone" placeholder="0912345678" /></label>
-            <label>Account holder name<input type="text" id="input-manual-name" placeholder="Name on the Telebirr account" /></label>
-          </div>
+          <h4 class="admin-group-title">Payment accounts (manual mode)</h4>
+          <p class="sa-hint">Players pick one method and pay that number. These numbers appear only in manual mode. In a Chapa mode the player sees no account.</p>
+          <div id="accounts-list" class="sa-accounts"></div>
+          <button id="btn-add-account" class="btn" style="width: auto; padding: 8px 16px; margin-bottom: 16px;">+ Add account</button>
+
           <label style="display: block; margin-top: 12px; color: #ffffff;">Message shown to players (optional)
             <textarea id="input-manual-note" rows="2" placeholder="Example: Send the exact amount. Your deposit is checked in 5 minutes."></textarea>
           </label>

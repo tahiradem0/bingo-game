@@ -1,7 +1,9 @@
 import crypto from 'crypto';
 import { Router } from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { config } from '../config';
+import { MANUAL_METHODS, manualAccountsOf, normalizeAccounts } from '../paymentAccounts';
 import { getSettings, invalidateSettingsCache } from '../game/engine';
 import { bot, io } from '../server';
 import { creditReferralForDeposit } from './api';
@@ -62,10 +64,6 @@ function normalizeMode(raw: unknown): PaymentMode | null {
   return (PAYMENT_MODES as readonly string[]).includes(value) ? (value as PaymentMode) : null;
 }
 
-function cleanPhone(raw: unknown): string {
-  return String(raw ?? '').replace(/[^0-9]/g, '');
-}
-
 async function paymentState() {
   const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
   const [pendingVerifications, approvedToday, rejectedToday] = await Promise.all([
@@ -97,6 +95,8 @@ async function paymentState() {
     manualPaymentPhone: settings?.manualPaymentPhone ?? '',
     manualPaymentName: settings?.manualPaymentName ?? '',
     manualPaymentNote: settings?.manualPaymentNote ?? '',
+    paymentAccounts: manualAccountsOf(settings),
+    methods: MANUAL_METHODS,
     paymentModeChangedAt: settings?.paymentModeChangedAt ?? null,
     pendingVerifications,
     approvedToday,
@@ -150,22 +150,22 @@ router.post('/payment-mode', async (req, res) => {
       return res.status(400).json({ error: 'Mode must be CHAPA_LIVE, CHAPA_TEST or MANUAL.' });
     }
 
-    const phone = cleanPhone(req.body?.manualPaymentPhone);
-    const name = String(req.body?.manualPaymentName ?? '').trim().slice(0, 120);
-    const note = String(req.body?.manualPaymentNote ?? '').trim().slice(0, 500);
+    const accounts = normalizeAccounts(req.body?.manualPaymentAccounts);
+    if (mode === 'MANUAL' && accounts.length === 0) {
+      return res.status(400).json({ error: 'Add one payment account before you turn manual mode on.' });
+    }
 
-    if (phone && (phone.length < 9 || phone.length > 15)) {
-      return res.status(400).json({ error: 'The Telebirr number must have 9 to 15 digits.' });
-    }
-    if (mode === 'MANUAL' && !phone) {
-      return res.status(400).json({ error: 'Set the Telebirr number that players must pay.' });
-    }
+    const note = String(req.body?.manualPaymentNote ?? '').trim().slice(0, 500);
+    // Keep the old single Telebirr fields in step with the first account, so
+    // older clients and messages still show the right number.
+    const firstAccount = accounts.find((item) => item.method === 'TELEBIRR') ?? accounts[0];
 
     const updateData = {
       paymentMode: mode,
       paymentModeChangedAt: new Date(),
-      ...(phone ? { manualPaymentPhone: phone } : {}),
-      manualPaymentName: name || null,
+      manualPaymentAccounts: accounts as unknown as Prisma.InputJsonValue,
+      manualPaymentPhone: firstAccount?.number ?? null,
+      manualPaymentName: firstAccount?.name || null,
       manualPaymentNote: note || null
     };
 

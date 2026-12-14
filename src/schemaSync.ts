@@ -59,6 +59,7 @@ const STATEMENTS = [
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentPhone" TEXT',
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentName" TEXT',
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentNote" TEXT',
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentAccounts" JSONB',
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "paymentModeChangedAt" TIMESTAMP(3)',
 
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "paymentMethod" TEXT',

@@ -132,6 +132,8 @@ model Settings {
   manualPaymentPhone  String?
   manualPaymentName   String?
   manualPaymentNote   String? @db.Text
+  // List of accounts players may pay: { id, method, number, name }[]
+  manualPaymentAccounts Json?
   paymentModeChangedAt DateTime?
 
   // Bonus rollover / wager protection

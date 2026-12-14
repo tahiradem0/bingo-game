@@ -18,6 +18,8 @@ import {
 } from '../middleware/telegramAuth';
 import { config } from '../config';
 import { signSession } from '../session';
+import { manualAccountsOf } from '../paymentAccounts';
+import { checkReceipt } from '../services/receiptVerifier';
 
 const router = express.Router();
 
@@ -155,7 +157,18 @@ function publicSettings(settings: any) {
     paymentMode: paymentModeOf(settings),
     manualPaymentPhone: settings?.manualPaymentPhone ?? '',
     manualPaymentName: settings?.manualPaymentName ?? '',
-    manualPaymentNote: settings?.manualPaymentNote ?? ''
+    manualPaymentNote: settings?.manualPaymentNote ?? '',
+    // Show the accounts only in manual mode. In a Chapa mode the player must
+    // not see a bank number.
+    manualPaymentAccounts:
+      paymentModeOf(settings) === 'MANUAL'
+        ? manualAccountsOf(settings).map((account) => ({
+            id: account.id,
+            method: account.method,
+            number: account.number,
+            name: account.name
+          }))
+        : []
   };
 }
 
@@ -1065,13 +1078,25 @@ router.post('/wallet/deposit', async (req, res) => {
     const txRef = makeReference('TX');
     const paymentMode = paymentModeOf(settings);
 
-    // Manual mode: the player pays first, then sends the transaction number.
-    // Nothing is credited until the super admin checks the payment.
+    // Manual mode: the player pays one of the accounts, then sends the
+    // transaction number. A public receipt check runs first. A clear match
+    // credits at once. Everything else waits for the super admin.
     if (paymentMode === 'MANUAL') {
-      if (!settings?.manualPaymentPhone) {
+      const accounts = manualAccountsOf(settings);
+      if (accounts.length === 0) {
         return res.status(503).json({
           error: 'Manual payment is not set up yet. Please try again later.'
         });
+      }
+
+      const requestedAccount = String(req.body?.payMethod ?? '').trim();
+      const requestedNumber = String(req.body?.payNumber ?? '').replace(/[^0-9]/g, '');
+      const account =
+        accounts.find((item) => item.id === requestedAccount) ??
+        (requestedNumber ? accounts.find((item) => item.number === requestedNumber) : undefined) ??
+        (accounts.length === 1 ? accounts[0] : null);
+      if (!account) {
+        return res.status(400).json({ error: 'Choose a payment method.' });
       }
 
       const proofRef = String(req.body?.proofRef ?? '')
@@ -1096,18 +1121,42 @@ router.post('/wallet/deposit', async (req, res) => {
         return res.status(409).json({ error: 'This transaction number was already used.' });
       }
 
+      const auto = await checkReceipt(account, proofRef, amount);
+      const autoVerified = auto.outcome === 'VERIFIED';
+      const metadata = {
+        method: 'manual',
+        payMethod: account.method,
+        accountNumber: account.number,
+        accountName: account.name,
+        payerPhone: depositPhone,
+        autoCheck: auto.outcome,
+        autoReason: auto.reason,
+        autoCheckedAt: new Date().toISOString()
+      };
+
       try {
-        await prisma.transaction.create({
-          data: {
-            userId: user.id,
-            amount,
-            type: 'DEPOSIT',
-            status: 'PENDING',
-            reference: txRef,
-            paymentMethod: 'MANUAL',
-            proofRef,
-            proofUrl: proofUrlRaw || null,
-            metadata: { method: 'manual', payerPhone: depositPhone }
+        await prisma.$transaction(async (tx) => {
+          await tx.transaction.create({
+            data: {
+              userId: user.id,
+              amount,
+              type: 'DEPOSIT',
+              status: autoVerified ? 'COMPLETED' : 'PENDING',
+              reference: txRef,
+              paymentMethod: 'MANUAL',
+              proofRef,
+              proofUrl: proofUrlRaw || null,
+              processedBy: autoVerified ? 'auto-verifier' : null,
+              metadata
+            }
+          });
+
+          if (autoVerified) {
+            await tx.user.update({
+              where: { id: user.id },
+              data: { depositBalance: { increment: amount } }
+            });
+            await creditReferralForDeposit(tx, user.id, amount, settings);
           }
         });
       } catch (error: any) {
@@ -1117,13 +1166,34 @@ router.post('/wallet/deposit', async (req, res) => {
         throw error;
       }
 
-      // Tell the people who check payments. The super admin page also lists it.
-      if (bot && config.adminTelegramIds.length > 0) {
+      const message = autoVerified
+        ? `Payment checked. ${amount.toFixed(2)} ETB is in your balance.`
+        : auto.outcome === 'FAILED'
+          ? `We could not match this payment: ${auto.reason}. An admin will check it.`
+          : 'Payment sent for a check. Your balance updates after the admin confirms it.';
+
+      if (autoVerified) {
+        if (bot) {
+          bot.telegram
+            .sendMessage(
+              user.telegramId,
+              `✅ Your deposit of ${amount.toFixed(2)} ETB is confirmed. You can play now.`
+            )
+            .catch(() => undefined);
+        }
+        io.to(`user:${user.telegramId}`).emit('deposit_updated', {
+          userId: user.id,
+          status: 'COMPLETED',
+          amount
+        });
+      } else if (bot && config.adminTelegramIds.length > 0) {
         const notice = [
           '💳 New manual deposit needs a check',
           `Amount: ${amount.toFixed(2)} ETB`,
+          `Account: ${account.method} ${account.number}`,
           `Payer number: ${depositPhone}`,
           `Transaction: ${proofRef}`,
+          `Auto check: ${auto.outcome} - ${auto.reason}`,
           proofUrlRaw ? `Receipt: ${proofUrlRaw}` : '',
           `Player: ${user.username ? '@' + user.username : user.firstName || user.id}`
         ]
@@ -1137,12 +1207,15 @@ router.post('/wallet/deposit', async (req, res) => {
       return res.json({
         success: true,
         manual: true,
+        autoVerified,
+        checkOutcome: auto.outcome,
         txRef,
         amount,
-        message: 'Payment sent for a check. Your balance updates after the admin confirms it.',
+        message,
         instructions: {
-          phone: settings?.manualPaymentPhone || '',
-          name: settings?.manualPaymentName || '',
+          phone: account.number,
+          name: account.name,
+          method: account.method,
           note: settings?.manualPaymentNote || ''
         }
       });

@@ -5,6 +5,8 @@ const BASE = `${getApiBaseUrl()}/superadmin`;
 const TOKEN_KEY = 'SUPERADMIN_TOKEN';
 
 let refreshTimer = null;
+let accounts = [];
+let methods = [];
 
 const escapeHtml = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -84,8 +86,9 @@ const renderMode = (state) => {
     state.pendingVerifications > 0 ? 'ok' : ''
   );
 
-  document.getElementById('input-manual-phone').value = state.manualPaymentPhone || '';
-  document.getElementById('input-manual-name').value = state.manualPaymentName || '';
+  accounts = Array.isArray(state.paymentAccounts) ? state.paymentAccounts.map((item) => ({ ...item })) : [];
+  methods = Array.isArray(state.methods) ? state.methods : [];
+  renderAccounts();
   document.getElementById('input-manual-note').value = state.manualPaymentNote || '';
 
   const warning = document.getElementById('mode-warning');
@@ -95,11 +98,54 @@ const renderMode = (state) => {
   } else if (state.mode === 'CHAPA_TEST' && !state.chapaTestConfigured) {
     warning.textContent = 'Chapa test is on, but no Chapa key is set. Deposits will fail.';
     warning.style.display = 'block';
-  } else if (state.mode === 'MANUAL' && !state.manualPaymentPhone) {
-    warning.textContent = 'Manual mode is on, but the Telebirr number is empty. Set it and save.';
+  } else if (state.mode === 'MANUAL' && (!state.paymentAccounts || state.paymentAccounts.length === 0)) {
+    warning.textContent = 'Manual mode is on, but no account is saved. Add an account and save.';
     warning.style.display = 'block';
   } else {
     warning.style.display = 'none';
+  }
+};
+
+const methodLabel = (value) => methods.find((item) => item.value === value)?.label || value;
+
+const renderAccounts = () => {
+  const list = document.getElementById('accounts-list');
+  if (!list) return;
+  if (!accounts.length) {
+    list.innerHTML = '<div class="sa-empty">No account yet. Add one before you turn manual mode on.</div>';
+    return;
+  }
+
+  list.innerHTML = accounts
+    .map(
+      (account, index) => `
+        <div class="sa-account" data-index="${index}">
+          <select data-field="method">
+            ${methods
+              .map(
+                (method) =>
+                  `<option value="${escapeHtml(method.value)}" ${
+                    method.value === account.method ? 'selected' : ''
+                  }>${escapeHtml(method.label)}</option>`
+              )
+              .join('')}
+          </select>
+          <input type="text" data-field="number" value="${escapeHtml(account.number)}" placeholder="Account number" inputmode="numeric" autocomplete="off">
+          <input type="text" data-field="name" value="${escapeHtml(
+            account.name || ''
+          )}" placeholder="Account holder name" autocomplete="off">
+          <button class="sa-account-remove" data-remove="${index}" title="Remove this account">✕</button>
+        </div>
+      `
+    )
+    .join('');
+
+  if (accounts.length && !accounts[0].id) {
+    // First render only: show the method for the new rows.
+    accounts = accounts.map((account, index) => ({
+      ...account,
+      id: account.id || `account-${index}`
+    }));
   }
 };
 
@@ -120,6 +166,11 @@ const renderVerifications = (deposits) => {
       const receipt = deposit.proofUrl
         ? `<a href="${escapeHtml(deposit.proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7ab8ff;">Open receipt link</a>`
         : '<span style="color:#666;">No receipt link</span>';
+      const autoCheck = deposit.metadata?.autoCheck
+        ? `<div class="sa-verify-meta">Auto check: ${escapeHtml(deposit.metadata.autoCheck)}${
+            deposit.metadata.autoReason ? ` — ${escapeHtml(deposit.metadata.autoReason)}` : ''
+          }${deposit.metadata.payMethod ? ` · ${escapeHtml(deposit.metadata.payMethod)}` : ''}</div>`
+        : '';
       const pending = deposit.status === 'PENDING';
       const actions = pending
         ? `<div class="sa-verify-actions">
@@ -141,6 +192,7 @@ const renderVerifications = (deposits) => {
             </div>
           </div>
           <div class="sa-verify-meta">Transaction: ${escapeHtml(deposit.proofRef || '-')} · ${receipt}</div>
+          ${autoCheck}
           ${actions}
         </div>
       `;
@@ -181,8 +233,7 @@ const saveMode = async () => {
       method: 'POST',
       body: JSON.stringify({
         mode,
-        manualPaymentPhone: document.getElementById('input-manual-phone').value,
-        manualPaymentName: document.getElementById('input-manual-name').value,
+        manualPaymentAccounts: accounts,
         manualPaymentNote: document.getElementById('input-manual-note').value
       })
     });
@@ -257,6 +308,34 @@ const bind = () => {
   document.getElementById('verify-status')?.addEventListener('change', () => {
     loadVerifications().catch((error) => showToast(error.message, 'error'));
   });
+
+  document.getElementById('btn-add-account')?.addEventListener('click', () => {
+    accounts.push({ id: '', method: methods[0]?.value || 'TELEBIRR', number: '', name: '' });
+    renderAccounts();
+  });
+
+  document.getElementById('accounts-list')?.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-remove]');
+    if (!button) return;
+    const index = Number(button.dataset.remove);
+    accounts.splice(index, 1);
+    renderAccounts();
+  });
+
+  const readAccountField = (event) => {
+    const input = event.target.closest('[data-field]');
+    if (!input) return;
+    const row = input.closest('.sa-account');
+    if (!row) return;
+    const index = Number(row.dataset.index);
+    const account = accounts[index];
+    if (!account) return;
+    const field = input.dataset.field;
+    account[field] = field === 'number' ? input.value.replace(/[^0-9]/g, '') : input.value;
+    if (field === 'number' && input.value !== account[field]) input.value = account[field];
+  };
+  document.getElementById('accounts-list')?.addEventListener('input', readAccountField);
+  document.getElementById('accounts-list')?.addEventListener('change', readAccountField);
 
   document.getElementById('mode-grid')?.addEventListener('click', (event) => {
     const card = event.target.closest('.sa-mode');
