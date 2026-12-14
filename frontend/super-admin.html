@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Relax Bingo - Super Admin</title>
+    <link rel="stylesheet" href="/src/style.css">
+    <link rel="stylesheet" href="/src/admin.css">
+    <style>
+      .sa-mode-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+      .sa-mode {
+        display: block;
+        padding: 16px;
+        border: 1px solid #333333;
+        border-radius: 12px;
+        background: #0e0e0e;
+        cursor: pointer;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      .sa-mode:hover { border-color: #666666; }
+      .sa-mode.active {
+        border-color: #f7c948;
+        background: #1a1608;
+        box-shadow: 0 0 0 1px #f7c948 inset;
+      }
+      .sa-mode input { margin-right: 8px; }
+      .sa-mode-title { font-weight: 600; color: #ffffff; }
+      .sa-mode-desc { display: block; margin-top: 6px; color: #999999; font-size: 0.82rem; line-height: 1.4; }
+      .sa-badge {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        border: 1px solid #444444;
+        color: #bbbbbb;
+      }
+      .sa-badge.ok { border-color: #2e7d32; color: #7bd88f; }
+      .sa-badge.bad { border-color: #7a2b2b; color: #ff8b8b; }
+      .sa-verify {
+        border: 1px solid #2a2a2a;
+        border-radius: 12px;
+        padding: 14px;
+        margin-bottom: 10px;
+        background: #0e0e0e;
+      }
+      .sa-verify-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+      .sa-verify-amount { color: #f7c948; font-weight: 700; font-size: 1.05rem; }
+      .sa-verify-meta { color: #999999; font-size: 0.82rem; margin-top: 6px; word-break: break-word; }
+      .sa-verify-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+      .sa-empty { color: #777777; padding: 18px; text-align: center; }
+      .sa-warning { color: #ffb74d; font-size: 0.82rem; margin-top: 8px; }
+    </style>
+  </head>
+  <body>
+    <!-- Login Screen -->
+    <div id="login-screen" style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: #0a0a0a;">
+      <div class="glass" style="padding: 40px; text-align: center; width: 100%; max-width: 420px;">
+        <h2 style="color: #ffffff; margin-bottom: 6px; font-weight: 300; letter-spacing: 2px;">SUPER ADMIN</h2>
+        <p style="color: #888888; font-size: 0.85rem; margin-bottom: 20px;">Payments and deposit methods</p>
+        <input type="password" id="input-super-password" placeholder="Super admin password" style="width: 100%; padding: 12px; margin-bottom: 20px; background: #111111; border: 1px solid #333333; color: #ffffff; text-align: center;" />
+        <button id="btn-super-login" class="btn" style="width: 100%;">Log in</button>
+        <div id="super-login-error" style="color: #ff4444; margin-top: 15px; font-size: 0.9rem; display: none;">Invalid Password</div>
+      </div>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="app" style="display: none; max-width: 900px; margin: 0 auto; padding: 20px; width: 100%;">
+      <nav class="glass" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding: 15px 20px; gap: 10px;">
+        <div style="font-size: 20px; font-weight: 300; letter-spacing: 1px; color: #ffffff;">RELAX BINGO · SUPER ADMIN</div>
+        <button id="btn-super-logout" class="btn" style="background: #333;">Log out</button>
+      </nav>
+
+      <main style="display: grid; gap: 20px;">
+        <section class="glass" style="padding: 20px;">
+          <h3 style="margin-bottom: 6px; font-weight: 400; letter-spacing: 1px;">Payment mode</h3>
+          <p style="color: #888888; margin-bottom: 16px; font-size: 0.9rem;">Pick one mode. All new deposits use only the mode that is on.</p>
+
+          <div class="sa-mode-grid" id="mode-grid">
+            <label class="sa-mode" data-mode="CHAPA_LIVE">
+              <input type="radio" name="payment-mode" value="CHAPA_LIVE" />
+              <span class="sa-mode-title">Chapa live</span>
+              <span class="sa-mode-desc">Real money card and Telebirr checkout. Needs the live Chapa key.</span>
+              <span class="sa-badge" id="mode-live-badge">Checking...</span>
+            </label>
+            <label class="sa-mode" data-mode="CHAPA_TEST">
+              <input type="radio" name="payment-mode" value="CHAPA_TEST" />
+              <span class="sa-mode-title">Chapa test</span>
+              <span class="sa-mode-desc">Test checkout only. No real money moves. Use this to try the flow.</span>
+              <span class="sa-badge" id="mode-test-badge">Checking...</span>
+            </label>
+            <label class="sa-mode" data-mode="MANUAL">
+              <input type="radio" name="payment-mode" value="MANUAL" />
+              <span class="sa-mode-title">Verifiers (manual)</span>
+              <span class="sa-mode-desc">Players pay the Telebirr number, then send the transaction number. You check it here.</span>
+              <span class="sa-badge" id="mode-manual-badge">Waiting list</span>
+            </label>
+          </div>
+          <div class="sa-warning" id="mode-warning" style="display: none;"></div>
+
+          <h4 class="admin-group-title">Manual payment details</h4>
+          <div class="admin-grid">
+            <label>Telebirr number to pay<input type="tel" id="input-manual-phone" placeholder="0912345678" /></label>
+            <label>Account holder name<input type="text" id="input-manual-name" placeholder="Name on the Telebirr account" /></label>
+          </div>
+          <label style="display: block; margin-top: 12px; color: #ffffff;">Message shown to players (optional)
+            <textarea id="input-manual-note" rows="2" placeholder="Example: Send the exact amount. Your deposit is checked in 5 minutes."></textarea>
+          </label>
+
+          <button id="btn-save-mode" class="btn" style="margin-top: 16px;">Save payment mode</button>
+        </section>
+
+        <section class="glass" style="padding: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+            <div>
+              <h3 style="margin: 0; font-weight: 400; letter-spacing: 1px;">Manual deposit checks</h3>
+              <p style="color: #888888; margin-top: 6px; font-size: 0.85rem;">Open the receipt link or match the transaction number, then approve or reject.</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <select id="verify-status" style="padding: 8px;">
+                <option value="PENDING">Pending</option>
+                <option value="COMPLETED">Approved</option>
+                <option value="FAILED">Rejected</option>
+                <option value="ALL">All</option>
+              </select>
+              <button id="btn-refresh-verifications" class="btn" style="width: auto; padding: 8px 16px;">Refresh</button>
+            </div>
+          </div>
+          <div id="verifications-list">
+            <div class="sa-empty">Loading...</div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="toast-container"></div>
+    <script type="module" src="/src/superadmin.js"></script>
+  </body>
+</html>

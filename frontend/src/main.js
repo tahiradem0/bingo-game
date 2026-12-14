@@ -364,6 +364,20 @@ socket.on('payout_updated', (data) => {
   if (activeTab === 'wallet' || activeTab === 'withdraw') loadView(activeTab);
 });
 
+// Manual deposit decisions arrive from the super admin.
+socket.on('deposit_updated', (data) => {
+  if (!data || !currentUserId || data.userId !== currentUserId) return;
+  const confirmed = data.status === 'COMPLETED';
+  showToast(
+    confirmed
+      ? `Deposit confirmed: ${Number(data.amount || 0).toFixed(2)} ETB added.`
+      : 'Deposit was not confirmed. Contact support if you did pay.',
+    confirmed ? 'success' : 'error'
+  );
+  if (confirmed) localStorage.removeItem('pending_deposit_tx');
+  if (activeTab === 'deposit' || activeTab === 'wallet') loadView(activeTab);
+});
+
 if (inTelegram) {
   if (window.Telegram.WebApp) {
     window.Telegram.WebApp.ready();

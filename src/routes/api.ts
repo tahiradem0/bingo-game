@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import axios from 'axios';
 import { prisma } from '../db';
 import { generateCardGridFor, checkBingo } from '../gameEngine';
-import { io } from '../server';
+import { bot, io } from '../server';
 import {
   getSettings,
   registerBingoCall,
@@ -151,7 +151,11 @@ function publicSettings(settings: any) {
     streakEnabled: Boolean(settings?.streakEnabled),
     streakRewards: settings?.streakRewards ?? '2,3,4,6,8,10,15',
     tickerEnabled: Boolean(settings?.tickerEnabled),
-    liveCountEnabled: Boolean(settings?.liveCountEnabled)
+    liveCountEnabled: Boolean(settings?.liveCountEnabled),
+    paymentMode: paymentModeOf(settings),
+    manualPaymentPhone: settings?.manualPaymentPhone ?? '',
+    manualPaymentName: settings?.manualPaymentName ?? '',
+    manualPaymentNote: settings?.manualPaymentNote ?? ''
   };
 }
 
@@ -228,7 +232,7 @@ function streakState(user: any, settings: any) {
  * Referral bookkeeping. Called inside the deposit-completion transaction, so
  * the credit only happens when the deposit is genuinely completed.
  */
-async function creditReferralForDeposit(
+export async function creditReferralForDeposit(
   tx: Prisma.TransactionClient,
   referredUserId: string,
   depositAmount: number,
@@ -319,6 +323,21 @@ async function findUserByTelegramId(telegramId: string) {
 
 function makeReference(prefix: string): string {
   return `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+type PaymentMode = 'CHAPA_LIVE' | 'CHAPA_TEST' | 'MANUAL';
+
+// The super admin picks exactly one mode. A bad stored value falls back to the
+// Chapa test mode so deposits never take an unexpected path.
+function paymentModeOf(settings: any): PaymentMode {
+  const value = String(settings?.paymentMode || 'CHAPA_TEST').toUpperCase();
+  if (value === 'CHAPA_LIVE' || value === 'CHAPA_TEST' || value === 'MANUAL') return value;
+  return 'CHAPA_TEST';
+}
+
+function chapaKeyForMode(mode: 'CHAPA_LIVE' | 'CHAPA_TEST'): string {
+  if (mode === 'CHAPA_LIVE') return config.chapaSecretKey;
+  return config.chapaTestSecretKey || config.chapaSecretKey;
 }
 
 // Only allow post-payment redirects back to origins we control, so a crafted
@@ -1044,13 +1063,112 @@ router.post('/wallet/deposit', async (req, res) => {
     }
 
     const txRef = makeReference('TX');
+    const paymentMode = paymentModeOf(settings);
+
+    // Manual mode: the player pays first, then sends the transaction number.
+    // Nothing is credited until the super admin checks the payment.
+    if (paymentMode === 'MANUAL') {
+      if (!settings?.manualPaymentPhone) {
+        return res.status(503).json({
+          error: 'Manual payment is not set up yet. Please try again later.'
+        });
+      }
+
+      const proofRef = String(req.body?.proofRef ?? '')
+        .replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 40);
+      const proofUrlRaw = typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : '';
+
+      if (proofRef.length < 6) {
+        return res.status(400).json({
+          error: 'Enter the transaction number from your payment message (at least 6 characters).'
+        });
+      }
+      if (proofUrlRaw && !/^https?:\/\/[^\s]+$/i.test(proofUrlRaw)) {
+        return res.status(400).json({ error: 'The receipt link must start with http:// or https://.' });
+      }
+
+      const usedRef = await prisma.transaction.findFirst({
+        where: { proofRef, status: { in: ['PENDING', 'COMPLETED'] } },
+        select: { id: true }
+      });
+      if (usedRef) {
+        return res.status(409).json({ error: 'This transaction number was already used.' });
+      }
+
+      try {
+        await prisma.transaction.create({
+          data: {
+            userId: user.id,
+            amount,
+            type: 'DEPOSIT',
+            status: 'PENDING',
+            reference: txRef,
+            paymentMethod: 'MANUAL',
+            proofRef,
+            proofUrl: proofUrlRaw || null,
+            metadata: { method: 'manual', payerPhone: depositPhone }
+          }
+        });
+      } catch (error: any) {
+        if (error?.code === 'P2002') {
+          return res.status(409).json({ error: 'This transaction number was already used.' });
+        }
+        throw error;
+      }
+
+      // Tell the people who check payments. The super admin page also lists it.
+      if (bot && config.adminTelegramIds.length > 0) {
+        const notice = [
+          '💳 New manual deposit needs a check',
+          `Amount: ${amount.toFixed(2)} ETB`,
+          `Payer number: ${depositPhone}`,
+          `Transaction: ${proofRef}`,
+          proofUrlRaw ? `Receipt: ${proofUrlRaw}` : '',
+          `Player: ${user.username ? '@' + user.username : user.firstName || user.id}`
+        ]
+          .filter(Boolean)
+          .join('\n');
+        for (const adminId of config.adminTelegramIds) {
+          bot.telegram.sendMessage(adminId, notice).catch(() => undefined);
+        }
+      }
+
+      return res.json({
+        success: true,
+        manual: true,
+        txRef,
+        amount,
+        message: 'Payment sent for a check. Your balance updates after the admin confirms it.',
+        instructions: {
+          phone: settings?.manualPaymentPhone || '',
+          name: settings?.manualPaymentName || '',
+          note: settings?.manualPaymentNote || ''
+        }
+      });
+    }
+
+    const chapaMode: 'CHAPA_LIVE' | 'CHAPA_TEST' =
+      paymentMode === 'CHAPA_LIVE' ? 'CHAPA_LIVE' : 'CHAPA_TEST';
+    const chapaKey = chapaKeyForMode(chapaMode);
+    if (!chapaKey) {
+      return res.status(503).json({
+        error:
+          chapaMode === 'CHAPA_LIVE'
+            ? 'Live card payments are not set up yet. Please use another deposit method.'
+            : 'Card payments are not set up yet. Please use another deposit method.'
+      });
+    }
+
     const transaction = await prisma.transaction.create({
       data: {
         userId: user.id,
         amount,
         type: 'DEPOSIT',
         status: 'PENDING',
-        reference: txRef
+        reference: txRef,
+        paymentMethod: 'CHAPA',
+        metadata: { chapaMode: chapaMode === 'CHAPA_LIVE' ? 'live' : 'test' }
       }
     });
     transactionId = transaction.id;
@@ -1070,14 +1188,6 @@ router.post('/wallet/deposit', async (req, res) => {
         }
       });
       return res.json({ success: true, message: 'Mock deposit completed (development only).', txRef });
-    }
-
-    if (!config.chapaSecretKey) {
-      await prisma.transaction.update({
-        where: { id: transaction.id },
-        data: { status: 'FAILED' }
-      });
-      return res.status(503).json({ error: 'Payments are temporarily unavailable. Please try again later.' });
     }
 
     const backendUrl = config.backendUrl || `http://localhost:${config.port}`;
@@ -1104,7 +1214,7 @@ router.post('/wallet/deposit', async (req, res) => {
       },
       {
         headers: {
-          Authorization: `Bearer ${config.chapaSecretKey}`,
+          Authorization: `Bearer ${chapaKey}`,
           'Content-Type': 'application/json'
         },
         timeout: 20000
@@ -1155,6 +1265,8 @@ router.post('/wallet/webhook', async (req, res) => {
     if (event === 'charge.success' && data?.tx_ref) {
       const transaction = await prisma.transaction.findUnique({ where: { reference: data.tx_ref } });
       if (!transaction) return res.sendStatus(200);
+      // Manual deposits are checked by the super admin, never by Chapa.
+      if (transaction.paymentMethod === 'MANUAL') return res.sendStatus(200);
       if (transaction.status !== 'PENDING') return res.sendStatus(200);
 
       if (data.amount !== undefined && Number(data.amount) !== transaction.amount) {
@@ -1208,7 +1320,17 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
             : 'This payment did not complete.'
       });
     }
-    if (!config.chapaSecretKey) {
+    if (transaction.paymentMethod === 'MANUAL') {
+      return res.json({
+        success: false,
+        status: 'PENDING',
+        message: 'Your payment is waiting for an admin check. This can take a few minutes.'
+      });
+    }
+
+    const chapaMode = (transaction.metadata as any)?.chapaMode === 'live' ? 'CHAPA_LIVE' : 'CHAPA_TEST';
+    const chapaKey = chapaKeyForMode(chapaMode);
+    if (!chapaKey) {
       return res.status(503).json({ error: 'Payments are temporarily unavailable.' });
     }
 

@@ -88,6 +88,11 @@ model Transaction {
   payoutPhone String?
   payoutName  String?
   processedBy String?
+  // Deposit channel: CHAPA or MANUAL. Set when the deposit starts.
+  paymentMethod String?
+  // Manual payment reference (Telebirr transaction number). Unique per payment.
+  proofRef    String?           @unique
+  proofUrl    String?           @db.Text
   metadata    Json?
   user        User              @relation(fields: [userId], references: [id])
 
@@ -120,6 +125,14 @@ model Settings {
   depositMin          Float   @default(10.0)
   depositMax          Float   @default(10000.0)
   depositDailyLimit   Float   @default(20000.0)
+
+  // Payment channel. Exactly one mode is active at a time.
+  // CHAPA_LIVE | CHAPA_TEST | MANUAL (verifiers)
+  paymentMode         String  @default("CHAPA_TEST")
+  manualPaymentPhone  String?
+  manualPaymentName   String?
+  manualPaymentNote   String? @db.Text
+  paymentModeChangedAt DateTime?
 
   // Bonus rollover / wager protection
   wagerMultiplier     Float   @default(5.0)

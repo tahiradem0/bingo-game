@@ -17,6 +17,7 @@ import { ensureSchema } from './schemaSync';
 import { verifySession } from './session';
 import apiRouter from './routes/api';
 import adminRouter from './routes/admin';
+import superAdminRouter from './routes/superadmin';
 
 validateConfig();
 
@@ -142,6 +143,7 @@ app.use(
   moneyLimiter
 );
 app.use('/api', apiRouter);
+app.use('/api/superadmin', superAdminRouter);
 app.use('/api/admin', adminRouter);
 
 app.get('/healthz', (_req, res) => {
@@ -162,7 +164,12 @@ if (hasFrontendBuild) {
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();
     if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) return next();
-    const file = req.path === '/admin' ? path.join(frontendDist, 'admin.html') : frontendIndex;
+    const file =
+      req.path === '/admin'
+        ? path.join(frontendDist, 'admin.html')
+        : req.path === '/super-admin' || req.path === '/superadmin'
+          ? path.join(frontendDist, 'super-admin.html')
+          : frontendIndex;
     res.sendFile(file, (error) => {
       if (error) next(error);
     });

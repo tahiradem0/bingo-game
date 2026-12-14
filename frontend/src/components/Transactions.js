@@ -18,11 +18,18 @@ export const renderDeposit = async (container) => {
   const depMin = Number(config.depositMin ?? 10);
   const depMax = Number(config.depositMax ?? 10000);
   const dailyLimit = Number(config.depositDailyLimit ?? 0);
+  // The super admin picks one payment mode for the whole site.
+  const manualMode = config.paymentMode === 'MANUAL';
+  const manualPhone = config.manualPaymentPhone || '';
+  const manualName = config.manualPaymentName || '';
+  const manualNote = config.manualPaymentNote || '';
 
   container.innerHTML = `
     <div class="txn-page">
       <h1 class="txn-title">Deposit</h1>
-      <p class="txn-sub">Add funds with Telebirr or Chapa.</p>
+      <p class="txn-sub">${
+        manualMode ? 'Pay by Telebirr, then send the transaction number for a check.' : 'Add funds with Telebirr or Chapa.'
+      }</p>
 
       <div class="txn-card">
         ${
@@ -31,6 +38,19 @@ export const renderDeposit = async (container) => {
                  <span>Payment pending</span>
                  <button id="btn-verify-pending" class="txn-banner-btn">Verify</button>
                </div>`
+            : ''
+        }
+
+        ${
+          manualMode
+            ? `<div class="txn-balance" style="align-items: flex-start; flex-direction: column; gap: 6px;">
+                 <span>Step 1 — Pay this Telebirr number</span>
+                 <strong>${escapeHtml(manualPhone || 'Ask support for the number')}</strong>
+                 ${manualName ? `<span>${escapeHtml(manualName)}</span>` : ''}
+               </div>
+               <p class="txn-note">${escapeHtml(
+                 manualNote || 'Send the exact amount. Then write the transaction number below.'
+               )}</p>`
             : ''
         }
 
@@ -50,18 +70,42 @@ export const renderDeposit = async (container) => {
           <input type="tel" id="dep-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(savedPhone)}">
         </label>
 
-        <button id="btn-deposit" class="btn txn-submit">Proceed to Pay</button>
+        ${
+          manualMode
+            ? `<label class="txn-field">
+                 <span>Transaction number</span>
+                 <input type="text" id="dep-proof-ref" placeholder="From your Telebirr message" autocomplete="off">
+               </label>
+               <label class="txn-field">
+                 <span>Receipt link (optional)</span>
+                 <input type="url" id="dep-proof-url" placeholder="https://...">
+               </label>`
+            : ''
+        }
+
+        <button id="btn-deposit" class="btn txn-submit">${
+          manualMode ? 'Submit for verification' : 'Proceed to Pay'
+        }</button>
 
         <div class="txn-guide">
           <p class="txn-guide-title">How to deposit</p>
-          <ol>
-            <li>Enter how much ETB you want to add.</li>
-            <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
-            <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
-            <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${
-              dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
-            }</li>
-          </ol>
+          ${
+            manualMode
+              ? `<ol>
+                   <li>Send the amount to the Telebirr number above.</li>
+                   <li>Copy the transaction number from your Telebirr message.</li>
+                   <li>Enter your phone number, the transaction number and the receipt link.</li>
+                   <li>Tap Submit for verification. An admin checks it, then your balance goes up.</li>
+                 </ol>`
+              : `<ol>
+                   <li>Enter how much ETB you want to add.</li>
+                   <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
+                   <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
+                   <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${
+                     dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
+                   }</li>
+                 </ol>`
+          }
         </div>
       </div>
     </div>
@@ -96,6 +140,8 @@ export const renderDeposit = async (container) => {
     const button = event.currentTarget;
     const amount = parseFloat(document.getElementById('dep-amount').value);
     const phoneNumber = document.getElementById('dep-phone').value.trim();
+    const proofRef = document.getElementById('dep-proof-ref')?.value.trim() || '';
+    const proofUrl = document.getElementById('dep-proof-url')?.value.trim() || '';
 
     if (!amount || amount < depMin) {
       return showToast(`Please enter at least ${formatMoney(depMin)} ETB.`, 'error');
@@ -104,14 +150,24 @@ export const renderDeposit = async (container) => {
       return showToast(`The maximum single deposit is ${formatMoney(depMax)} ETB.`, 'error');
     }
     if (!phoneNumber) return showToast('Please enter your phone number.', 'error');
+    if (manualMode && !manualPhone) {
+      return showToast('Manual payment is not set up yet. Please try later.', 'error');
+    }
+    if (manualMode && proofRef.replace(/[^A-Za-z0-9]/g, '').length < 6) {
+      return showToast('Enter the transaction number from your Telebirr message.', 'error');
+    }
 
     localStorage.setItem('txn_phone', phoneNumber);
     button.disabled = true;
-    button.innerText = 'Opening payment...';
+    button.innerText = manualMode ? 'Sending...' : 'Opening payment...';
 
     try {
-      const result = await deposit(amount, phoneNumber);
-      if (result.checkoutUrl) {
+      const result = await deposit(amount, phoneNumber, manualMode ? { proofRef, proofUrl } : {});
+      if (result.manual) {
+        if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
+        showToast(result.message || 'Payment sent for a check.', 'success');
+        setTimeout(() => renderDeposit(container), 800);
+      } else if (result.checkoutUrl) {
         if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
         if (window.Telegram?.WebApp?.openLink) {
           window.Telegram.WebApp.openLink(result.checkoutUrl);
@@ -128,7 +184,7 @@ export const renderDeposit = async (container) => {
       showToast(errorMessage(error, 'Deposit failed. Please try again.'), 'error');
     } finally {
       button.disabled = false;
-      button.innerText = 'Proceed to Pay';
+      button.innerText = manualMode ? 'Submit for verification' : 'Proceed to Pay';
     }
   });
 };

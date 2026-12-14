@@ -12,7 +12,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(root, 'index.html'),
-        admin: resolve(root, 'admin.html')
+        admin: resolve(root, 'admin.html'),
+        superAdmin: resolve(root, 'super-admin.html')
       }
     }
   }

@@ -55,6 +55,17 @@ const STATEMENTS = [
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "withdrawalFeeMin" DOUBLE PRECISION NOT NULL DEFAULT 10.0',
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "withdrawalFeeMax" DOUBLE PRECISION NOT NULL DEFAULT 100.0',
 
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "paymentMode" TEXT NOT NULL DEFAULT \'CHAPA_TEST\'',
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentPhone" TEXT',
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentName" TEXT',
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentNote" TEXT',
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "paymentModeChangedAt" TIMESTAMP(3)',
+
+  'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "paymentMethod" TEXT',
+  'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofRef" TEXT',
+  'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofUrl" TEXT',
+  'CREATE UNIQUE INDEX IF NOT EXISTS "Transaction_proofRef_key" ON "Transaction" ("proofRef")',
+
   'ALTER TABLE "Settings" ALTER COLUMN "maxCardsPerGame" SET DEFAULT 5'
 ];
 

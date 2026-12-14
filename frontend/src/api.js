@@ -183,10 +183,11 @@ export const getReferral = async () => {
   return data;
 };
 
-export const deposit = async (amount, phoneNumber) => {
+export const deposit = async (amount, phoneNumber, proof = {}) => {
   // The backend falls back to MINI_APP_URL for the return URL. This avoids
   // returning users to a browser tab that has no Telegram session.
-  const { data } = await api.post('/wallet/deposit', { amount, phoneNumber });
+  // In manual mode, proof carries the Telebirr transaction number and link.
+  const { data } = await api.post('/wallet/deposit', { amount, phoneNumber, ...proof });
   return data;
 };
 

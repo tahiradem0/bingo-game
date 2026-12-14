@@ -27,8 +27,16 @@ export const config = {
   telegramBotToken: (process.env.TELEGRAM_BOT_TOKEN || '').trim(),
 
   chapaSecretKey: (process.env.CHAPA_SECRET_KEY || '').trim(),
+  chapaTestSecretKey: (process.env.CHAPA_TEST_SECRET_KEY || '').trim(),
   chapaWebhookSecret: (process.env.CHAPA_WEBHOOK_SECRET || '').trim(),
   allowMockDeposits: !isProduction && process.env.ALLOW_MOCK_DEPOSITS === 'true',
+
+  // Super admin owns payment mode and manual deposit checks. Send this value
+  // only to the person who runs payments.
+  superAdminPassword: process.env.SUPER_ADMIN_PASSWORD || 'onlyme!',
+  superAdminSessionSecret:
+    process.env.SUPER_ADMIN_SESSION_SECRET ||
+    `${process.env.SUPER_ADMIN_PASSWORD || 'onlyme!'}|superadmin`,
 
   adminPassword: process.env.ADMIN_PASSWORD || '',
   adminSessionSecret: process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_PASSWORD || '',
@@ -47,8 +55,11 @@ export function validateConfig() {
   if (!config.telegramBotToken) {
     warnings.push('TELEGRAM_BOT_TOKEN is missing: the Telegram bot will not start.');
   }
-  if (!config.chapaSecretKey) {
-    warnings.push('CHAPA_SECRET_KEY is missing: deposits will be unavailable.');
+  if (!config.chapaSecretKey && !config.chapaTestSecretKey) {
+    warnings.push('No Chapa key is set: Chapa deposits will be unavailable.');
+  }
+  if (!process.env.SUPER_ADMIN_PASSWORD) {
+    warnings.push('SUPER_ADMIN_PASSWORD is not set: the default super admin password is in use.');
   }
   if (config.allowMockDeposits) {
     warnings.push('ALLOW_MOCK_DEPOSITS is enabled: deposits are credited instantly. Never use this in production.');
