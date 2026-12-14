@@ -67,6 +67,8 @@ model Card {
   depositStake   Float    @default(0.0)
   winningStake   Float    @default(0.0)
   wagerApplied   Float    @default(0.0)
+  // House fee taken from this card when it was bought.
+  feeAmount      Float    @default(0.0)
   createdAt      DateTime @default(now())
   isDisqualified Boolean  @default(false)
   game           Game     @relation(fields: [gameId], references: [id])
@@ -101,8 +103,9 @@ model Transaction {
 
 model Settings {
   id              String   @id @default("singleton")
-  // PERCENT: take a share of each round pot. FLAT: take a fixed ETB amount
-  // for every card in the round.
+  // The house fee is taken from each card when it is bought, not from the pot
+  // at the end. PERCENT: a share of the card price. FLAT: a fixed ETB amount
+  // for each card.
   platformFeeMode String   @default("PERCENT")
   platformFeePct  Float    @default(10.0)
   platformFeeFlat Float    @default(1.0)

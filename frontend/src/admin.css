@@ -111,6 +111,146 @@ input:focus, textarea:focus {
   letter-spacing: 2px;
 }
 
+/* ── Clean dashboard layout ─────────────────────────────────────────── */
+.admin-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 15px 20px;
+  margin-bottom: 20px;
+}
+
+.admin-title {
+  font-size: 20px;
+  font-weight: 300;
+  letter-spacing: 1px;
+  color: #ffffff;
+}
+
+.admin-nav-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.admin-nav-actions .btn {
+  padding: 9px 14px !important;
+  font-size: 0.78rem !important;
+  white-space: nowrap;
+}
+
+#admin-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.admin-card {
+  padding: 20px;
+  min-width: 0;
+}
+
+.admin-card-head,
+.admin-table-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-bottom: 14px;
+}
+
+.admin-card-head h3,
+.admin-table-head h3 {
+  margin: 0;
+  font-weight: 400;
+  letter-spacing: 1px;
+  font-size: 1.05rem;
+}
+
+.admin-table-head {
+  margin-bottom: 15px;
+  align-items: center;
+}
+
+.admin-hint {
+  color: #8a8a8a;
+  font-size: 0.8rem;
+  margin: 0;
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 15px;
+}
+
+.admin-actions .btn {
+  width: auto !important;
+}
+
+.btn-outline {
+  background: transparent !important;
+  color: #ffffff !important;
+  border: 1px solid #4a4a4a !important;
+}
+
+.btn-outline:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+.btn-small {
+  width: auto !important;
+  padding: 8px 14px !important;
+  font-size: 0.75rem !important;
+}
+
+.fee-preview {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #0f0f0f;
+  border: 1px solid #2a2a2a;
+  border-left: 3px solid #4ade80;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: #d8d8d8;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  color: #f5f5f5;
+}
+
+.admin-table thead tr {
+  border-bottom: 1px solid #333333;
+}
+
+.admin-table th {
+  padding: 10px;
+  color: #888888;
+  font-weight: 500;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.admin-table td {
+  padding: 10px;
+  border-bottom: 1px solid #222222;
+  font-size: 0.84rem;
+}
+
+.admin-grid label textarea,
+.admin-grid label input[type='file'] {
+  width: 100%;
+  padding: 8px;
+}
+
 /* Pending withdrawals: one compact card per request */
 .payout-list {
   display: grid;
@@ -302,21 +442,20 @@ select {
     padding: 12px !important;
   }
 
-  #app > nav {
-    flex-wrap: wrap !important;
+  .admin-nav {
     padding: 12px !important;
   }
 
-  #app > nav > div:first-child {
+  .admin-title {
     font-size: 17px !important;
     letter-spacing: 0.5px !important;
   }
 
-  #app > nav > div:last-child {
+  .admin-nav-actions {
     width: 100%;
   }
 
-  #app > nav .btn {
+  .admin-nav-actions .btn {
     flex: 1;
     padding: 9px 10px !important;
     font-size: 0.78rem !important;

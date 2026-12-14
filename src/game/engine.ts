@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '../db';
 import { io } from '../server';
-import { checkBingo, calculatePlatformFee, splitNetPrize } from '../gameEngine';
+import { checkBingo, splitNetPrize } from '../gameEngine';
 import { refundWaitingGame } from './refund';
 import { promoKeyboard, DEFAULT_PROMO_BUTTON } from '../bot/promo';
 
@@ -10,7 +10,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 // Give production environments a head start to claim leadership.
 const LEADER_STALE_MS = isProduction ? 15000 : 20000;
-const LOOP_MS = 250;
+const LOOP_MS = 100;
 // Kept short so a winner announcement (game_ended broadcast) reaches players
 // immediately after the BINGO/grace window closes.
 const GRACE_MS = 1000;
@@ -26,6 +26,43 @@ type GraceState = { endTime: number; winners: Winner[] };
 const gracePeriods = new Map<string, GraceState>();
 const drawnSets = new Map<string, Set<number>>();
 const endingGames = new Set<string>();
+
+// Cards do not change once a round starts, so keep the grids in memory. This
+// removes one database round trip from every draw, which is what made the
+// called numbers pause when the database was slow.
+type CachedCard = {
+  id: string;
+  userId: string;
+  gridData: number[][];
+  username: string;
+};
+const cardCache = new Map<string, CachedCard[]>();
+
+export async function loadCardCache(gameId: string) {
+  const cards = await prisma.card.findMany({
+    where: { gameId, isDisqualified: false },
+    select: {
+      id: true,
+      userId: true,
+      gridData: true,
+      user: { select: { username: true, firstName: true } }
+    }
+  });
+  cardCache.set(
+    gameId,
+    cards.map((card) => ({
+      id: card.id,
+      userId: card.userId,
+      gridData: card.gridData as number[][],
+      username: card.user?.username || card.user?.firstName || 'A Player'
+    }))
+  );
+}
+
+export function invalidateCardCache(gameId?: string) {
+  if (gameId) cardCache.delete(gameId);
+  else cardCache.clear();
+}
 
 export const gameState = {
   activeGameId: null as string | null,
@@ -50,11 +87,19 @@ export async function startEngine() {
   console.log('Starting Game Engine loop...');
   // Ensure the singleton settings row exists on a fresh database.
   await getSettings().catch((error) => console.error('Failed to initialize settings:', error));
+  await heartbeatTick();
+  if (!heartbeatTimer) {
+    heartbeatTimer = setInterval(() => {
+      void heartbeatTick();
+    }, HEARTBEAT_MS);
+  }
   runLoop();
 }
 
 export function stopEngine() {
   isEngineRunning = false;
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  heartbeatTimer = null;
   console.log('Engine stopped cleanly.');
 }
 
@@ -184,25 +229,17 @@ async function checkServerBingo(gameId: string, drawnNumbers: number[]) {
   const openGrace = gracePeriods.get(gameId);
   if (openGrace && Date.now() > openGrace.endTime) return;
 
-  const cards = await prisma.card.findMany({
-    where: { gameId, isDisqualified: false },
-    select: {
-      id: true,
-      userId: true,
-      gridData: true,
-      user: { select: { username: true, firstName: true } }
-    }
-  });
+  let cards = cardCache.get(gameId);
+  if (!cards) {
+    await loadCardCache(gameId);
+    cards = cardCache.get(gameId) ?? [];
+  }
 
   const winners: Winner[] = [];
   for (const card of cards) {
     if (winners.some((winner) => winner.userId === card.userId)) continue;
-    if (!checkBingo(card.gridData as number[][], drawnNumbers)) continue;
-    winners.push({
-      userId: card.userId,
-      cardId: card.id,
-      username: card.user?.username || card.user?.firstName || 'A Player'
-    });
+    if (!checkBingo(card.gridData, drawnNumbers)) continue;
+    winners.push({ userId: card.userId, cardId: card.id, username: card.username });
   }
 
   if (winners.length === 0) return;
@@ -244,6 +281,7 @@ async function incrementGamesPlayed(gameId: string) {
 const cleanupGame = (gameId: string) => {
   gracePeriods.delete(gameId);
   drawnSets.delete(gameId);
+  cardCache.delete(gameId);
 };
 
 async function processGameFinish(gameId: string) {
@@ -270,9 +308,9 @@ async function processGameFinish(gameId: string) {
         data: {
           status: 'FINISHED',
           endTime: new Date(),
-          // Nobody won, so the house keeps the whole pot. Record it, or the
-          // dashboard rake would miss this money.
-          platformFee: finishedGame.prizePool
+          // Nobody won, so the house keeps the whole pot. Add it to the card
+          // fees already taken for this round.
+          platformFee: { increment: finishedGame.prizePool }
         }
       });
       // Another process may have already settled this round.
@@ -298,18 +336,9 @@ async function processGameFinish(gameId: string) {
       const capEnabled = Boolean(settings?.bonusWinCapEnabled);
       const winCap = Math.max(0, Number(settings?.bonusWinCap ?? 0));
 
-      // The house fee can be a share of the round pot (PERCENT) or a fixed
-      // ETB amount for each card in the round (FLAT).
-      const cardCount = await prisma.card.count({ where: { gameId } });
-      const platformFee = calculatePlatformFee({
-        pool: finishedGame.prizePool,
-        mode: settings?.platformFeeMode,
-        percent: settings?.platformFeePct,
-        flatPerCard: settings?.platformFeeFlat,
-        cardCount
-      });
-
-      const payouts = splitNetPrize(finishedGame.prizePool, platformFee, winners.length);
+      // The house fee was already taken from every card when it was bought,
+      // so the whole prize pool now belongs to the winners.
+      const payouts = splitNetPrize(finishedGame.prizePool, 0, winners.length);
       const splitPrize = payouts[0] ?? 0;
 
       // Settle the round and pay winners in one transaction. Only the process
@@ -381,13 +410,14 @@ async function processGameFinish(gameId: string) {
           }
         }
 
-        // The house keeps the fee plus any amount removed by the bonus cap.
-        const feeOnly = Math.round((finishedGame.prizePool - totalCredited) * 100) / 100;
+        // Card fees are already saved on this round. Any part of the pot kept
+        // by the bonus cap is added to them.
+        const keptByCap = Math.max(0, Math.round((finishedGame.prizePool - totalCredited) * 100) / 100);
 
         await tx.game.update({
           where: { id: gameId },
           data: {
-            platformFee: Math.max(0, feeOnly),
+            platformFee: { increment: keptByCap },
             winnerPrizes
           }
         });
@@ -500,51 +530,57 @@ async function spawnNewWaitingGame() {
   console.log(`New WAITING game ${newGame.id} created, starts at ${targetStart.toISOString()}`);
 }
 
-let lastLeaderCheckTime = 0;
 let lastEngineErrorLog = 0;
 let cachedLeaderSettings: any = null;
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+const HEARTBEAT_MS = 5000;
+
+// Leadership, heartbeat and daily adverts run on their own timer. They must
+// never hold up a draw: a slow write here used to pause the called numbers.
+async function heartbeatTick() {
+  try {
+    const now = new Date();
+    const settings = await getSettings();
+    if (!settings) return;
+    cachedLeaderSettings = settings;
+
+    const heartbeatAge = settings.engineHeartbeat
+      ? now.getTime() - new Date(settings.engineHeartbeat).getTime()
+      : Number.POSITIVE_INFINITY;
+    const leaderIsDead =
+      !settings.engineLeaderId || !settings.engineHeartbeat || heartbeatAge > LEADER_STALE_MS;
+
+    if (settings.engineLeaderId === serverId) {
+      await prisma.settings.update({
+        where: { id: 'singleton' },
+        data: { engineHeartbeat: now }
+      });
+      settings.engineHeartbeat = now;
+    } else if (leaderIsDead) {
+      await prisma.settings.update({
+        where: { id: 'singleton' },
+        data: { engineLeaderId: serverId, engineHeartbeat: now }
+      });
+      settings.engineLeaderId = serverId;
+      settings.engineHeartbeat = now;
+      console.log(`[Leader Election] Server ${serverId} claimed game engine leadership.`);
+    }
+
+    if (settings.engineLeaderId === serverId) {
+      await maybeRunDailyAdvert(now);
+    }
+  } catch (error) {
+    const now = Date.now();
+    if (now - lastEngineErrorLog > 30000) {
+      lastEngineErrorLog = now;
+      console.error('Heartbeat error:', error);
+    }
+  }
+}
 
 async function engineLoop() {
   try {
-    const now = new Date();
-
-    // Leadership + settings refresh every 5 seconds.
-    if (!cachedLeaderSettings || now.getTime() - lastLeaderCheckTime > 5000) {
-      cachedLeaderSettings = await getSettings();
-      lastLeaderCheckTime = now.getTime();
-
-      if (cachedLeaderSettings) {
-        const heartbeatAge = cachedLeaderSettings.engineHeartbeat
-          ? now.getTime() - cachedLeaderSettings.engineHeartbeat.getTime()
-          : Number.POSITIVE_INFINITY;
-        const leaderIsDead =
-          !cachedLeaderSettings.engineLeaderId ||
-          !cachedLeaderSettings.engineHeartbeat ||
-          heartbeatAge > LEADER_STALE_MS;
-
-        if (cachedLeaderSettings.engineLeaderId === serverId) {
-          await prisma.settings.update({
-            where: { id: 'singleton' },
-            data: { engineHeartbeat: now }
-          });
-          cachedLeaderSettings.engineHeartbeat = now;
-        } else if (leaderIsDead) {
-          await prisma.settings.update({
-            where: { id: 'singleton' },
-            data: { engineLeaderId: serverId, engineHeartbeat: now }
-          });
-          cachedLeaderSettings.engineLeaderId = serverId;
-          cachedLeaderSettings.engineHeartbeat = now;
-          console.log(`[Leader Election] Server ${serverId} claimed game engine leadership.`);
-        }
-      }
-
-      if (cachedLeaderSettings?.engineLeaderId === serverId) {
-        await maybeRunDailyAdvert(now);
-      }
-    }
-
-    if (cachedLeaderSettings?.engineLeaderId !== serverId) {
+    if (!cachedLeaderSettings || cachedLeaderSettings.engineLeaderId !== serverId) {
       return;
     }
 
@@ -665,6 +701,10 @@ async function engineLoop() {
         where: { id: gameState.waitingGameId },
         data: { status: 'ACTIVE' }
       });
+      // Load the round cards once, so the draw loop needs no card query.
+      await loadCardCache(gameState.waitingGameId).catch((error) =>
+        console.error('Failed to cache round cards:', error)
+      );
       gameState.activeGameId = gameState.waitingGameId;
       gameState.waitingGameId = null;
       gameState.waitingStartTime = null;

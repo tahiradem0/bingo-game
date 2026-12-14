@@ -20,133 +20,114 @@
     </div>
 
     <!-- Main Dashboard -->
-    <div id="app" style="display: none; max-width: 800px; margin: 0 auto; padding: 20px; width: 100%;">
-      <nav class="glass" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding: 15px 20px; gap: 10px;">
-        <div style="font-size: 24px; font-weight: 300; letter-spacing: 1px; color: #ffffff;">RELAX BINGO ADMIN</div>
-        <div style="display: flex; gap: 8px;">
+    <div id="app" style="display: none; max-width: 900px; margin: 0 auto; padding: 20px; width: 100%;">
+      <nav class="glass admin-nav">
+        <div class="admin-title">RELAX BINGO ADMIN</div>
+        <div class="admin-nav-actions">
           <button id="btn-ping" class="btn">⚡ Wake Server</button>
           <button id="btn-logout" class="btn" style="background: #333;">Log out</button>
         </div>
       </nav>
-      <main id="admin-main" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
-        <div class="glass" id="stats-container" style="grid-column: 1 / -1; padding: 20px;">Loading stats...</div>
-        
-        <div class="glass" style="padding: 20px;">
-          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Game Controls</h3>
-          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Force the currently waiting game to start immediately instead of waiting for the timer.</p>
-          <button id="btn-force-start" class="btn" style="width: 100%;">Force Start Next Game</button>
-        </div>
-        
-        <div class="glass" style="padding: 20px; grid-column: 1 / -1;">
-          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Broadcast Advertisements (Telegram Bot)</h3>
-          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Send a message to ALL registered users. Can include an image or video. The button under the message opens the game, so the user can start in one tap.</p>
-          
-          <div style="display: grid; gap: 15px; margin-bottom: 20px;">
-            <textarea id="broadcast-msg" rows="4" placeholder="Enter advertisement text here..." style="width: 100%; padding: 10px;"></textarea>
-            <div>
-              <label style="color: #ffffff; display: block; margin-bottom: 5px;">Start button text (leave empty for no button):</label>
-              <input type="text" id="broadcast-button" maxlength="64" placeholder="e.g. ▶ Play Now" onfocus="this.select()" style="width: 100%; padding: 10px;" />
-              <p style="color: #888888; margin-top: 5px; font-size: 0.85rem;">The button shows exactly this text. Do not type the same words twice.</p>
-            </div>
-            <div>
-              <label style="color: #ffffff; display: block; margin-bottom: 5px;">Upload Image/Video (Max 50MB):</label>
-              <input type="file" id="broadcast-file" accept="image/*,video/mp4" style="width: 100%; padding: 10px;" />
-            </div>
-            <div style="text-align: center; color: #888888;">OR use a URL directly:</div>
-            <input type="url" id="broadcast-img" placeholder="Optional: Image URL (e.g. https://.../image.jpg)" style="width: 100%; padding: 10px;" />
-            <input type="url" id="broadcast-vid" placeholder="Optional: Video URL (e.g. https://.../video.mp4)" style="width: 100%; padding: 10px;" />
-            <button id="btn-broadcast" class="btn">Send Broadcast Now</button>
+
+      <main id="admin-main">
+        <!-- Live statistics -->
+        <section class="glass admin-card">
+          <div id="stats-container">Loading stats...</div>
+        </section>
+
+        <!-- Card price and house fee -->
+        <section class="glass admin-card">
+          <div class="admin-card-head">
+            <h3>Card price &amp; house fee</h3>
+            <span class="admin-hint">The fee is taken when a player buys a card, not at the end of the game.</span>
           </div>
-
-          <hr style="border: 1px solid #333333; margin: 20px 0;" />
-
-          <h4 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Automated Daily Broadcast</h4>
-          <p style="color: #888888; margin-bottom: 10px; font-size: 0.9rem;">Automatically send this message every day at a specific time (Server Time - UTC).</p>
-          
-          <div style="display: grid; gap: 10px; margin-bottom: 15px;">
-            <textarea id="auto-broadcast-msg" rows="3" placeholder="Automated message text..." style="width: 100%; padding: 10px;"></textarea>
-            <div>
-              <label style="color: #ffffff; display: block; margin-bottom: 5px;">Upload Image/Video (Max 50MB):</label>
-              <input type="file" id="auto-broadcast-file" accept="image/*,video/mp4" style="width: 100%; padding: 10px;" />
-            </div>
-            <div style="text-align: center; color: #888888;">OR use a URL directly:</div>
-            <input type="url" id="auto-broadcast-img" placeholder="Optional: Image URL" style="width: 100%; padding: 10px;" />
-            <input type="url" id="auto-broadcast-vid" placeholder="Optional: Video URL" style="width: 100%; padding: 10px;" />
-          </div>
-
-          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
-            <label style="color: #ffffff;">Time (HH:MM):</label>
-            <input type="time" id="input-auto-time" style="padding: 8px;" />
-          </div>
-        </div>
-
-        <div class="glass" style="padding: 20px; grid-column: 1 / -1;">
-          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Platform Settings</h3>
-          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Game loop, pricing and withdrawal limits. Changes apply to new games immediately.</p>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px;">
-            <label style="color: #ffffff;">Countdown timer (sec)
-              <input type="number" id="input-interval" min="10" style="width: 100%; padding: 8px;" />
+          <div class="admin-grid">
+            <label>Card price (ETB)
+              <input type="number" id="input-card-price" min="0.01" step="0.01" />
             </label>
-            <label style="color: #ffffff;">Draw interval (sec)
-              <input type="number" id="input-draw-interval" min="1" style="width: 100%; padding: 8px;" />
-            </label>
-            <label style="color: #ffffff;">Max cards per game
-              <input type="number" id="input-max-cards" min="1" max="10" style="width: 100%; padding: 8px;" />
-            </label>
-            <label style="color: #ffffff;">Card price (ETB)
-              <input type="number" id="input-card-price" min="0.01" step="0.01" style="width: 100%; padding: 8px;" />
-            </label>
-            <label style="color: #ffffff;">Platform fee mode
-              <select id="input-platform-fee-mode" style="width: 100%; padding: 8px;">
-                <option value="PERCENT">Percentage of the pot</option>
-                <option value="FLAT">Flat amount per card</option>
+            <label>Fee mode
+              <select id="input-platform-fee-mode">
+                <option value="FLAT">Flat ETB for each card</option>
+                <option value="PERCENT">Percent of the card price</option>
               </select>
             </label>
-            <label style="color: #ffffff;">Platform fee (%)
-              <input type="number" id="input-platform-fee" min="0" max="100" step="0.1" style="width: 100%; padding: 8px;" />
+            <label>Flat fee per card (ETB)
+              <input type="number" id="input-platform-fee-flat" min="0" step="0.01" />
             </label>
-            <label style="color: #ffffff;">Flat fee per card (ETB)
-              <input type="number" id="input-platform-fee-flat" min="0" step="0.01" style="width: 100%; padding: 8px;" />
-            </label>
-            <label style="color: #ffffff;">Withdrawal fee (ETB)
-              <input type="number" id="input-withdrawal-fee" min="0" step="0.01" style="width: 100%; padding: 8px;" />
-            </label>
-            <label style="color: #ffffff;">Min withdrawal (ETB)
-              <input type="number" id="input-min-withdrawal" min="0" step="0.01" style="width: 100%; padding: 8px;" />
-            </label>
-            <label style="color: #ffffff;">Min finished games
-              <input type="number" id="input-min-games" min="0" style="width: 100%; padding: 8px;" />
-            </label>
-            <label style="color: #ffffff;">Welcome bonus (ETB)
-              <input type="number" id="input-welcome-bonus" min="0" step="0.01" style="width: 100%; padding: 8px;" />
+            <label>Fee percent (%)
+              <input type="number" id="input-platform-fee" min="0" max="100" step="0.1" />
             </label>
           </div>
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 12px;">
-            <label style="color: #ffffff;">Minimum players to start
-              <input type="number" id="input-min-players" min="1" max="10" style="width: 100%; padding: 8px;" />
+          <div id="fee-preview" class="fee-preview">Loading the fee rule...</div>
+          <button id="btn-save-fee" class="btn" style="margin-top: 15px;">Save Card &amp; Fee</button>
+        </section>
+
+        <!-- Game loop -->
+        <section class="glass admin-card">
+          <div class="admin-card-head">
+            <h3>Game loop</h3>
+            <span class="admin-hint">Applies to the next round.</span>
+          </div>
+          <div class="admin-grid">
+            <label>Countdown timer (sec)
+              <input type="number" id="input-interval" min="10" />
             </label>
-            <label style="color: #ffffff;">Withdrawal fee mode
-              <select id="input-withdrawal-fee-mode" style="width: 100%; padding: 8px;">
+            <label>Draw interval (sec)
+              <input type="number" id="input-draw-interval" min="1" />
+            </label>
+            <label>Max cards per game
+              <input type="number" id="input-max-cards" min="1" max="10" />
+            </label>
+            <label>Minimum players to start
+              <input type="number" id="input-min-players" min="1" max="10" />
+            </label>
+          </div>
+          <div class="admin-actions">
+            <button id="btn-save-settings" class="btn">Save Game Loop</button>
+            <button id="btn-force-start" class="btn btn-outline">Force Start Next Game</button>
+          </div>
+        </section>
+
+        <!-- Withdrawals -->
+        <section class="glass admin-card">
+          <div class="admin-card-head">
+            <h3>Withdrawals</h3>
+            <span class="admin-hint">The player pays this fee when they request money.</span>
+          </div>
+          <div class="admin-grid">
+            <label>Fee mode
+              <select id="input-withdrawal-fee-mode">
                 <option value="PERCENT">Percentage</option>
                 <option value="FLAT">Flat amount</option>
               </select>
             </label>
-            <label style="color: #ffffff;">Withdrawal fee (%)
-              <input type="number" id="input-withdrawal-fee-pct" min="0" max="50" step="0.1" style="width: 100%; padding: 8px;" />
+            <label>Flat fee (ETB)
+              <input type="number" id="input-withdrawal-fee" min="0" step="0.01" />
             </label>
-            <label style="color: #ffffff;">Fee min (ETB)
-              <input type="number" id="input-withdrawal-fee-min" min="0" step="0.01" style="width: 100%; padding: 8px;" />
+            <label>Fee percent (%)
+              <input type="number" id="input-withdrawal-fee-pct" min="0" max="50" step="0.1" />
             </label>
-            <label style="color: #ffffff;">Fee max (ETB)
-              <input type="number" id="input-withdrawal-fee-max" min="0" step="0.01" style="width: 100%; padding: 8px;" />
+            <label>Fee min (ETB)
+              <input type="number" id="input-withdrawal-fee-min" min="0" step="0.01" />
+            </label>
+            <label>Fee max (ETB, 0 = no cap)
+              <input type="number" id="input-withdrawal-fee-max" min="0" step="0.01" />
+            </label>
+            <label>Min withdrawal (ETB)
+              <input type="number" id="input-min-withdrawal" min="0" step="0.01" />
+            </label>
+            <label>Min finished games
+              <input type="number" id="input-min-games" min="0" />
             </label>
           </div>
-          <button id="btn-save-settings" class="btn" style="margin-top: 15px;">Save Settings</button>
-        </div>
+        </section>
 
-        <div class="glass" style="padding: 20px; grid-column: 1 / -1;">
-          <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Money limits, bonuses &amp; social features</h3>
-          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Deposit caps, bonus rollover, referrals and the daily streak. All values apply immediately.</p>
+        <!-- Money limits, bonuses and social features -->
+        <section class="glass admin-card">
+          <div class="admin-card-head">
+            <h3>Money limits, bonuses &amp; social features</h3>
+            <span class="admin-hint">All values apply immediately.</span>
+          </div>
 
           <h4 class="admin-group-title">Deposit limits</h4>
           <div class="admin-grid">
@@ -155,8 +136,9 @@
             <label>Daily deposit limit (ETB, 0 = none)<input type="number" id="input-deposit-daily" min="0" step="0.01" /></label>
           </div>
 
-          <h4 class="admin-group-title">Bonus &amp; play-through</h4>
+          <h4 class="admin-group-title">Welcome bonus &amp; play-through</h4>
           <div class="admin-grid">
+            <label>Welcome bonus (ETB)<input type="number" id="input-welcome-bonus" min="0" step="0.01" /></label>
             <label>Wager multiplier (×)<input type="number" id="input-wager-multiplier" min="0" max="50" step="0.1" /></label>
             <label>Bonus win cap (ETB)<input type="number" id="input-bonus-cap" min="0" step="0.01" /></label>
             <label class="admin-check"><input type="checkbox" id="input-bonus-cap-enabled" /> Enable bonus win cap</label>
@@ -179,24 +161,72 @@
           </div>
 
           <button id="btn-save-economy" class="btn" style="margin-top: 15px;">Save Economy Settings</button>
-        </div>
+        </section>
 
-        <div class="glass" style="grid-column: 1 / -1; padding: 20px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-            <h3 style="margin: 0; font-weight: 400; letter-spacing: 1px;">Referrals</h3>
-            <button id="btn-refresh-referrals" class="btn" style="width: auto; padding: 8px 16px;">Refresh</button>
+        <!-- Advertisements -->
+        <section class="glass admin-card">
+          <div class="admin-card-head">
+            <h3>Telegram advertisements</h3>
+            <span class="admin-hint">The button under the message opens the game.</span>
           </div>
-          <p id="referral-rules" style="color: #888888; margin-bottom: 12px; font-size: 0.85rem;">Loading referral rules...</p>
+
+          <h4 class="admin-group-title">Send now</h4>
+          <div class="admin-grid">
+            <label style="grid-column: 1 / -1;">Message
+              <textarea id="broadcast-msg" rows="4" placeholder="Enter advertisement text here..."></textarea>
+            </label>
+            <label>Start button text (empty = no button)
+              <input type="text" id="broadcast-button" maxlength="64" placeholder="e.g. ▶ Play Now" onfocus="this.select()" />
+            </label>
+            <label>Upload image/video (max 50MB)
+              <input type="file" id="broadcast-file" accept="image/*,video/mp4" />
+            </label>
+            <label>Image URL
+              <input type="url" id="broadcast-img" placeholder="https://.../image.jpg" />
+            </label>
+            <label>Video URL
+              <input type="url" id="broadcast-vid" placeholder="https://.../video.mp4" />
+            </label>
+          </div>
+          <button id="btn-broadcast" class="btn" style="margin-top: 15px;">Send Broadcast Now</button>
+
+          <h4 class="admin-group-title">Automated daily message (UTC)</h4>
+          <div class="admin-grid">
+            <label style="grid-column: 1 / -1;">Message
+              <textarea id="auto-broadcast-msg" rows="3" placeholder="Automated message text..."></textarea>
+            </label>
+            <label>Upload image/video (max 50MB)
+              <input type="file" id="auto-broadcast-file" accept="image/*,video/mp4" />
+            </label>
+            <label>Image URL
+              <input type="url" id="auto-broadcast-img" placeholder="https://.../image.jpg" />
+            </label>
+            <label>Video URL
+              <input type="url" id="auto-broadcast-vid" placeholder="https://.../video.mp4" />
+            </label>
+            <label>Time (HH:MM)
+              <input type="time" id="input-auto-time" />
+            </label>
+          </div>
+        </section>
+
+        <!-- Referrals table -->
+        <section class="glass admin-card">
+          <div class="admin-table-head">
+            <h3>Referrals</h3>
+            <button id="btn-refresh-referrals" class="btn btn-small">Refresh</button>
+          </div>
+          <p id="referral-rules" class="admin-hint">Loading referral rules...</p>
           <div style="overflow-x: auto;">
-            <table style="width: 100%; border-collapse: collapse; text-align: left; color: #f5f5f5;">
+            <table class="admin-table">
               <thead>
-                <tr style="border-bottom: 1px solid #333333; color: #888888;">
-                  <th style="padding: 10px;">Friend</th>
-                  <th style="padding: 10px;">Invited by</th>
-                  <th style="padding: 10px;">Joined</th>
-                  <th style="padding: 10px;">Friend deposits</th>
-                  <th style="padding: 10px;">Reward paid</th>
-                  <th style="padding: 10px;">Status</th>
+                <tr>
+                  <th>Friend</th>
+                  <th>Invited by</th>
+                  <th>Joined</th>
+                  <th>Friend deposits</th>
+                  <th>Reward paid</th>
+                  <th>Status</th>
                 </tr>
               </thead>
               <tbody id="referrals-table-body">
@@ -204,37 +234,42 @@
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
 
-        <div class="glass" style="grid-column: 1 / -1; padding: 20px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-            <h3 style="margin: 0; font-weight: 400; letter-spacing: 1px;">Pending Withdrawals</h3>
-            <button id="btn-refresh-payouts" class="btn" style="width: auto; padding: 8px 16px;">Refresh</button>
+        <!-- Pending withdrawals -->
+        <section class="glass admin-card">
+          <div class="admin-table-head">
+            <h3>Pending withdrawals</h3>
+            <button id="btn-refresh-payouts" class="btn btn-small">Refresh</button>
           </div>
           <div id="payouts-list" class="payout-list">
             <div class="payout-empty">Loading payouts...</div>
           </div>
-        </div>
+        </section>
 
-        <div class="glass" style="grid-column: 1 / -1; padding: 20px;">
-          <h3 style="margin-bottom: 15px; font-weight: 400; letter-spacing: 1px;">Recent Game History</h3>
+        <!-- Game history -->
+        <section class="glass admin-card">
+          <div class="admin-card-head">
+            <h3>Recent game history</h3>
+          </div>
           <div style="overflow-x: auto;">
-            <table style="width: 100%; border-collapse: collapse; text-align: left; color: #f5f5f5;">
+            <table class="admin-table">
               <thead>
-                <tr style="border-bottom: 1px solid #333333; color: #888888;">
-                  <th style="padding: 10px;">Game ID</th>
-                  <th style="padding: 10px;">Ended At</th>
-                  <th style="padding: 10px;">Winning #</th>
-                  <th style="padding: 10px;">Prize Pool</th>
-                  <th style="padding: 10px;">Winners</th>
+                <tr>
+                  <th>Game</th>
+                  <th>Ended at</th>
+                  <th>Winning #</th>
+                  <th>Prize pool</th>
+                  <th>Fee</th>
+                  <th>Winners</th>
                 </tr>
               </thead>
               <tbody id="history-table-body">
-                <tr><td colspan="5" style="padding: 10px; text-align: center; color: #888;">Loading history...</td></tr>
+                <tr><td colspan="6" style="padding: 10px; text-align: center; color: #888;">Loading history...</td></tr>
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       </main>
     </div>
     <div id="toast-container"></div>

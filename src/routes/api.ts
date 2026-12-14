@@ -3,7 +3,7 @@ import express from 'express';
 import { Prisma } from '@prisma/client';
 import axios from 'axios';
 import { prisma } from '../db';
-import { generateCardGridFor, checkBingo, splitNetPrize } from '../gameEngine';
+import { generateCardGridFor, checkBingo, splitNetPrize, calculatePlatformFee } from '../gameEngine';
 import { bot, io } from '../server';
 import {
   getSettings,
@@ -618,11 +618,19 @@ router.post('/game/buy-card', async (req, res) => {
     }
 
     const settings = await getSettings();
-    const cardPrice = settings?.cardPrice ?? 10;
+    const cardPrice = Number(settings?.cardPrice ?? 10);
     const maxCards = settings?.maxCardsPerGame ?? 5;
-    // The full card price goes to the round pot. The house fee is taken from
-    // the pot when the round ends (percent or flat per card).
-    const potContribution = Math.max(0, Math.round(cardPrice * 100) / 100);
+    // The house fee is taken from every card at the moment it is bought, not
+    // at the end of the round. FLAT = ETB for each card. PERCENT = a share of
+    // the card price. Only the rest goes to the prize pot.
+    const cardFee = calculatePlatformFee({
+      pool: cardPrice,
+      mode: settings?.platformFeeMode,
+      percent: settings?.platformFeePct,
+      flatPerCard: settings?.platformFeeFlat,
+      cardCount: 1
+    });
+    const potContribution = Math.max(0, Math.round((cardPrice - cardFee) * 100) / 100);
 
     const result = await withDbRetry(() => runLocked(async (tx) => {
       const game = await tx.game.findFirst({
@@ -728,6 +736,7 @@ router.post('/game/buy-card', async (req, res) => {
           depositStake,
           winningStake,
           wagerApplied,
+          feeAmount: cardFee,
           gridData: generateCardGridFor(game.id, cardNumber)
         }
       });
@@ -736,6 +745,7 @@ router.post('/game/buy-card', async (req, res) => {
         where: { id: game.id },
         data: {
           prizePool: { increment: potContribution },
+          platformFee: { increment: cardFee },
           ...(existingUserCards === 0 ? { playerCount: { increment: 1 } } : {})
         }
       });
@@ -797,7 +807,8 @@ router.post('/game/cancel-cards', async (req, res) => {
           bonusStake: true,
           depositStake: true,
           winningStake: true,
-          wagerApplied: true
+          wagerApplied: true,
+          feeAmount: true
         }
       });
       if (cards.length === 0) throw new ApiError(400, 'You have no cards in this round.');
@@ -809,16 +820,21 @@ router.post('/game/cancel-cards', async (req, res) => {
       let winningRefund = 0;
       let potRefund = 0;
       let wagerRestore = 0;
+      let feeRefund = 0;
       for (const card of cards) {
         const bonus = Math.max(0, Number(card.bonusStake || 0));
         const deposit = Math.max(0, Number(card.depositStake || 0));
         const winning = Math.max(0, Number(card.winningStake || 0));
+        const fee = Math.max(0, Number(card.feeAmount || 0));
         bonusRefund += bonus;
         depositRefund += deposit;
         winningRefund += winning;
         wagerRestore += Math.max(0, Number(card.wagerApplied || 0));
-        potRefund += Math.max(0, bonus + deposit + winning);
+        feeRefund += fee;
+        // Only the pot part of the price leaves the prize pool.
+        potRefund += Math.max(0, bonus + deposit + winning - fee);
       }
+      feeRefund = Math.round(feeRefund * 100) / 100;
       bonusRefund = Math.round(bonusRefund * 100) / 100;
       depositRefund = Math.round(depositRefund * 100) / 100;
       winningRefund = Math.round(winningRefund * 100) / 100;
@@ -842,6 +858,7 @@ router.post('/game/cancel-cards', async (req, res) => {
         where: { id: game.id },
         data: {
           prizePool: { decrement: Math.min(game.prizePool, potRefund) },
+          platformFee: { decrement: Math.min(game.platformFee, feeRefund) },
           playerCount: game.playerCount > 0 ? { decrement: 1 } : undefined
         }
       });
@@ -1755,7 +1772,7 @@ router.get('/game/winners', async (_req, res) => {
       const payouts =
         stored.length === ids.length
           ? stored.map((value) => Number(value || 0))
-          : splitNetPrize(game.prizePool, game.platformFee, ids.length);
+          : splitNetPrize(game.prizePool, 0, ids.length);
       return ids.map((id, index) => {
         const user = userById.get(id);
         return {

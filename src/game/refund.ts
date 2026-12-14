@@ -67,9 +67,10 @@ export async function refundWaitingGame(gameId: string) {
       });
     }
 
+    // Every card is refunded, so the round keeps no pot and no house fee.
     await tx.game.update({
       where: { id: gameId },
-      data: { prizePool: 0, playerCount: 0 }
+      data: { prizePool: 0, platformFee: 0, playerCount: 0 }
     });
 
     return { users: byUser.size, total: round2(total) };

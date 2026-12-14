@@ -90,6 +90,24 @@ const attemptLogin = async (password) => {
   }
 };
 
+// Show the money rule in one line, so the admin sees the result before saving.
+const updateFeePreview = () => {
+  const box = document.getElementById('fee-preview');
+  if (!box) return;
+  const price = Number(document.getElementById('input-card-price')?.value || 0);
+  const mode = document.getElementById('input-platform-fee-mode')?.value || 'FLAT';
+  const flat = Number(document.getElementById('input-platform-fee-flat')?.value || 0);
+  const pct = Number(document.getElementById('input-platform-fee')?.value || 0);
+  const rawFee = mode === 'FLAT' ? flat : (price * pct) / 100;
+  const fee = Math.min(price, Math.max(0, Math.round(rawFee * 100) / 100));
+  const pot = Math.round((price - fee) * 100) / 100;
+  box.textContent =
+    `Player pays ${price.toFixed(2)} ETB for a card. ` +
+    `House keeps ${fee.toFixed(2)} ETB. ` +
+    `${pot.toFixed(2)} ETB goes to the prize pool. ` +
+    `Two cards make a ${(pot * 2).toFixed(2)} ETB prize.`;
+};
+
 const collectSettings = () => {
   const get = (id) => document.getElementById(id)?.value;
   const checked = (id) => Boolean(document.getElementById(id)?.checked);
@@ -253,6 +271,19 @@ const bindControls = () => {
   document.getElementById('btn-save-settings')?.addEventListener('click', (event) =>
     saveSettings(event.currentTarget)
   );
+  document.getElementById('btn-save-fee')?.addEventListener('click', (event) =>
+    saveSettings(event.currentTarget)
+  );
+
+  for (const id of [
+    'input-card-price',
+    'input-platform-fee-mode',
+    'input-platform-fee-flat',
+    'input-platform-fee'
+  ]) {
+    document.getElementById(id)?.addEventListener('input', updateFeePreview);
+    document.getElementById(id)?.addEventListener('change', updateFeePreview);
+  }
   document.getElementById('btn-save-economy')?.addEventListener('click', (event) =>
     saveSettings(event.currentTarget)
   );
@@ -268,7 +299,7 @@ const fetchHistory = async () => {
     if (!tbody) return;
 
     if (!history || history.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" style="padding: 10px; text-align: center; color: #888;">No games played yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" style="padding: 10px; text-align: center; color: #888;">No games played yet.</td></tr>';
       return;
     }
 
@@ -278,6 +309,7 @@ const fetchHistory = async () => {
         <td style="padding: 10px;">${new Date(game.endTime).toLocaleString()}</td>
         <td style="padding: 10px; font-weight: bold; color: #fff;">${game.winningNumber ?? '-'}</td>
         <td style="padding: 10px; color: #4ade80;">${Number(game.prizePool).toFixed(2)} ETB</td>
+        <td style="padding: 10px; color: #ffcc00;">${Number(game.platformFee || 0).toFixed(2)} ETB</td>
         <td style="padding: 10px;">
           ${game.winners.map((winner) => `<span style="background: #333; padding: 2px 6px; border-radius: 4px; font-size: 0.8rem; margin-right: 4px;">@${escapeHtml(winner.username || winner.firstName || 'player')}${winner.prize != null ? ` <span style="color: #4ade80;">${Number(winner.prize).toFixed(2)} ETB</span>` : ''}</span>`).join('') || '-'}
         </td>
@@ -581,6 +613,7 @@ const renderStats = (data) => {
   setValue('auto-broadcast-img', settings.autoAdvertImageUrl);
   setValue('auto-broadcast-vid', settings.autoAdvertVideoUrl);
   setValue('input-auto-time', settings.autoAdvertTime);
+  updateFeePreview();
 };
 
 init();

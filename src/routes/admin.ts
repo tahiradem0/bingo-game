@@ -347,7 +347,7 @@ router.get('/history', async (_req, res) => {
       const payouts =
         stored.length === winnerIds.length
           ? stored.map((value) => Number(value || 0))
-          : splitNetPrize(game.prizePool, game.platformFee, winnerIds.length);
+          : splitNetPrize(game.prizePool, 0, winnerIds.length);
       return {
         id: game.id,
         endTime: game.endTime,
