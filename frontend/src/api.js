@@ -163,11 +163,6 @@ export const getWinners = async () => {
   return data;
 };
 
-export const getJackpot = async () => {
-  const { data } = await api.get('/game/jackpot');
-  return data;
-};
-
 export const getStreak = async () => {
   const { data } = await api.get('/user/streak');
   return data;
@@ -220,6 +215,11 @@ export const adminLogout = () => {
 
 export const getAdminStats = async () => {
   const { data } = await api.get('/admin/stats');
+  return data;
+};
+
+export const getAdminReferrals = async () => {
+  const { data } = await api.get('/admin/referrals');
   return data;
 };
 

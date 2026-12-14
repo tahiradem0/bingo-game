@@ -6,7 +6,7 @@ import { io, bot } from '../server';
 import { config } from '../config';
 import { invalidateSettingsCache } from '../game/engine';
 import { promoKeyboard } from '../bot/promo';
-import { splitPrizePool } from '../gameEngine';
+import { splitNetPrize } from '../gameEngine';
 
 const router = Router();
 const upload = multer({
@@ -115,27 +115,32 @@ router.use(async (req: any, res, next) => {
   next();
 });
 
+const round2 = (value: number) => Math.round(Number(value || 0) * 100) / 100;
+
 router.get('/stats', async (_req, res) => {
   try {
     const [
       totalUsers,
       totalGames,
+      totalDepositCount,
       deposits,
       withdrawals,
       pendingWithdrawals,
       pendingPayouts,
-      platformFees,
-      jackpots,
+      rake,
       bonuses,
+      referralPaid,
       wagers,
       welcomeBalances,
       depositBalances,
       winningBalances,
-      liveGames,
+      liveCards,
+      totalReferrals,
       settings
     ] = await Promise.all([
       prisma.user.count(),
-      prisma.game.count(),
+      prisma.game.count({ where: { status: 'FINISHED' } }),
+      prisma.transaction.count({ where: { type: 'DEPOSIT', status: 'COMPLETED' } }),
       prisma.transaction.aggregate({
         where: { type: 'DEPOSIT', status: 'COMPLETED' },
         _sum: { amount: true }
@@ -149,65 +154,172 @@ router.get('/stats', async (_req, res) => {
         where: { type: 'WITHDRAW', status: 'PENDING' },
         _sum: { amount: true }
       }),
+      // Rake = the house fee saved on every finished round.
       prisma.game.aggregate({ _sum: { platformFee: true } }),
-      prisma.game.aggregate({ _sum: { jackpotWon: true } }),
+      // Bonuses the platform paid: welcome/streak bonuses.
       prisma.transaction.aggregate({
-        where: { type: { in: ['BONUS', 'REFERRAL'] }, status: 'COMPLETED' },
+        where: { type: 'BONUS', status: 'COMPLETED' },
         _sum: { amount: true }
       }),
+      // Referral money the platform paid.
       prisma.transaction.aggregate({
-        where: { type: 'BUY_CARD', status: 'COMPLETED' },
+        where: { type: 'REFERRAL', status: 'COMPLETED' },
         _sum: { amount: true }
       }),
+      // Net money played: card purchases minus refunds.
+      prisma.user.aggregate({ _sum: { totalWagered: true } }),
       prisma.user.aggregate({ _sum: { welcomeBonus: true } }),
       prisma.user.aggregate({ _sum: { depositBalance: true } }),
       prisma.user.aggregate({ _sum: { winningBalance: true } }),
-      prisma.game.findMany({
-        where: { status: { in: ['WAITING', 'ACTIVE'] } },
-        select: { playerCount: true }
+      prisma.card.findMany({
+        where: { game: { status: { in: ['WAITING', 'ACTIVE'] } } },
+        select: { userId: true },
+        distinct: ['userId']
       }),
+      prisma.user.count({ where: { referredById: { not: null } } }),
       prisma.settings.findUnique({ where: { id: 'singleton' } })
     ]);
 
-    const totalDeposits = deposits._sum.amount ?? 0;
-    const totalWithdrawn = withdrawals._sum.amount ?? 0;
-    const platformRevenue = Math.round((platformFees._sum.platformFee ?? 0) * 100) / 100;
-    const jackpotPaid = Math.round((jackpots._sum.jackpotWon ?? 0) * 100) / 100;
-    const bonusesGiven = Math.round((bonuses._sum.amount ?? 0) * 100) / 100;
-    const totalWagers = Math.round((wagers._sum.amount ?? 0) * 100) / 100;
-    const liability =
-      Math.round(
-        ((welcomeBalances._sum.welcomeBonus ?? 0) +
-          (depositBalances._sum.depositBalance ?? 0) +
-          (winningBalances._sum.winningBalance ?? 0)) *
-          100
-      ) / 100;
-    const livePlayers = liveGames.reduce((sum, game) => sum + (game.playerCount || 0), 0);
+    const totalDeposits = round2(deposits._sum.amount ?? 0);
+    const totalWithdrawn = round2(withdrawals._sum.amount ?? 0);
+    const rakeRevenue = round2(rake._sum.platformFee ?? 0);
+    const bonusesGiven = round2(bonuses._sum.amount ?? 0);
+    const referralCommissions = round2(referralPaid._sum.amount ?? 0);
+    const promoSpend = round2(bonusesGiven + referralCommissions);
+    const totalWagers = round2(wagers._sum.totalWagered ?? 0);
+    const liability = round2(
+      (welcomeBalances._sum.welcomeBonus ?? 0) +
+        (depositBalances._sum.depositBalance ?? 0) +
+        (winningBalances._sum.winningBalance ?? 0)
+    );
 
     res.json({
       totalUsers,
       totalGames,
-      totalRevenue: platformRevenue,
-      totalDeposits: Math.round(totalDeposits * 100) / 100,
-      totalWithdrawn: Math.round(totalWithdrawn * 100) / 100,
-      platformRevenue,
-      jackpotPaid,
-      jackpotBalance: Math.max(
-        0,
-        Number(settings?.jackpotBalance || 0),
-        Number(settings?.jackpotSeed || 0)
-      ),
+      rakeRevenue,
+      totalRevenue: round2(rakeRevenue - promoSpend),
       bonusesGiven,
+      referralCommissions,
+      promoSpend,
+      totalDeposits,
+      totalDepositCount,
+      totalWithdrawn,
       totalWagers,
       liability,
-      livePlayers,
+      livePlayers: liveCards.length,
+      totalReferrals,
       pendingWithdrawals,
-      pendingPayoutAmount: Math.round((pendingPayouts._sum.amount ?? 0) * 100) / 100,
+      pendingPayoutAmount: round2(pendingPayouts._sum.amount ?? 0),
       settings: settings || {}
     });
   } catch (error) {
     console.error('Stats error:', error);
     res.status(500).json({ error: 'Failed to fetch stats' });
+  }
+});
+
+// Who invited whom, and what the invitation paid.
+router.get('/referrals', async (_req, res) => {
+  try {
+    const invited = await prisma.user.findMany({
+      where: { referredById: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: {
+        id: true,
+        username: true,
+        firstName: true,
+        telegramId: true,
+        createdAt: true,
+        referredById: true,
+        referralRewardedAt: true
+      }
+    });
+
+    const referrerIds = Array.from(
+      new Set(invited.map((user) => user.referredById).filter(Boolean))
+    ) as string[];
+    const referrers = referrerIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: referrerIds } },
+          select: { id: true, username: true, firstName: true, telegramId: true, referralEarnings: true }
+        })
+      : [];
+    const referrerById = new Map(referrers.map((user) => [user.id, user]));
+
+    const [deposits, rewards, settings] = await Promise.all([
+      prisma.transaction.groupBy({
+        by: ['userId'],
+        where: {
+          type: 'DEPOSIT',
+          status: 'COMPLETED',
+          userId: { in: invited.map((user) => user.id) }
+        },
+        _sum: { amount: true }
+      }),
+      prisma.transaction.findMany({
+        where: { type: 'REFERRAL', status: 'COMPLETED' },
+        select: { amount: true, metadata: true }
+      }),
+      prisma.settings.findUnique({ where: { id: 'singleton' } })
+    ]);
+
+    const depositByUser = new Map(
+      deposits.map((row) => [row.userId, round2(row._sum.amount ?? 0)])
+    );
+
+    // Each REFERRAL transaction carries the id of the friend who earned it.
+    const rewardByFriend = new Map<string, number>();
+    for (const reward of rewards) {
+      const metadata = (reward.metadata || {}) as { referredUserId?: string };
+      if (!metadata.referredUserId) continue;
+      rewardByFriend.set(
+        metadata.referredUserId,
+        round2((rewardByFriend.get(metadata.referredUserId) || 0) + reward.amount)
+      );
+    }
+
+    const minDeposit = round2(settings?.referralMinDeposit ?? 0);
+
+    res.json({
+      rules: {
+        bonus: round2(settings?.referralBonus ?? 0),
+        minDeposit,
+        commissionPct: round2(settings?.referralCommissionPct ?? 0),
+        maxPerUser: round2(settings?.referralMaxPerUser ?? 0)
+      },
+      referrals: invited.map((user) => {
+        const referrer = user.referredById ? referrerById.get(user.referredById) : null;
+        const depositTotal = depositByUser.get(user.id) ?? 0;
+        const reward = rewardByFriend.get(user.id) ?? 0;
+        const status = user.referralRewardedAt
+          ? 'Paid'
+          : depositTotal <= 0
+            ? 'No deposit yet'
+            : depositTotal < minDeposit
+              ? 'Below min deposit'
+              : 'Due';
+        return {
+          id: user.id,
+          name: user.username ? `@${user.username}` : user.firstName || user.telegramId,
+          telegramId: user.telegramId,
+          joinedAt: user.createdAt,
+          referrerName: referrer
+            ? referrer.username
+              ? `@${referrer.username}`
+              : referrer.firstName || referrer.telegramId
+            : '-',
+          referrerTelegramId: referrer?.telegramId || null,
+          referrerEarnings: round2(referrer?.referralEarnings ?? 0),
+          depositTotal,
+          reward,
+          status
+        };
+      })
+    });
+  } catch (error) {
+    console.error('Referrals fetch error:', error);
+    res.status(500).json({ error: 'Failed to fetch referrals' });
   }
 });
 
@@ -227,17 +339,20 @@ router.get('/history', async (_req, res) => {
         })
       : [];
     const winnerById = new Map(winners.map((winner) => [winner.id, winner]));
-    const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
-    const feePct = settings?.platformFeePct ?? 10;
 
     const history = games.map((game) => {
       const drawnNumbers = game.drawnNumbers || [];
       const winnerIds = game.winnerIds || [];
-      const payouts = splitPrizePool(game.prizePool, feePct, winnerIds.length);
+      const stored = game.winnerPrizes || [];
+      const payouts =
+        stored.length === winnerIds.length
+          ? stored.map((value) => Number(value || 0))
+          : splitNetPrize(game.prizePool, game.platformFee, winnerIds.length);
       return {
         id: game.id,
         endTime: game.endTime,
         prizePool: game.prizePool,
+        platformFee: game.platformFee,
         drawnCount: drawnNumbers.length,
         winningNumber: drawnNumbers.length > 0 ? drawnNumbers[drawnNumbers.length - 1] : null,
         winners: winnerIds
@@ -262,6 +377,7 @@ const numericSettings = [
   'maxCardsPerGame',
   'minPlayersToStart',
   'platformFeePct',
+  'platformFeeFlat',
   'withdrawalFee',
   'withdrawalFeePct',
   'withdrawalFeeMin',
@@ -275,9 +391,6 @@ const numericSettings = [
   'depositDailyLimit',
   'wagerMultiplier',
   'bonusWinCap',
-  'jackpotPct',
-  'jackpotSeed',
-  'jackpotMaxCalls',
   'referralBonus',
   'referralMinDeposit',
   'referralCommissionPct',
@@ -289,13 +402,11 @@ const integerSettings = [
   'drawIntervalSec',
   'maxCardsPerGame',
   'minPlayersToStart',
-  'minGamesPlayed',
-  'jackpotMaxCalls'
+  'minGamesPlayed'
 ];
 
 const booleanSettings = [
   'bonusWinCapEnabled',
-  'jackpotEnabled',
   'streakEnabled',
   'tickerEnabled',
   'liveCountEnabled'
@@ -364,15 +475,6 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
     if (updateData.cardPrice !== undefined && updateData.cardPrice <= 0) {
       return res.status(400).json({ error: 'cardPrice must be greater than 0.' });
     }
-    if (updateData.jackpotPct !== undefined && updateData.jackpotPct > 50) {
-      return res.status(400).json({ error: 'jackpotPct cannot exceed 50.' });
-    }
-    if (
-      updateData.jackpotMaxCalls !== undefined &&
-      (updateData.jackpotMaxCalls < 1 || updateData.jackpotMaxCalls > 75)
-    ) {
-      return res.status(400).json({ error: 'jackpotMaxCalls must be between 1 and 75.' });
-    }
     if (updateData.depositDailyLimit !== undefined && updateData.depositDailyLimit > 0 && updateData.depositDailyLimit < 10) {
       return res.status(400).json({ error: 'depositDailyLimit must be 0 (unlimited) or at least 10.' });
     }
@@ -383,7 +485,26 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
       return res.status(400).json({ error: 'wagerMultiplier must be between 0 and 50.' });
     }
 
+    if (req.body.platformFeeMode !== undefined) {
+      const mode = String(req.body.platformFeeMode).toUpperCase();
+      if (mode !== 'PERCENT' && mode !== 'FLAT') {
+        return res.status(400).json({ error: 'platformFeeMode must be PERCENT or FLAT.' });
+      }
+      updateData.platformFeeMode = mode;
+    }
+
     const currentSettings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+
+    // A flat fee per card must leave some money in the prize pot.
+    const effectiveCardPrice = Number(updateData.cardPrice ?? currentSettings?.cardPrice ?? 10);
+    const effectiveFlat = Number(updateData.platformFeeFlat ?? currentSettings?.platformFeeFlat ?? 0);
+    const effectiveFeeMode =
+      updateData.platformFeeMode ?? currentSettings?.platformFeeMode ?? 'PERCENT';
+    if (effectiveFeeMode === 'FLAT' && effectiveFlat >= effectiveCardPrice) {
+      return res.status(400).json({
+        error: 'Flat fee per card must be less than the card price.'
+      });
+    }
     const effectiveMinWithdrawal = updateData.minWithdrawal ?? currentSettings?.minWithdrawal ?? 50;
     const effectiveDepositMin = updateData.depositMin ?? currentSettings?.depositMin ?? 10;
     const effectiveDepositMax = updateData.depositMax ?? currentSettings?.depositMax ?? 100000;
@@ -391,13 +512,13 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
       return res.status(400).json({ error: 'depositMax must be greater than depositMin.' });
     }
 
-    const effectiveFeeMode =
+    const effectiveWithdrawalFeeMode =
       updateData.withdrawalFeeMode ?? currentSettings?.withdrawalFeeMode ?? 'PERCENT';
 
     // The minimum withdrawal must still leave a positive net payout after the
     // fee charged on that minimum amount (not after the global fee cap).
     let feeAtMinimum: number;
-    if (effectiveFeeMode === 'FLAT') {
+    if (effectiveWithdrawalFeeMode === 'FLAT') {
       feeAtMinimum = Number(updateData.withdrawalFee ?? currentSettings?.withdrawalFee ?? 20);
     } else {
       const pct = Number(updateData.withdrawalFeePct ?? currentSettings?.withdrawalFeePct ?? 2);

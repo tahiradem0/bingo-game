@@ -96,8 +96,17 @@
             <label style="color: #ffffff;">Card price (ETB)
               <input type="number" id="input-card-price" min="0.01" step="0.01" style="width: 100%; padding: 8px;" />
             </label>
+            <label style="color: #ffffff;">Platform fee mode
+              <select id="input-platform-fee-mode" style="width: 100%; padding: 8px;">
+                <option value="PERCENT">Percentage of the pot</option>
+                <option value="FLAT">Flat amount per card</option>
+              </select>
+            </label>
             <label style="color: #ffffff;">Platform fee (%)
               <input type="number" id="input-platform-fee" min="0" max="100" step="0.1" style="width: 100%; padding: 8px;" />
+            </label>
+            <label style="color: #ffffff;">Flat fee per card (ETB)
+              <input type="number" id="input-platform-fee-flat" min="0" step="0.01" style="width: 100%; padding: 8px;" />
             </label>
             <label style="color: #ffffff;">Withdrawal fee (ETB)
               <input type="number" id="input-withdrawal-fee" min="0" step="0.01" style="width: 100%; padding: 8px;" />
@@ -137,7 +146,7 @@
 
         <div class="glass" style="padding: 20px; grid-column: 1 / -1;">
           <h3 style="margin-bottom: 10px; font-weight: 400; letter-spacing: 1px;">Money limits, bonuses &amp; social features</h3>
-          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Deposit caps, bonus rollover, jackpot, referrals and the daily streak. All values apply immediately.</p>
+          <p style="color: #888888; margin-bottom: 15px; font-size: 0.9rem;">Deposit caps, bonus rollover, referrals and the daily streak. All values apply immediately.</p>
 
           <h4 class="admin-group-title">Deposit limits</h4>
           <div class="admin-grid">
@@ -151,14 +160,6 @@
             <label>Wager multiplier (×)<input type="number" id="input-wager-multiplier" min="0" max="50" step="0.1" /></label>
             <label>Bonus win cap (ETB)<input type="number" id="input-bonus-cap" min="0" step="0.01" /></label>
             <label class="admin-check"><input type="checkbox" id="input-bonus-cap-enabled" /> Enable bonus win cap</label>
-          </div>
-
-          <h4 class="admin-group-title">Progressive jackpot</h4>
-          <div class="admin-grid">
-            <label>Jackpot contribution (%)<input type="number" id="input-jackpot-pct" min="0" max="50" step="0.1" /></label>
-            <label>Jackpot seed (ETB)<input type="number" id="input-jackpot-seed" min="0" step="0.01" /></label>
-            <label>Max calls to win<input type="number" id="input-jackpot-max-calls" min="1" max="75" /></label>
-            <label class="admin-check"><input type="checkbox" id="input-jackpot-enabled" /> Jackpot enabled</label>
           </div>
 
           <h4 class="admin-group-title">Referrals</h4>
@@ -178,6 +179,31 @@
           </div>
 
           <button id="btn-save-economy" class="btn" style="margin-top: 15px;">Save Economy Settings</button>
+        </div>
+
+        <div class="glass" style="grid-column: 1 / -1; padding: 20px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3 style="margin: 0; font-weight: 400; letter-spacing: 1px;">Referrals</h3>
+            <button id="btn-refresh-referrals" class="btn" style="width: auto; padding: 8px 16px;">Refresh</button>
+          </div>
+          <p id="referral-rules" style="color: #888888; margin-bottom: 12px; font-size: 0.85rem;">Loading referral rules...</p>
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; text-align: left; color: #f5f5f5;">
+              <thead>
+                <tr style="border-bottom: 1px solid #333333; color: #888888;">
+                  <th style="padding: 10px;">Friend</th>
+                  <th style="padding: 10px;">Invited by</th>
+                  <th style="padding: 10px;">Joined</th>
+                  <th style="padding: 10px;">Friend deposits</th>
+                  <th style="padding: 10px;">Reward paid</th>
+                  <th style="padding: 10px;">Status</th>
+                </tr>
+              </thead>
+              <tbody id="referrals-table-body">
+                <tr><td colspan="6" style="padding: 10px; text-align: center; color: #888;">Loading referrals...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div class="glass" style="grid-column: 1 / -1; padding: 20px;">

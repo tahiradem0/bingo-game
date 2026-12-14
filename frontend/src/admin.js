@@ -2,6 +2,7 @@ import api, {
   adminLogin,
   adminLogout,
   getAdminStats,
+  getAdminReferrals,
   getAdminPayouts,
   approvePayout,
   rejectPayout,
@@ -24,7 +25,7 @@ const refreshDashboard = async () => {
   try {
     const stats = await getAdminStats();
     renderStats(stats);
-    await Promise.allSettled([fetchHistory(), fetchPayouts()]);
+    await Promise.allSettled([fetchHistory(), fetchPayouts(), fetchReferrals()]);
   } catch {
     // Keep the last good numbers on screen.
   } finally {
@@ -80,6 +81,7 @@ const attemptLogin = async (password) => {
     renderStats(stats);
     fetchHistory();
     fetchPayouts();
+    fetchReferrals();
     if (!controlsBound) bindControls();
     startLive();
   } catch (loginError) {
@@ -98,7 +100,9 @@ const collectSettings = () => {
     maxCardsPerGame: get('input-max-cards'),
     minPlayersToStart: get('input-min-players'),
     cardPrice: get('input-card-price'),
+    platformFeeMode: get('input-platform-fee-mode'),
     platformFeePct: get('input-platform-fee'),
+    platformFeeFlat: get('input-platform-fee-flat'),
     withdrawalFee: get('input-withdrawal-fee'),
     withdrawalFeeMode: get('input-withdrawal-fee-mode'),
     withdrawalFeePct: get('input-withdrawal-fee-pct'),
@@ -113,10 +117,6 @@ const collectSettings = () => {
     wagerMultiplier: get('input-wager-multiplier'),
     bonusWinCap: get('input-bonus-cap'),
     bonusWinCapEnabled: checked('input-bonus-cap-enabled') ? 'true' : 'false',
-    jackpotPct: get('input-jackpot-pct'),
-    jackpotSeed: get('input-jackpot-seed'),
-    jackpotMaxCalls: get('input-jackpot-max-calls'),
-    jackpotEnabled: checked('input-jackpot-enabled') ? 'true' : 'false',
     referralBonus: get('input-referral-bonus'),
     referralMinDeposit: get('input-referral-min-deposit'),
     referralCommissionPct: get('input-referral-commission'),
@@ -258,6 +258,7 @@ const bindControls = () => {
   );
 
   document.getElementById('btn-refresh-payouts')?.addEventListener('click', fetchPayouts);
+  document.getElementById('btn-refresh-referrals')?.addEventListener('click', fetchReferrals);
 };
 
 const fetchHistory = async () => {
@@ -369,6 +370,57 @@ const fetchPayouts = async () => {
   }
 };
 
+const fetchReferrals = async () => {
+  const tbody = document.getElementById('referrals-table-body');
+  const rulesLine = document.getElementById('referral-rules');
+
+  try {
+    const data = await getAdminReferrals();
+    const rules = data?.rules || {};
+    const money = (value) => `${Number(value || 0).toFixed(2)} ETB`;
+
+    if (rulesLine) {
+      const noReward = Number(rules.bonus || 0) <= 0 && Number(rules.commissionPct || 0) <= 0;
+      rulesLine.textContent =
+        `${money(rules.bonus)} one-time bonus when the friend deposits ` +
+        `${money(rules.minDeposit)} or more, plus ${Number(rules.commissionPct || 0)}% of each deposit. ` +
+        `Cap: ${money(rules.maxPerUser)} per user.` +
+        (noReward ? ' Set a bonus or a commission above 0, or no referral reward is paid.' : '');
+    }
+
+    if (!tbody) return;
+    const rows = data?.referrals || [];
+    if (rows.length === 0) {
+      tbody.innerHTML =
+        '<tr><td colspan="6" style="padding: 10px; text-align: center; color: #888;">No invited friends yet.</td></tr>';
+      return;
+    }
+
+    const statusColor = (status) =>
+      status === 'Paid' ? '#4ade80' : status === 'Due' ? '#ffcc00' : '#888888';
+
+    tbody.innerHTML = rows
+      .map(
+        (row) => `
+      <tr style="border-bottom: 1px solid #222;">
+        <td style="padding: 10px;">${escapeHtml(row.name)}</td>
+        <td style="padding: 10px;">${escapeHtml(row.referrerName)}</td>
+        <td style="padding: 10px;">${new Date(row.joinedAt).toLocaleDateString()}</td>
+        <td style="padding: 10px;">${money(row.depositTotal)}</td>
+        <td style="padding: 10px; color: #4ade80;">${money(row.reward)}</td>
+        <td style="padding: 10px; color: ${statusColor(row.status)};">${escapeHtml(row.status)}</td>
+      </tr>`
+      )
+      .join('');
+  } catch (error) {
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="6" style="padding: 10px; text-align: center; color: #ff6666;">${escapeHtml(
+        errorMessage(error, 'Failed to load referrals.')
+      )}</td></tr>`;
+    }
+  }
+};
+
 const init = async () => {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshDashboard();
@@ -403,6 +455,7 @@ const init = async () => {
       renderStats(stats);
       fetchHistory();
       fetchPayouts();
+      fetchReferrals();
       if (!controlsBound) bindControls();
       startLive();
     } catch {
@@ -425,16 +478,28 @@ const renderStats = (data) => {
     </div>
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-value">${data.totalUsers}</div>
+        <div class="stat-value">${data.totalUsers ?? 0}</div>
         <div class="stat-label">Total Users</div>
       </div>
       <div class="stat-card">
-        <div class="stat-value">${data.totalGames}</div>
+        <div class="stat-value">${data.totalGames ?? 0}</div>
         <div class="stat-label">Games Played</div>
       </div>
       <div class="stat-card">
-        <div class="stat-value">${money(data.platformRevenue ?? data.totalRevenue)}</div>
+        <div class="stat-value">${money(data.rakeRevenue)}</div>
         <div class="stat-label">Rake Revenue</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.bonusesGiven)}</div>
+        <div class="stat-label">Bonus Given</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.referralCommissions)}</div>
+        <div class="stat-label">Referral Paid</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${money(data.totalRevenue)}</div>
+        <div class="stat-label">Total Revenue</div>
       </div>
       <div class="stat-card">
         <div class="stat-value">${money(data.totalDeposits)}</div>
@@ -445,20 +510,12 @@ const renderStats = (data) => {
         <div class="stat-label">Total Wagered</div>
       </div>
       <div class="stat-card">
-        <div class="stat-value">${money(data.liability)}</div>
-        <div class="stat-label">Player Liability</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-value">${money(data.jackpotBalance)}</div>
-        <div class="stat-label">Jackpot Balance</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-value">${money(data.bonusesGiven)}</div>
-        <div class="stat-label">Bonuses Given</div>
-      </div>
-      <div class="stat-card">
         <div class="stat-value">${data.livePlayers ?? 0}</div>
         <div class="stat-label">Live Players</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${data.totalReferrals ?? 0}</div>
+        <div class="stat-label">Invited Friends</div>
       </div>
       <div class="stat-card">
         <div class="stat-value">${data.pendingWithdrawals ?? 0}</div>
@@ -469,8 +526,8 @@ const renderStats = (data) => {
         <div class="stat-label">Pending Amount</div>
       </div>
       <div class="stat-card">
-        <div class="stat-value">${money(data.jackpotPaid)}</div>
-        <div class="stat-label">Jackpots Paid</div>
+        <div class="stat-value">${money(data.liability)}</div>
+        <div class="stat-label">Player Liability</div>
       </div>
     </div>
   `;
@@ -495,7 +552,9 @@ const renderStats = (data) => {
   setValue('input-max-cards', settings.maxCardsPerGame);
   setValue('input-min-players', settings.minPlayersToStart);
   setValue('input-card-price', settings.cardPrice);
+  setValue('input-platform-fee-mode', settings.platformFeeMode);
   setValue('input-platform-fee', settings.platformFeePct);
+  setValue('input-platform-fee-flat', settings.platformFeeFlat);
   setValue('input-withdrawal-fee', settings.withdrawalFee);
   setValue('input-withdrawal-fee-mode', settings.withdrawalFeeMode);
   setValue('input-withdrawal-fee-pct', settings.withdrawalFeePct);
@@ -510,10 +569,6 @@ const renderStats = (data) => {
   setValue('input-wager-multiplier', settings.wagerMultiplier);
   setValue('input-bonus-cap', settings.bonusWinCap);
   setChecked('input-bonus-cap-enabled', settings.bonusWinCapEnabled);
-  setValue('input-jackpot-pct', settings.jackpotPct);
-  setValue('input-jackpot-seed', settings.jackpotSeed);
-  setValue('input-jackpot-max-calls', settings.jackpotMaxCalls);
-  setChecked('input-jackpot-enabled', settings.jackpotEnabled);
   setValue('input-referral-bonus', settings.referralBonus);
   setValue('input-referral-min-deposit', settings.referralMinDeposit);
   setValue('input-referral-commission', settings.referralCommissionPct);

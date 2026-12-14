@@ -44,9 +44,9 @@ model Game {
   prizePool        Float      @default(0.0)
   drawnNumbers     Int[]      @default([])
   winnerIds        String[]   @default([])
+  // The exact ETB prize each winner got, in the same order as winnerIds.
+  winnerPrizes     Float[]    @default([])
   platformFee      Float      @default(0.0)
-  jackpotWon       Float      @default(0.0)
-  jackpotWinnerIds String[]   @default([])
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @updatedAt
   cards            Card[]
@@ -66,7 +66,6 @@ model Card {
   bonusStake     Float    @default(0.0)
   depositStake   Float    @default(0.0)
   winningStake   Float    @default(0.0)
-  jackpotStake   Float    @default(0.0)
   wagerApplied   Float    @default(0.0)
   createdAt      DateTime @default(now())
   isDisqualified Boolean  @default(false)
@@ -102,7 +101,11 @@ model Transaction {
 
 model Settings {
   id              String   @id @default("singleton")
+  // PERCENT: take a share of each round pot. FLAT: take a fixed ETB amount
+  // for every card in the round.
+  platformFeeMode String   @default("PERCENT")
   platformFeePct  Float    @default(10.0)
+  platformFeeFlat Float    @default(1.0)
   withdrawalFee   Float    @default(20.0)
   cardPrice       Float    @default(10.0)
   welcomeBonus    Float    @default(10.0)
@@ -140,13 +143,6 @@ model Settings {
   wagerMultiplier     Float   @default(5.0)
   bonusWinCapEnabled  Boolean @default(true)
   bonusWinCap         Float   @default(50.0)
-
-  // Progressive jackpot
-  jackpotEnabled      Boolean @default(true)
-  jackpotPct          Float   @default(5.0)
-  jackpotSeed         Float   @default(1000.0)
-  jackpotBalance      Float   @default(0.0)
-  jackpotMaxCalls     Int     @default(18)
 
   // Referrals
   referralBonus       Float   @default(20.0)

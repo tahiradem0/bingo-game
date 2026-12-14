@@ -7,7 +7,6 @@ type UserRefund = {
   bonus: number;
   deposit: number;
   winning: number;
-  jackpot: number;
   wager: number;
 };
 
@@ -25,7 +24,6 @@ export async function refundWaitingGame(gameId: string) {
         bonusStake: true,
         depositStake: true,
         winningStake: true,
-        jackpotStake: true,
         wagerApplied: true
       }
     });
@@ -38,28 +36,23 @@ export async function refundWaitingGame(gameId: string) {
         bonus: 0,
         deposit: 0,
         winning: 0,
-        jackpot: 0,
         wager: 0
       };
       entry.cards += 1;
       entry.bonus += Math.max(0, Number(card.bonusStake || 0));
       entry.deposit += Math.max(0, Number(card.depositStake || 0));
       entry.winning += Math.max(0, Number(card.winningStake || 0));
-      entry.jackpot += Math.max(0, Number(card.jackpotStake || 0));
       entry.wager += Math.max(0, Number(card.wagerApplied || 0));
       byUser.set(card.userId, entry);
     }
 
     let total = 0;
-    let jackpotTotal = 0;
     for (const [userId, entry] of byUser) {
       const bonus = round2(entry.bonus);
       const deposit = round2(entry.deposit);
       const winning = round2(entry.winning);
-      const jackpot = round2(entry.jackpot);
       const wager = round2(entry.wager);
       total += bonus + deposit + winning;
-      jackpotTotal += jackpot;
 
       await tx.card.deleteMany({ where: { gameId, userId } });
       await tx.user.update({
@@ -79,17 +72,8 @@ export async function refundWaitingGame(gameId: string) {
       data: { prizePool: 0, playerCount: 0 }
     });
 
-    jackpotTotal = round2(jackpotTotal);
-    if (jackpotTotal > 0) {
-      await tx.$executeRaw`
-        UPDATE "Settings"
-        SET "jackpotBalance" = GREATEST(0, "jackpotBalance" - ${jackpotTotal})
-        WHERE "id" = 'singleton'
-      `;
-    }
-
     return { users: byUser.size, total: round2(total) };
-  });
+  }, { maxWait: 20000, timeout: 30000 });
 
   return result;
 }

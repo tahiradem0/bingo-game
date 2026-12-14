@@ -101,7 +101,7 @@ const renderWinnersTicker = () => {
     .map(
       (entry) => `
         <span class="ticker-item">
-          <span class="ticker-medal" aria-hidden="true">${entry.jackpot ? '💎' : '🏆'}</span>
+          <span class="ticker-medal" aria-hidden="true">🏆</span>
           <span class="ticker-name">${escapeHtml(entry.name)}</span>
           <span class="ticker-prize">${money(entry.prize)} ETB</span>
         </span>
@@ -675,21 +675,12 @@ socket.on('card_purchased', (data) => {
   }
 });
 
-socket.on('jackpot_updated', (data) => {
-  if (!data || typeof data.amount !== 'number') return;
-  if (cachedGame?.jackpot) cachedGame.jackpot.amount = data.amount;
-  document.querySelectorAll('#jackpot-amount').forEach((el) => {
-    el.textContent = `${money(data.amount)} ETB`;
-  });
-});
-
 socket.on('winner_ticker', (data) => {
   if (!data?.winners?.length) return;
   cachedWinners = [
     {
       name: data.winners.join(' & '),
-      prize: Number(data.prize || 0) + Number(data.jackpot || 0),
-      jackpot: Number(data.jackpot || 0) > 0,
+      prize: Number(data.prize || 0),
       endedAt: data.endedAt || new Date().toISOString()
     },
     ...cachedWinners

@@ -140,11 +140,6 @@ const init = async () => {
           </ul>
         </div>
 
-        <div class="rule-card rule-jackpot">
-          <h3>💎 ጃክፖት</h3>
-          <p>በተወሰነ የኳስ ብዛት ውስጥ ቢንጎ ካሸኈቱ ተጨማሪውን ጃክፖት ያገኛሉ። መጠኑ በየጨዋታው ያድጋል።</p>
-        </div>
-
         <div class="rule-card rule-referral">
           <h3>👥 ጓደኛ ይጋብዙ እና የዕለት ተዕለት ስትሪክ</h3>
           <ul>

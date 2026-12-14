@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { generateCardGrid, generateCardGridFor, checkBingo } = require('../dist/gameEngine.js');
+const {
+  generateCardGrid,
+  generateCardGridFor,
+  checkBingo,
+  calculatePlatformFee,
+  splitNetPrize
+} = require('../dist/gameEngine.js');
 
 const columnRanges = [
   [1, 15],
@@ -68,6 +74,49 @@ test('checkBingo rejects an incomplete card', () => {
 
   assert.equal(checkBingo(grid, [1, 16, 31, 46]), false);
   assert.equal(checkBingo(grid, [1, 2, 3, 4, 20, 61]), false);
+});
+
+test('flat fee takes the same amount from every card', () => {
+  // 10 cards of 10 ETB, flat 1 ETB per card: house 10, winner 90.
+  const fee = calculatePlatformFee({
+    pool: 100,
+    mode: 'FLAT',
+    percent: 50,
+    flatPerCard: 1,
+    cardCount: 10
+  });
+  assert.equal(fee, 10);
+  assert.deepEqual(splitNetPrize(100, fee, 1), [90]);
+});
+
+test('percent fee takes a share of the whole pot', () => {
+  // 10 cards of 10 ETB, 50%: house 50, winner 50.
+  const fee = calculatePlatformFee({
+    pool: 100,
+    mode: 'PERCENT',
+    percent: 50,
+    flatPerCard: 1,
+    cardCount: 10
+  });
+  assert.equal(fee, 50);
+  assert.deepEqual(splitNetPrize(100, fee, 1), [50]);
+});
+
+test('the fee can never be more than the pot', () => {
+  const fee = calculatePlatformFee({
+    pool: 5,
+    mode: 'FLAT',
+    flatPerCard: 10,
+    cardCount: 3
+  });
+  assert.equal(fee, 5);
+  assert.deepEqual(splitNetPrize(5, fee, 1), [0]);
+});
+
+test('a split pot adds up to the exact net prize', () => {
+  const parts = splitNetPrize(100, 10, 3);
+  assert.equal(parts.length, 3);
+  assert.equal(Math.round(parts.reduce((sum, part) => sum + part, 0) * 100) / 100, 90);
 });
 
 test('random generation still works without a seed', () => {

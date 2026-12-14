@@ -3,7 +3,7 @@ import express from 'express';
 import { Prisma } from '@prisma/client';
 import axios from 'axios';
 import { prisma } from '../db';
-import { generateCardGridFor, checkBingo } from '../gameEngine';
+import { generateCardGridFor, checkBingo, splitNetPrize } from '../gameEngine';
 import { bot, io } from '../server';
 import {
   getSettings,
@@ -114,11 +114,6 @@ const protectedRoutes = [
 ];
 router.use(protectedRoutes, verifyTelegramWebAppData);
 
-function jackpotDisplay(settings: any): number {
-  if (!settings?.jackpotEnabled) return 0;
-  return Math.max(0, Number(settings?.jackpotBalance || 0), Number(settings?.jackpotSeed || 0));
-}
-
 function publicSettings(settings: any) {
   return {
     cardPrice: settings?.cardPrice ?? 10,
@@ -133,7 +128,9 @@ function publicSettings(settings: any) {
     minWithdrawal: settings?.minWithdrawal ?? 50,
     minGamesPlayed: settings?.minGamesPlayed ?? 5,
     welcomeBonus: settings?.welcomeBonus ?? 10,
+    platformFeeMode: settings?.platformFeeMode === 'FLAT' ? 'FLAT' : 'PERCENT',
     platformFeePct: settings?.platformFeePct ?? 10,
+    platformFeeFlat: settings?.platformFeeFlat ?? 1,
     minPlayersToStart: settings?.minPlayersToStart ?? 2,
     depositMin: settings?.depositMin ?? 10,
     depositMax: settings?.depositMax ?? 10000,
@@ -141,11 +138,6 @@ function publicSettings(settings: any) {
     wagerMultiplier: settings?.wagerMultiplier ?? 5,
     bonusWinCapEnabled: Boolean(settings?.bonusWinCapEnabled),
     bonusWinCap: settings?.bonusWinCap ?? 0,
-    jackpotEnabled: Boolean(settings?.jackpotEnabled),
-    jackpotPct: settings?.jackpotPct ?? 5,
-    jackpotSeed: settings?.jackpotSeed ?? 1000,
-    jackpotBalance: jackpotDisplay(settings),
-    jackpotMaxCalls: settings?.jackpotMaxCalls ?? 18,
     referralBonus: settings?.referralBonus ?? 20,
     referralMinDeposit: settings?.referralMinDeposit ?? 50,
     referralCommissionPct: settings?.referralCommissionPct ?? 0,
@@ -291,15 +283,9 @@ export async function creditReferralForDeposit(
     credit = Math.min(credit, Math.max(0, cap - Number(referrer.referralEarnings || 0)));
   }
   credit = Math.round(credit * 100) / 100;
-  if (credit <= 0) {
-    if (rewardOneTime) {
-      await tx.user.update({
-        where: { id: referredUserId },
-        data: { referralRewardedAt: new Date() }
-      });
-    }
-    return;
-  }
+  // A capped reward is not paid, so leave the one-time bonus open for the next
+  // deposit instead of marking it as given.
+  if (credit <= 0) return;
 
   await tx.user.update({
     where: { id: referrer.id },
@@ -463,17 +449,40 @@ router.post('/user/sync', async (req, res) => {
     if (typeof firstName === 'string' && firstName) profile.firstName = firstName;
     if (typeof lastName === 'string' && lastName) profile.lastName = lastName;
 
+    const existingUser = await prisma.user.findUnique({
+      where: { telegramId: requester.telegramId },
+      select: { id: true }
+    });
+    const welcomeAmount = Math.max(0, Number(settings?.welcomeBonus ?? 10));
+
     let user = await prisma.user.upsert({
       where: { telegramId: requester.telegramId },
       update: { ...profile, lastActiveAt: new Date() },
       create: {
         telegramId: requester.telegramId,
-        welcomeBonus: settings?.welcomeBonus ?? 10,
+        welcomeBonus: welcomeAmount,
         referralCode: makeReferralCode(),
         lastActiveAt: new Date(),
         ...profile
       }
     });
+
+    // Record the welcome bonus as a real transaction, so the admin dashboard
+    // shows the true amount of bonus money the platform gave away.
+    if (!existingUser && welcomeAmount > 0) {
+      await prisma.transaction
+        .create({
+          data: {
+            userId: user.id,
+            amount: welcomeAmount,
+            type: 'BONUS',
+            status: 'COMPLETED',
+            reference: makeReference('WELCOME'),
+            metadata: { source: 'welcome' }
+          }
+        })
+        .catch(() => undefined);
+    }
 
     // Older accounts predate referral codes.
     if (!user.referralCode) {
@@ -540,11 +549,6 @@ router.get('/game/current', optionalTelegramAuth, async (req, res) => {
         takenCardNumbers: [],
         serverTime: Date.now(),
         livePlayers: io.engine.clientsCount || 0,
-        jackpot: {
-          enabled: Boolean(settings?.jackpotEnabled),
-          amount: jackpotDisplay(settings),
-          maxCalls: settings?.jackpotMaxCalls ?? 18
-        },
         settings: publicSettings(settings)
       });
     }
@@ -573,11 +577,6 @@ router.get('/game/current', optionalTelegramAuth, async (req, res) => {
       takenCardNumbers,
       serverTime: Date.now(),
       livePlayers: io.engine.clientsCount || 0,
-      jackpot: {
-        enabled: Boolean(settings?.jackpotEnabled),
-        amount: jackpotDisplay(settings),
-        maxCalls: settings?.jackpotMaxCalls ?? 18
-      },
       settings: publicSettings(settings)
     });
   } catch (error) {
@@ -621,11 +620,9 @@ router.post('/game/buy-card', async (req, res) => {
     const settings = await getSettings();
     const cardPrice = settings?.cardPrice ?? 10;
     const maxCards = settings?.maxCardsPerGame ?? 5;
-    const jackpotPct = settings?.jackpotEnabled
-      ? Math.max(0, Math.min(100, Number(settings?.jackpotPct ?? 0)))
-      : 0;
-    const jackpotContribution = Math.round(cardPrice * jackpotPct) / 100;
-    const potContribution = Math.max(0, Math.round((cardPrice - jackpotContribution) * 100) / 100);
+    // The full card price goes to the round pot. The house fee is taken from
+    // the pot when the round ends (percent or flat per card).
+    const potContribution = Math.max(0, Math.round(cardPrice * 100) / 100);
 
     const result = await withDbRetry(() => runLocked(async (tx) => {
       const game = await tx.game.findFirst({
@@ -730,7 +727,6 @@ router.post('/game/buy-card', async (req, res) => {
           bonusStake,
           depositStake,
           winningStake,
-          jackpotStake: jackpotContribution,
           wagerApplied,
           gridData: generateCardGridFor(game.id, cardNumber)
         }
@@ -743,13 +739,6 @@ router.post('/game/buy-card', async (req, res) => {
           ...(existingUserCards === 0 ? { playerCount: { increment: 1 } } : {})
         }
       });
-
-      if (jackpotContribution > 0) {
-        await tx.settings.updateMany({
-          where: { id: 'singleton' },
-          data: { jackpotBalance: { increment: jackpotContribution } }
-        });
-      }
 
       await tx.transaction.create({
         data: {
@@ -768,14 +757,6 @@ router.post('/game/buy-card', async (req, res) => {
     io.emit('prize_pool_updated', { gameId: result.game.id, prizePool: result.game.prizePool });
     if (result.isNewPlayer) {
       io.emit('player_count_updated', { gameId: result.game.id, playerCount: result.game.playerCount });
-    }
-    if (jackpotContribution > 0) {
-      invalidateSettingsCache();
-      const jackpotAmount = Math.max(
-        Number(settings?.jackpotBalance || 0) + jackpotContribution,
-        Number(settings?.jackpotSeed || 0)
-      );
-      io.emit('jackpot_updated', { amount: jackpotAmount });
     }
 
     res.json({ card: result.card, user: slimUser(result.user) });
@@ -816,7 +797,6 @@ router.post('/game/cancel-cards', async (req, res) => {
           bonusStake: true,
           depositStake: true,
           winningStake: true,
-          jackpotStake: true,
           wagerApplied: true
         }
       });
@@ -827,25 +807,21 @@ router.post('/game/cancel-cards', async (req, res) => {
       let bonusRefund = 0;
       let depositRefund = 0;
       let winningRefund = 0;
-      let jackpotRefund = 0;
       let potRefund = 0;
       let wagerRestore = 0;
       for (const card of cards) {
         const bonus = Math.max(0, Number(card.bonusStake || 0));
         const deposit = Math.max(0, Number(card.depositStake || 0));
         const winning = Math.max(0, Number(card.winningStake || 0));
-        const jackpot = Math.max(0, Number(card.jackpotStake || 0));
         bonusRefund += bonus;
         depositRefund += deposit;
         winningRefund += winning;
-        jackpotRefund += jackpot;
         wagerRestore += Math.max(0, Number(card.wagerApplied || 0));
-        potRefund += Math.max(0, bonus + deposit + winning - jackpot);
+        potRefund += Math.max(0, bonus + deposit + winning);
       }
       bonusRefund = Math.round(bonusRefund * 100) / 100;
       depositRefund = Math.round(depositRefund * 100) / 100;
       winningRefund = Math.round(winningRefund * 100) / 100;
-      jackpotRefund = Math.round(jackpotRefund * 100) / 100;
       wagerRestore = Math.round(wagerRestore * 100) / 100;
       potRefund = Math.round(potRefund * 100) / 100;
       const pricePerCard = Math.round((bonusRefund + depositRefund + winningRefund) * 100) / 100;
@@ -869,14 +845,6 @@ router.post('/game/cancel-cards', async (req, res) => {
           playerCount: game.playerCount > 0 ? { decrement: 1 } : undefined
         }
       });
-
-      if (jackpotRefund > 0) {
-        await tx.$executeRaw`
-          UPDATE "Settings"
-          SET "jackpotBalance" = GREATEST(0, "jackpotBalance" - ${jackpotRefund})
-          WHERE "id" = 'singleton'
-        `;
-      }
 
       return {
         game: updatedGame,
@@ -1765,8 +1733,9 @@ router.get('/game/winners', async (_req, res) => {
       select: {
         id: true,
         prizePool: true,
+        platformFee: true,
         winnerIds: true,
-        jackpotWon: true,
+        winnerPrizes: true,
         endTime: true
       }
     });
@@ -1779,19 +1748,20 @@ router.get('/game/winners', async (_req, res) => {
         })
       : [];
     const userById = new Map(users.map((user) => [user.id, user]));
-    const feePct = Number(settings?.platformFeePct ?? 10);
 
     const entries = finished.flatMap((game) => {
       const ids = game.winnerIds || [];
-      const payouts = splitPrizePoolSafe(game.prizePool, feePct, ids.length);
-      const jackpotShares = splitPrizePoolSafe(game.jackpotWon, 0, ids.length);
+      const stored = game.winnerPrizes || [];
+      const payouts =
+        stored.length === ids.length
+          ? stored.map((value) => Number(value || 0))
+          : splitNetPrize(game.prizePool, game.platformFee, ids.length);
       return ids.map((id, index) => {
         const user = userById.get(id);
         return {
           id: `${game.id}-${index}`,
           name: user?.username || user?.firstName || 'A player',
-          prize: Math.round(((payouts[index] ?? 0) + (jackpotShares[index] ?? 0)) * 100) / 100,
-          jackpot: (jackpotShares[index] ?? 0) > 0,
+          prize: Math.round((payouts[index] ?? 0) * 100) / 100,
           endedAt: game.endTime
         };
       });
@@ -1802,30 +1772,5 @@ router.get('/game/winners', async (_req, res) => {
     sendError(res, error);
   }
 });
-
-router.get('/game/jackpot', async (_req, res) => {
-  try {
-    const settings = await getSettings();
-    res.json({
-      enabled: Boolean(settings?.jackpotEnabled),
-      amount: jackpotDisplay(settings),
-      pct: Number(settings?.jackpotPct ?? 0),
-      maxCalls: Number(settings?.jackpotMaxCalls ?? 0)
-    });
-  } catch (error) {
-    sendError(res, error);
-  }
-});
-
-// Local copy so the public ticker never throws on a malformed pot.
-function splitPrizePoolSafe(pool: number, feePct: number, winnerCount: number): number[] {
-  if (!Number.isFinite(pool) || pool <= 0 || winnerCount <= 0) return [];
-  const netCents = Math.round(pool * (1 - feePct / 100) * 100);
-  const baseCents = Math.floor(netCents / winnerCount);
-  const remainder = netCents - baseCents * winnerCount;
-  return Array.from({ length: winnerCount }, (_, index) =>
-    (baseCents + (index === winnerCount - 1 ? remainder : 0)) / 100
-  );
-}
 
 export default router;

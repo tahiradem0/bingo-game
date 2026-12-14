@@ -36,6 +36,26 @@ export const setupBot = (bot: Telegraf) => {
         },
       });
 
+      // Record the welcome bonus as a real bonus transaction for the admin
+      // dashboard. The player already received it in `welcomeBonus`.
+      if (!existingUser) {
+        const welcomeAmount = Math.max(0, Number(settings?.welcomeBonus ?? 10));
+        if (welcomeAmount > 0) {
+          await prisma.transaction
+            .create({
+              data: {
+                userId: user.id,
+                amount: welcomeAmount,
+                type: 'BONUS',
+                status: 'COMPLETED',
+                reference: `WELCOME-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+                metadata: { source: 'welcome' }
+              }
+            })
+            .catch(() => undefined);
+        }
+      }
+
       // A /start ref_<code> payload attaches the new player to their referrer.
       if (!user.referralCode) {
         await prisma.user

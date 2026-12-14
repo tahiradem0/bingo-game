@@ -48,9 +48,16 @@ function digits(value: unknown): string {
   return String(value ?? '').replace(/\D/g, '');
 }
 
+// Telebirr often shows 251933980707 for the stored number 0933980707.
+function normalizePhoneDigits(value: string): string {
+  if (value.length === 12 && value.startsWith('251')) return `0${value.slice(3)}`;
+  if (value.length === 13 && value.startsWith('00251')) return `0${value.slice(5)}`;
+  return value;
+}
+
 function accountMatches(expected: string, actual: string): boolean {
-  const left = digits(expected);
-  const right = digits(actual);
+  const left = normalizePhoneDigits(digits(expected));
+  const right = normalizePhoneDigits(digits(actual));
   if (!left || !right) return false;
   if (left === right) return true;
   // Masked receipts show only the last digits, for example 1****1234. A full
@@ -87,8 +94,10 @@ function parseDate(raw: string): Date | null {
 function tooOld(raw: string): boolean {
   const date = parseDate(raw);
   if (!date) return false;
-  // A receipt from last week is not for this deposit.
-  return Date.now() - date.getTime() > 7 * 24 * 60 * 60 * 1000;
+  const age = Date.now() - date.getTime();
+  // A receipt from last week is not for this deposit, and a receipt from the
+  // future is not a real payment.
+  return age > 7 * 24 * 60 * 60 * 1000 || age < -24 * 60 * 60 * 1000;
 }
 
 async function requestText(

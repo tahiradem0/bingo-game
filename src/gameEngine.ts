@@ -118,6 +118,56 @@ export function checkBingo(grid: number[][], drawnNumbers: number[]): boolean {
  * Split the pot in cents, so the payouts always add up to the exact net prize.
  * The last winner gets the leftover cent(s).
  */
+/**
+ * Split an amount in cents, so the parts always add up to the exact amount.
+ * The last winner gets the leftover cent(s).
+ */
+export function splitAmount(amount: number, winnerCount: number): number[] {
+  if (winnerCount <= 0) return [];
+  const cents = Math.max(0, Math.round(amount * 100));
+  const base = Math.floor(cents / winnerCount);
+  const remainder = cents - base * winnerCount;
+  return Array.from({ length: winnerCount }, (_, index) =>
+    (base + (index === winnerCount - 1 ? remainder : 0)) / 100
+  );
+}
+
+export type PlatformFeeMode = 'PERCENT' | 'FLAT';
+
+/**
+ * The house fee for one round.
+ * PERCENT: a share of the round pot.
+ * FLAT: a fixed ETB amount for each card sold in the round.
+ * The fee is never more than the pot itself.
+ */
+export function calculatePlatformFee(options: {
+  pool: number;
+  mode?: string | null;
+  percent?: number | null;
+  flatPerCard?: number | null;
+  cardCount: number;
+}): number {
+  const poolCents = Math.max(0, Math.round(Number(options.pool || 0) * 100));
+  const mode = String(options.mode || 'PERCENT').toUpperCase() === 'FLAT' ? 'FLAT' : 'PERCENT';
+
+  let feeCents = 0;
+  if (mode === 'FLAT') {
+    const flatCents = Math.max(0, Math.round(Number(options.flatPerCard || 0) * 100));
+    feeCents = flatCents * Math.max(0, Math.floor(Number(options.cardCount || 0)));
+  } else {
+    const pct = Math.min(100, Math.max(0, Number(options.percent || 0)));
+    feeCents = Math.round((poolCents * pct) / 100);
+  }
+
+  return Math.min(poolCents, Math.max(0, feeCents)) / 100;
+}
+
+/** Split the pot after the house fee was taken out. */
+export function splitNetPrize(pool: number, platformFee: number, winnerCount: number): number[] {
+  const net = Math.max(0, Math.round(Number(pool || 0) * 100) - Math.round(Number(platformFee || 0) * 100));
+  return splitAmount(net / 100, winnerCount);
+}
+
 export function splitPrizePool(pool: number, feePct: number, winnerCount: number): number[] {
   if (winnerCount <= 0) return [];
   const netCents = Math.round(pool * (1 - feePct / 100) * 100);
