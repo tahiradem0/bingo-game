@@ -66,56 +66,16 @@ body {
   display: block;
 }
 
-/* ── Play screen: pool table drawn in CSS (no image request) ─────────
-   Felt, overhead light, wooden rails, corner pockets and a few billiard
-   balls peeking out of the side gutters. Only the Play tab gets this. */
+/* ── Play screen background ──────────────────────────────────────────
+   The operator's pool-table image fills the screen on the Play tab only.
+   Swap frontend/src/assets/image.png for a higher-resolution file and the
+   build picks it up automatically. */
 body.play-mode {
-  background-color: #08351f;
-  background-image:
-    /* corner pockets */
-    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
-    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
-    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
-    radial-gradient(circle, #050606 0 7px, #2b2b2b 8px 10px, rgba(0, 0, 0, 0) 11px),
-    /* billiard balls resting in the side gutters */
-    radial-gradient(circle at 45% 40%, #ffffff 0 1.5px, #ff5a5a 2px 7px, #b21f1f 7.5px 9px, rgba(0, 0, 0, 0.35) 9px, rgba(0, 0, 0, 0) 10px),
-    radial-gradient(circle at 45% 40%, #ffffff 0 1.5px, #ffd45a 2px 7px, #c98a00 7.5px 9px, rgba(0, 0, 0, 0.35) 9px, rgba(0, 0, 0, 0) 10px),
-    /* wooden rails */
-    linear-gradient(90deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
-    linear-gradient(180deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
-    linear-gradient(270deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
-    linear-gradient(0deg, #5a3a22 0 6px, rgba(0, 0, 0, 0) 6px),
-    /* overhead light */
-    radial-gradient(ellipse 85% 55% at 50% 4%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 70%),
-    /* felt */
-    radial-gradient(ellipse at 50% 42%, #1a7a50 0%, #0f5738 55%, #07341f 100%);
+  background-color: #0b3d2a;
+  background-image: url('./assets/image.png');
+  background-size: cover;
+  background-position: center;
   background-repeat: no-repeat;
-  background-size:
-    26px 26px,
-    26px 26px,
-    26px 26px,
-    26px 26px,
-    24px 24px,
-    24px 24px,
-    100% 100%,
-    100% 100%,
-    100% 100%,
-    100% 100%,
-    100% 100%,
-    100% 100%;
-  background-position:
-    4px 4px,
-    calc(100% - 4px) 4px,
-    4px calc(100% - 4px),
-    calc(100% - 4px) calc(100% - 4px),
-    max(0px, calc(50% - 235px)) 42%,
-    min(calc(100% - 24px), calc(50% + 211px)) 64%,
-    0 0,
-    0 0,
-    0 0,
-    0 0,
-    50% 0,
-    50% 50%;
   background-attachment: fixed;
 }
 
