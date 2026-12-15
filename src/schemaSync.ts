@@ -68,6 +68,12 @@ const STATEMENTS = [
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "manualPaymentAccounts" JSONB',
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "paymentModeChangedAt" TIMESTAMP(3)',
 
+  // Manual Bingo claims (AUTO = server detects, MANUAL = player presses Bingo).
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "bingoMode" TEXT NOT NULL DEFAULT \'AUTO\'',
+  'ALTER TABLE "Game" ADD COLUMN IF NOT EXISTS "bingoMode" TEXT NOT NULL DEFAULT \'AUTO\'',
+  'ALTER TABLE "Game" ADD COLUMN IF NOT EXISTS "bingoClaimDeadline" TIMESTAMP(3)',
+
+
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "paymentMethod" TEXT',
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofRef" TEXT',
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofUrl" TEXT',
