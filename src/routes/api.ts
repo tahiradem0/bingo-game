@@ -1128,24 +1128,21 @@ router.post('/wallet/deposit', async (req, res) => {
         return res.status(400).json({ error: 'Choose a payment method.', code: 'NO_METHOD' });
       }
 
-      // The player can type the number or paste the whole SMS. Both are
-      // normalised to the reference the checker expects. CBE references keep
-      // their dash.
-      const typedRef = String(req.body?.proofRef ?? '')
-        .replace(/[^A-Za-z0-9-]/g, '')
-        .slice(0, 40);
+      // Accept a typed reference, bank receipt link, or pasted payment SMS.
+      const typedRef =
+        typeof req.body?.proofRef === 'string' ? req.body.proofRef.trim().slice(0, 600) : '';
       const proofTextRaw =
         typeof req.body?.proofText === 'string' ? req.body.proofText.trim().slice(0, 600) : '';
       const proofRef = (
         (proofTextRaw ? extractReference(account.method, proofTextRaw) : null) ||
-        typedRef ||
+        (typedRef ? extractReference(account.method, typedRef) : null) ||
         ''
       ).toUpperCase();
       const proofUrlRaw = typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : '';
 
-      if (proofRef.length < 6) {
+      if (!proofRef) {
         return res.status(400).json({
-          error: `We could not find a ${METHOD_LABELS[account.method]} transaction number. Paste the full payment message or type the number.`,
+          error: `We could not read a valid ${METHOD_LABELS[account.method]} transaction number. Paste the full payment message, receipt link, or type the number.`,
           code: 'NO_REFERENCE'
         });
       }
