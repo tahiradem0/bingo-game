@@ -55,45 +55,54 @@ function normalizePhoneDigits(value: string): string {
   return value;
 }
 
-function accountMatches(expected: string, actual: string): boolean {
+function accountMatches(expected: string, actual: string): boolean | null {
   const left = normalizePhoneDigits(digits(expected));
   const right = normalizePhoneDigits(digits(actual));
   if (!left || !right) return false;
   if (left === right) return true;
-  // Masked receipts show only the last digits, for example 1****1234. A full
-  // number must match exactly, so a receipt for another account never passes.
-  const masked = String(actual).includes('*') || right.length < left.length;
-  return masked && left.length >= 4 && right.length >= 4 && left.slice(-4) === right.slice(-4);
+  // A masked destination is not enough evidence to credit automatically.
+  if (String(actual).includes('*')) return null;
+  return false;
 }
 
 function nameMatches(expected: string, actual: string): boolean {
-  const left = expected.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
-  const right = actual.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const normalize = (value: string) =>
+    value.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const left = normalize(expected);
+  const right = normalize(actual);
   if (!left || !right) return true;
-  return right.includes(left) || left.includes(right);
+  return left === right;
 }
 
-function parseDate(raw: string): Date | null {
+function parseDate(raw: string, method: ManualMethod): Date | null {
   const text = String(raw ?? '').trim();
   if (!text) return null;
 
-  // dd-mm-yyyy, dd/mm/yyyy or mm/dd/yyyy with an optional time.
-  const match = text.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-  if (!match) return null;
-  const first = Number(match[1]);
-  const second = Number(match[2]);
-  const year = Number(match[3]);
+  const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  const parts = iso ?? text.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (!parts) return null;
 
-  // If the first part cannot be a month, the order is day first.
-  const month = first > 12 ? second : first;
-  const day = first > 12 ? first : second;
+  const year = Number(iso ? parts[1] : parts[3]);
+  const first = Number(iso ? parts[2] : parts[1]);
+  const second = Number(iso ? parts[3] : parts[2]);
+  const month = iso || method === 'CBE' ? first : second;
+  const day = iso || method !== 'CBE' ? second : first;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
   const date = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return date;
 }
 
-function tooOld(raw: string): boolean {
-  const date = parseDate(raw);
-  if (!date) return false;
+function tooOld(raw: string, method: ManualMethod): boolean | null {
+  const date = parseDate(raw, method);
+  if (!date) return null;
   const age = Date.now() - date.getTime();
   // A receipt from last week is not for this deposit, and a receipt from the
   // future is not a real payment.
@@ -137,6 +146,29 @@ function cellValue(html: string, label: string): string | null {
   return value || null;
 }
 
+function tableColumnValue(html: string, label: string): string | null {
+  const tables = html.match(/<table\b[\s\S]*?<\/table>/gi) ?? [];
+  for (const table of tables) {
+    const rows = table.match(/<tr\b[\s\S]*?<\/tr>/gi) ?? [];
+    for (let rowIndex = 0; rowIndex < rows.length - 1; rowIndex++) {
+      const headerRow = rows[rowIndex];
+      const valueRow = rows[rowIndex + 1];
+      if (!headerRow || !valueRow) continue;
+
+      const cells = headerRow.match(/<(?:td|th)\b[\s\S]*?<\/(?:td|th)>/gi) ?? [];
+      const columnIndex = cells.findIndex((cell) =>
+        clean(cell).toLowerCase().includes(label.toLowerCase())
+      );
+      if (columnIndex < 0) continue;
+
+      const values = valueRow.match(/<(?:td|th)\b[\s\S]*?<\/(?:td|th)>/gi) ?? [];
+      const value = values[columnIndex] ? clean(values[columnIndex]) : '';
+      if (value) return value;
+    }
+  }
+  return null;
+}
+
 function elementById(html: string, id: string): string | null {
   const pattern = new RegExp(
     `<([a-zA-Z][a-zA-Z0-9]*)[^>]*id=["']${id}["'][^>]*>([\\s\\S]*?)</\\1>`,
@@ -163,7 +195,19 @@ function compare(
       amount: receipt.amount
     };
   }
-  if (receipt.account && !accountMatches(expected.number, receipt.account)) {
+  if (!receipt.account) {
+    return { outcome: 'UNVERIFIABLE', reason: 'The receipt does not show the destination account' };
+  }
+  const accountMatch = accountMatches(expected.number, receipt.account);
+  if (accountMatch === null) {
+    return {
+      outcome: 'UNVERIFIABLE',
+      reason: 'The receipt masks the destination account, so it needs a manual check',
+      amount: receipt.amount,
+      account: receipt.account
+    };
+  }
+  if (!accountMatch) {
     return {
       outcome: 'FAILED',
       reason: 'The receipt was paid to a different account number',
@@ -171,15 +215,27 @@ function compare(
       account: receipt.account
     };
   }
-  if (receipt.name && expected.name && !nameMatches(expected.name, receipt.name)) {
-    return {
-      outcome: 'FAILED',
-      reason: 'The receipt shows a different account holder name',
-      amount: receipt.amount,
-      name: receipt.name
-    };
+  if (expected.name) {
+    if (!receipt.name) {
+      return { outcome: 'UNVERIFIABLE', reason: 'The receipt does not show the account holder name' };
+    }
+    if (!nameMatches(expected.name, receipt.name)) {
+      return {
+        outcome: 'FAILED',
+        reason: 'The receipt shows a different account holder name',
+        amount: receipt.amount,
+        name: receipt.name
+      };
+    }
   }
-  if (receipt.date && tooOld(receipt.date)) {
+  if (!receipt.date) {
+    return { outcome: 'UNVERIFIABLE', reason: 'The receipt does not show the payment date' };
+  }
+  const dateStatus = tooOld(receipt.date, expected.method);
+  if (dateStatus === null) {
+    return { outcome: 'UNVERIFIABLE', reason: 'The receipt payment date could not be read' };
+  }
+  if (dateStatus) {
     return {
       outcome: 'FAILED',
       reason: 'The receipt date is older than 7 days',
@@ -209,16 +265,23 @@ async function checkTelebirr(reference: string, expected: ManualAccount, amount:
   }
 
   const amountText =
+    tableColumnValue(text, 'Settled Amount') ??
     cellValue(text, 'Settled Amount') ??
     cellValue(text, 'Transferred Amount') ??
     cellValue(text, 'Total Paid');
   const statusText = cellValue(text, 'Transaction status') ?? '';
-  const date = cellValue(text, 'Payment date') ?? cellValue(text, 'Transaction date');
+  const date =
+    tableColumnValue(text, 'Payment date') ??
+    cellValue(text, 'Payment date') ??
+    cellValue(text, 'Transaction date');
   const paidTo = elementById(text, 'paid_reference_number') ?? '';
   const [account, ...nameParts] = paidTo.split(/\s+/);
   const name = nameParts.join(' ');
 
-  if (statusText && !/completed|success/i.test(statusText)) {
+  if (!statusText) {
+    return { outcome: 'UNVERIFIABLE', reason: 'The receipt does not show the transaction status' };
+  }
+  if (!/completed|success/i.test(statusText)) {
     return {
       outcome: 'FAILED',
       reason: `The Telebirr payment is "${statusText}", not completed`,
@@ -296,7 +359,7 @@ async function checkCbeMobile(reference: string, expected: ManualAccount, amount
 
 const REFERENCE_FORMATS: Record<ManualMethod, RegExp> = {
   TELEBIRR: /^[A-Za-z0-9]{10}$/,
-  CBE: /^[A-Za-z0-9]{12}-\d{8}$/,
+  CBE: /^[A-Za-z0-9]{12}(?:-\d{8}|&\d{8}|\d{8})$/,
   BOA: /^FT\d{5}[A-Za-z0-9]{5}\d{5}$/i
 };
 
@@ -316,20 +379,55 @@ export function extractReference(method: ManualMethod, raw: unknown): string | n
   const format = REFERENCE_FORMATS[method];
   if (!format) return null;
 
-  // A bare reference has no spaces inside it. (Stripping spaces here turned
-  // ordinary words like "hello there" into a fake 10-character Telebirr ref.)
-  if (format.test(text)) return text.toUpperCase();
+  const bare = normalizeReference(method, text);
+  if (bare) return bare;
+
+  const urlText = text.match(/https?:\/\/[^\s]+/i)?.[0]?.replace(/[),.;\]]+$/, '');
+  if (urlText) {
+    const fromUrl = referenceFromUrl(method, urlText);
+    if (fromUrl) return fromUrl;
+  }
 
   const labeled = text.match(LABELED_REFERENCE);
   const labeledValue = labeled?.[1];
   if (labeledValue) {
-    const candidate = labeledValue.replace(/[^A-Za-z0-9-]/g, '').toUpperCase();
-    if (format.test(candidate)) return candidate;
+    const candidate = normalizeReference(method, labeledValue);
+    if (candidate) return candidate;
   }
 
   const scanned = scanForReference(method, text);
-  if (scanned && format.test(scanned)) return scanned;
-  return null;
+  return scanned ? normalizeReference(method, scanned) : null;
+}
+
+function normalizeReference(method: ManualMethod, raw: string): string | null {
+  const candidate = raw.trim().toUpperCase();
+  return REFERENCE_FORMATS[method]?.test(candidate) ? candidate : null;
+}
+
+function referenceFromUrl(method: ManualMethod, raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    const host = url.hostname.toLowerCase();
+    let candidate: string | null = null;
+
+    if (method === 'TELEBIRR' && host === 'transactioninfo.ethiotelecom.et') {
+      candidate = url.pathname.match(/\/receipt\/([^/]+)/i)?.[1] ?? null;
+    } else if (method === 'CBE' && ['apps.cbe.com.et', 'mb.cbe.com.et', 'mbreceipt.cbe.com.et'].includes(host)) {
+      candidate =
+        url.searchParams.get('id') ??
+        url.pathname.match(/(?:BranchReceipt|transaction-detail)\/([^/]+)/i)?.[1] ??
+        null;
+    } else if (
+      method === 'BOA' &&
+      ['cs.bankofabyssinia.com', 'bankofabyssinia.com.et'].includes(host)
+    ) {
+      candidate = url.searchParams.get('trx');
+    }
+
+    return candidate ? normalizeReference(method, decodeURIComponent(candidate)) : null;
+  } catch {
+    return null;
+  }
 }
 
 function scanForReference(method: ManualMethod, text: string): string | null {
@@ -338,7 +436,7 @@ function scanForReference(method: ManualMethod, text: string): string | null {
     return match ? match[0].toUpperCase() : null;
   }
   if (method === 'CBE') {
-    const match = text.match(/\b[A-Za-z0-9]{12}-\d{8}\b/);
+    const match = text.match(/\b[A-Za-z0-9]{12}(?:-\d{8}|&\d{8}|\d{8})\b/);
     return match ? match[0].toUpperCase() : null;
   }
   // Telebirr: a 10-character code that contains a letter, so the payer's phone
@@ -375,10 +473,13 @@ export async function checkReceipt(
     }
 
     if (expected.method === 'CBE') {
-      // The mobile receipt API is public. The old PDF branch is not readable
-      // without a PDF parser, so those go to the super admin.
       if (!REFERENCE_FORMATS.CBE.test(compact)) {
-        return { outcome: 'UNVERIFIABLE', reason: 'This CBE receipt needs a manual check' };
+        return { outcome: 'UNVERIFIABLE', reason: 'This is not a CBE transaction number' };
+      }
+      if (!/^[A-Z0-9]{12}-\d{8}$/.test(compact.toUpperCase())) {
+        // The unified verifier supports older CBE PDF receipts, but these
+        // require PDF parsing. Keep them in the admin queue rather than guess.
+        return { outcome: 'UNVERIFIABLE', reason: 'This CBE receipt format needs a manual check' };
       }
       return await checkCbeMobile(compact.toUpperCase(), expected, amount);
     }

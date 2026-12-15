@@ -68,7 +68,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
     container.innerHTML = `
       <div class="txn-page">
         <h1 class="txn-title">Deposit</h1>
-        <p class="txn-sub">Pay by Telebirr or bank transfer, then confirm your payment.</p>
+        <p class="txn-sub">Pay by Telebirr or bank transfer. Matching receipts verify automatically; unclear payments go to admin review.</p>
 
         <div class="txn-card">
           ${pendingBanner}
@@ -128,7 +128,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
               <li>Enter the amount you want to add.</li>
               <li>Choose Telebirr or your bank.</li>
               <li>Send the exact amount to the account number shown.</li>
-              <li>Tap I've Paid and enter the transaction number. We check it and update your balance.</li>
+              <li>Tap I've Paid and enter the transaction number. Matching receipts are credited automatically; unclear receipts need an admin check.</li>
             </ol>
           </div>
         </div>
@@ -317,7 +317,7 @@ const renderVerifyStep = (container, ctx, draft) => {
         <button id="btn-verify-back" class="pay-back" type="button" aria-label="Back">←</button>
         <h1 class="txn-title">Verify payment</h1>
       </div>
-      <p class="txn-sub">Paste the payment message. We check it and update your balance.</p>
+      <p class="txn-sub">Paste the payment message. A full match is credited automatically; unclear receipts stay pending review.</p>
 
       <div class="txn-card">
         <div class="verify-summary">
