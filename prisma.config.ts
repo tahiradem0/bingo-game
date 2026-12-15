@@ -9,6 +9,10 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: process.env["DATABASE_URL"] || "",
+    // Migrations need a direct connection. Pooled connections (Neon, pgbouncer)
+    // cannot hold the session advisory lock Prisma takes while migrating, so
+    // `prisma migrate` fails with P1017/P1002 on them. The app itself keeps
+    // using DATABASE_URL.
+    url: process.env["DIRECT_URL"] || process.env["DATABASE_URL"] || "",
   },
 });
