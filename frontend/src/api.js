@@ -153,8 +153,8 @@ export const cancelCards = async () => {
   return data;
 };
 
-export const callBingo = async () => {
-  const { data } = await api.post('/game/bingo');
+export const callBingo = async (cardId) => {
+  const { data } = await api.post('/game/bingo', cardId ? { cardId } : {});
   return data;
 };
 

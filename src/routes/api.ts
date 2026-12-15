@@ -3,7 +3,13 @@ import express from 'express';
 import { Prisma } from '@prisma/client';
 import axios from 'axios';
 import { prisma } from '../db';
-import { generateCardGridFor, checkBingo, splitNetPrize, calculatePlatformFee } from '../gameEngine';
+import {
+  generateCardGridFor,
+  checkBingo,
+  findValidBingoClaimCard,
+  splitNetPrize,
+  calculatePlatformFee
+} from '../gameEngine';
 import { bot, io } from '../server';
 import {
   getSettings,
@@ -141,6 +147,7 @@ router.use(protectedRoutes, verifyTelegramWebAppData);
 
 function publicSettings(settings: any) {
   return {
+    bingoMode: settings?.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO',
     cardPrice: settings?.cardPrice ?? 10,
     maxCardsPerGame: settings?.maxCardsPerGame ?? 5,
     gameIntervalSec: settings?.gameIntervalSec ?? 120,
@@ -946,16 +953,84 @@ router.post('/game/bingo', async (req, res) => {
       return res.status(400).json({ error: 'You are disqualified from this round.' });
     }
 
+    const manualMode = game.bingoMode === 'MANUAL';
+    const requestedCardId = typeof req.body?.cardId === 'string' ? req.body.cardId : '';
+    if (
+      manualMode &&
+      game.bingoClaimDeadline &&
+      Date.now() >= game.bingoClaimDeadline.getTime()
+    ) {
+      return res.status(400).json({ error: 'The Bingo claim window has closed.' });
+    }
     let validCard: (typeof cards)[number] | null = null;
-    for (const card of cards) {
-      if ((card as any).isDisqualified) continue;
-      if (checkBingo(card.gridData as number[][], game.drawnNumbers || [])) {
-        validCard = card;
-        break;
+
+    if (manualMode) {
+      if (!requestedCardId) {
+        return res.status(400).json({ error: 'Choose the card you want to claim Bingo on.' });
+      }
+      const selectedCard = cards.find((card) => card.id === requestedCardId);
+      if (!selectedCard) {
+        return res.status(404).json({ error: 'That card is not yours in this round.' });
+      }
+      if (selectedCard.isDisqualified) {
+        return res.status(400).json({ error: 'This card is disqualified from the round.' });
+      }
+      validCard = findValidBingoClaimCard(
+        cards.map((card) => ({ ...card, gridData: card.gridData as number[][] })),
+        requestedCardId,
+        game.drawnNumbers || []
+      );
+    } else {
+      for (const card of cards) {
+        if (card.isDisqualified) continue;
+        if (checkBingo(card.gridData as number[][], game.drawnNumbers || [])) {
+          validCard = card;
+          break;
+        }
       }
     }
 
     if (!validCard) {
+      if (manualMode) {
+        const outcome = await prisma.$transaction(async (tx) => {
+          const locked = await tx.$queryRaw<
+            Array<{ status: string; bingoClaimDeadline: Date | null }>
+          >`
+            SELECT "status"::text, "bingoClaimDeadline"
+            FROM "Game"
+            WHERE "id" = ${game.id}
+            FOR UPDATE
+          `;
+          const current = locked[0];
+          if (!current || current.status !== 'ACTIVE') return 'CLOSED';
+          if (current.bingoClaimDeadline && current.bingoClaimDeadline.getTime() <= Date.now()) {
+            return 'CLOSED';
+          }
+          const disqualified = await tx.card.updateMany({
+            where: {
+              id: requestedCardId,
+              gameId: game.id,
+              userId: user.id,
+              isDisqualified: false,
+              isWinner: false
+            },
+            data: { isDisqualified: true }
+          });
+          return disqualified.count > 0 ? 'DISQUALIFIED' : 'ALREADY';
+        });
+        if (outcome === 'CLOSED') {
+          return res.status(400).json({ error: 'The Bingo claim window has closed.' });
+        }
+        if (outcome !== 'DISQUALIFIED') {
+          return res.status(409).json({ error: 'This card is already disqualified.' });
+        }
+        return res.status(400).json({
+          error: 'FALSE BINGO! This card has been disqualified from the round.',
+          code: 'FALSE_BINGO',
+          cardId: requestedCardId
+        });
+      }
+
       const penaltySettings = await getSettings();
       const penaltyAmount = Math.max(0, penaltySettings?.cardPrice ?? 10);
       const reference = makeReference(`PENALTY-${game.id.substring(0, 8)}-${user.id.substring(0, 4)}`);
@@ -1017,8 +1092,70 @@ router.post('/game/bingo', async (req, res) => {
     }
 
     const winnerName = user.username || user.firstName || 'A Player';
-    const result = await registerBingoCall(game.id, user.id, validCard.id, winnerName);
-    if (!result.success) {
+    let claimDeadline: Date | undefined;
+    if (manualMode) {
+      const outcome = await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<
+          Array<{ status: string; bingoMode: string; bingoClaimDeadline: Date | null }>
+        >`
+          SELECT "status"::text, "bingoMode", "bingoClaimDeadline"
+          FROM "Game"
+          WHERE "id" = ${game.id}
+          FOR UPDATE
+        `;
+        const current = locked[0];
+        if (!current || current.status !== 'ACTIVE' || current.bingoMode !== 'MANUAL') {
+          return { state: 'CLOSED' as const };
+        }
+        if (current.bingoClaimDeadline && current.bingoClaimDeadline.getTime() <= Date.now()) {
+          return { state: 'CLOSED' as const };
+        }
+
+        const previousClaim = await tx.card.findFirst({
+          where: { gameId: game.id, userId: user.id, isWinner: true },
+          select: { id: true }
+        });
+        if (previousClaim) return { state: 'ALREADY' as const };
+
+        const deadline = current.bingoClaimDeadline ?? new Date(Date.now() + 1000);
+        if (!current.bingoClaimDeadline) {
+          await tx.game.update({
+            where: { id: game.id },
+            data: { bingoClaimDeadline: deadline }
+          });
+        }
+        const claimed = await tx.card.updateMany({
+          where: {
+            id: validCard.id,
+            gameId: game.id,
+            userId: user.id,
+            isDisqualified: false,
+            isWinner: false
+          },
+          data: { isWinner: true }
+        });
+        if (claimed.count === 0) return { state: 'ALREADY' as const };
+        return { state: 'ACCEPTED' as const, deadline };
+      });
+
+      if (outcome.state === 'CLOSED') {
+        return res.status(400).json({ error: 'The Bingo claim window has closed.' });
+      }
+      if (outcome.state === 'ALREADY') {
+        return res.json({ success: true, message: 'Your Bingo claim is already recorded.' });
+      }
+
+      claimDeadline = outcome.deadline;
+    }
+
+    const result = await registerBingoCall(
+      game.id,
+      user.id,
+      validCard.id,
+      winnerName,
+      claimDeadline?.getTime()
+    );
+    if (!result.success && !manualMode) {
       const settled = await prisma.game.findUnique({
         where: { id: game.id },
         select: { winnerIds: true }

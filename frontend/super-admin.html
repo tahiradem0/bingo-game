@@ -189,6 +189,28 @@
 
       <main style="display: grid; gap: 20px;">
         <section class="glass" style="padding: 20px;">
+          <h3 style="margin-bottom: 6px; font-weight: 400; letter-spacing: 1px;">Bingo win mode</h3>
+          <p style="color: #888888; margin-bottom: 16px; font-size: 0.9rem;">
+            Choose whether wins are claimed by players or detected automatically. This affects the next round only; active rounds keep their original mode.
+          </p>
+          <div class="sa-mode-grid" id="bingo-mode-grid">
+            <label class="sa-mode sa-bingo-mode" data-bingo-mode="AUTO">
+              <input type="radio" name="bingo-mode" value="AUTO" />
+              <span class="sa-mode-title">Automatic Bingo</span>
+              <span class="sa-mode-desc">The server detects valid Bingo cards and handles ties as it does now.</span>
+            </label>
+            <label class="sa-mode sa-bingo-mode" data-bingo-mode="MANUAL">
+              <input type="radio" name="bingo-mode" value="MANUAL" />
+              <span class="sa-mode-title">Player claims Bingo</span>
+              <span class="sa-mode-desc">Players press Bingo on a card. Valid claims within the tie window share the prize; a false claim disqualifies that card only.</span>
+            </label>
+          </div>
+          <p id="bingo-mode-current" class="sa-hint" style="margin-top: 12px;"></p>
+          <div id="bingo-mode-error" class="sa-form-error" role="alert" style="display: none;"></div>
+          <button id="btn-save-bingo-mode" class="btn" style="margin-top: 8px;">Save Bingo mode</button>
+        </section>
+
+        <section class="glass" style="padding: 20px;">
           <h3 style="margin-bottom: 6px; font-weight: 400; letter-spacing: 1px;">Payment mode</h3>
           <p style="color: #888888; margin-bottom: 16px; font-size: 0.9rem;">Pick one mode. All new deposits use only the mode that is on.</p>
 

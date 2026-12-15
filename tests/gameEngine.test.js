@@ -4,6 +4,7 @@ const {
   generateCardGrid,
   generateCardGridFor,
   checkBingo,
+  findValidBingoClaimCard,
   calculatePlatformFee,
   splitNetPrize
 } = require('../dist/gameEngine.js');
@@ -76,6 +77,41 @@ test('checkBingo rejects an incomplete card', () => {
   assert.equal(checkBingo(grid, [1, 2, 3, 4, 20, 61]), false);
 });
 
+test('a manual Bingo claim validates only the card the player selected', () => {
+  const winningCard = {
+    id: 'winning-card',
+    gridData: [
+      [1, 16, 31, 46, 61],
+      [2, 17, 32, 47, 62],
+      [3, 18, 0, 48, 63],
+      [4, 19, 34, 49, 64],
+      [5, 20, 35, 50, 65]
+    ],
+    isDisqualified: false
+  };
+  const incompleteCard = {
+    ...winningCard,
+    id: 'incomplete-card'
+  };
+
+  assert.equal(
+    findValidBingoClaimCard([winningCard, incompleteCard], 'incomplete-card', [1, 16, 31, 46]),
+    null
+  );
+  assert.equal(
+    findValidBingoClaimCard([winningCard, incompleteCard], 'winning-card', [1, 16, 31, 46, 61]),
+    winningCard
+  );
+  assert.equal(
+    findValidBingoClaimCard(
+      [{ ...winningCard, isDisqualified: true }],
+      'winning-card',
+      [1, 16, 31, 46, 61]
+    ),
+    null
+  );
+});
+
 test('flat fee takes the same amount from every card', () => {
   // 10 cards of 10 ETB, flat 1 ETB per card: house 10, winner 90.
   const fee = calculatePlatformFee({
@@ -117,6 +153,11 @@ test('a split pot adds up to the exact net prize', () => {
   const parts = splitNetPrize(100, 10, 3);
   assert.equal(parts.length, 3);
   assert.equal(Math.round(parts.reduce((sum, part) => sum + part, 0) * 100) / 100, 90);
+});
+
+test('two valid Bingo claimants split the full prize pool exactly', () => {
+  const parts = splitNetPrize(101.01, 0, 2);
+  assert.deepEqual(parts, [50.5, 50.51]);
 });
 
 test('random generation still works without a seed', () => {

@@ -8,6 +8,7 @@ let refreshTimer = null;
 let accounts = [];
 let methods = [];
 let stateLoaded = false;
+let bingoSettingsLoaded = false;
 
 const escapeHtml = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -68,7 +69,7 @@ const setBadge = (id, text, tone) => {
 };
 
 const renderMode = (state) => {
-  document.querySelectorAll('.sa-mode').forEach((card) => {
+  document.querySelectorAll('#mode-grid .sa-mode').forEach((card) => {
     const input = card.querySelector('input');
     const active = input?.value === state.mode;
     card.classList.toggle('active', active);
@@ -112,6 +113,27 @@ const renderMode = (state) => {
   }
 
   stateLoaded = true;
+};
+
+const renderBingoSettings = (state) => {
+  const mode = state.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
+  document.querySelectorAll('.sa-bingo-mode').forEach((card) => {
+    const input = card.querySelector('input');
+    const active = input?.value === mode;
+    card.classList.toggle('active', active);
+    if (input) input.checked = active;
+  });
+
+  const current = document.getElementById('bingo-mode-current');
+  if (!current) return;
+  const next = state.nextGameMode
+    ? `Next round: ${state.nextGameMode === 'MANUAL' ? 'Player claims Bingo' : 'Automatic Bingo'}.`
+    : 'No round is waiting to start. The next round will use the saved mode.';
+  const active = state.activeGameMode
+    ? ` Active round: ${state.activeGameMode === 'MANUAL' ? 'Player claims Bingo' : 'Automatic Bingo'}; it will not be changed.`
+    : '';
+  current.textContent = `${next}${active}`;
+  bingoSettingsLoaded = true;
 };
 
 const renderMethods = () => {
@@ -262,9 +284,57 @@ const loadState = async () => {
 const refreshAll = async () => {
   try {
     await loadState();
+    await loadBingoSettings();
     await loadVerifications();
   } catch {
     // Keep the last view. A 401 already returns to the login screen.
+  }
+};
+
+const loadBingoSettings = async () => {
+  renderBingoSettings(await request('/bingo-settings'));
+};
+
+const saveBingoMode = async () => {
+  const button = document.getElementById('btn-save-bingo-mode');
+  const mode = document.querySelector('input[name="bingo-mode"]:checked')?.value;
+  const error = document.getElementById('bingo-mode-error');
+  if (error) {
+    error.textContent = '';
+    error.style.display = 'none';
+  }
+  if (!bingoSettingsLoaded) {
+    if (error) {
+      error.textContent = 'Bingo settings are still loading. Wait a moment and try again.';
+      error.style.display = 'block';
+    }
+    return;
+  }
+  if (mode !== 'AUTO' && mode !== 'MANUAL') {
+    if (error) {
+      error.textContent = 'Choose a Bingo mode.';
+      error.style.display = 'block';
+    }
+    return;
+  }
+
+  button.disabled = true;
+  button.innerText = 'Saving...';
+  try {
+    const state = await request('/bingo-settings', {
+      method: 'POST',
+      body: JSON.stringify({ bingoMode: mode })
+    });
+    renderBingoSettings(state);
+    showToast('Bingo mode saved. Active rounds are unchanged.', 'success');
+  } catch (saveError) {
+    if (error) {
+      error.textContent = saveError.message;
+      error.style.display = 'block';
+    }
+  } finally {
+    button.disabled = false;
+    button.innerText = 'Save Bingo mode';
   }
 };
 
@@ -386,6 +456,7 @@ const bind = () => {
     showLogin();
   });
   document.getElementById('btn-save-mode')?.addEventListener('click', saveMode);
+  document.getElementById('btn-save-bingo-mode')?.addEventListener('click', saveBingoMode);
   document.getElementById('btn-refresh-verifications')?.addEventListener('click', refreshAll);
   document.getElementById('verify-status')?.addEventListener('change', () => {
     loadVerifications().catch((error) => showToast(error.message, 'error'));
