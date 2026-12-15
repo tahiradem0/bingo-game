@@ -254,6 +254,74 @@ router.post('/payment-mode', async (req, res) => {
   }
 });
 
+async function bingoState() {
+  const [settings, waitingGame, activeGame] = await Promise.all([
+    getSettings(),
+    prisma.game.findFirst({
+      where: { status: 'WAITING' },
+      orderBy: { createdAt: 'desc' },
+      select: { bingoMode: true }
+    }),
+    prisma.game.findFirst({
+      where: { status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' },
+      select: { bingoMode: true }
+    })
+  ]);
+  return {
+      bingoMode: settings?.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO',
+      nextGameMode: waitingGame?.bingoMode === 'MANUAL' ? 'MANUAL' : waitingGame ? 'AUTO' : null,
+      activeGameMode: activeGame?.bingoMode === 'MANUAL' ? 'MANUAL' : activeGame ? 'AUTO' : null
+  };
+}
+
+router.get('/bingo-settings', async (_req, res) => {
+  try {
+    res.json(await bingoState());
+  } catch (error) {
+    console.error('Super admin Bingo settings error:', error);
+    res.status(500).json({ error: 'Failed to load Bingo settings.' });
+  }
+});
+
+router.post('/bingo-settings', async (req, res) => {
+  try {
+    const mode = String(req.body?.bingoMode ?? '').toUpperCase();
+    if (mode !== 'AUTO' && mode !== 'MANUAL') {
+      return res.status(400).json({ error: 'Bingo mode must be AUTO or MANUAL.' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.settings.upsert({
+        where: { id: 'singleton' },
+        update: { bingoMode: mode },
+        create: { bingoMode: mode }
+      });
+
+      // A waiting game has not started yet, so it can take the new choice.
+      // Active games retain their original mode and payout behavior.
+      await tx.game.updateMany({
+        where: { status: 'WAITING' },
+        data: { bingoMode: mode }
+      });
+    });
+
+    invalidateSettingsCache();
+    const waitingGame = await prisma.game.findFirst({
+      where: { status: 'WAITING' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true }
+    });
+    if (waitingGame) {
+      io.emit('game_mode_updated', { gameId: waitingGame.id, bingoMode: mode });
+    }
+    res.json({ success: true, ...(await bingoState()) });
+  } catch (error) {
+    console.error('Super admin Bingo settings update error:', error);
+    res.status(500).json({ error: 'Failed to update Bingo settings.' });
+  }
+});
+
 router.get('/verifications', async (req, res) => {
   try {
     const status = String(req.query.status ?? 'PENDING').toUpperCase();

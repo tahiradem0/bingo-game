@@ -26,6 +26,8 @@ type GraceState = { endTime: number; winners: Winner[] };
 const gracePeriods = new Map<string, GraceState>();
 const drawnSets = new Map<string, Set<number>>();
 const endingGames = new Set<string>();
+const gameBingoModes = new Map<string, 'AUTO' | 'MANUAL'>();
+const lastManualClaimChecks = new Map<string, number>();
 
 // Cards do not change once a round starts, so keep the grids in memory. This
 // removes one database round trip from every draw, which is what made the
@@ -153,18 +155,25 @@ async function syncCacheFromDB() {
     prisma.game.findFirst({
       where: { status: 'ACTIVE' },
       orderBy: { createdAt: 'desc' },
-      select: { id: true }
+      select: { id: true, bingoMode: true, bingoClaimDeadline: true }
     }),
     prisma.game.findFirst({
       where: { status: 'WAITING' },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, startTime: true }
+      select: { id: true, startTime: true, bingoMode: true }
     })
   ]);
 
   gameState.activeGameId = active?.id || null;
   gameState.waitingGameId = waiting?.id || null;
   gameState.waitingStartTime = waiting?.startTime || null;
+  if (active) {
+    gameBingoModes.set(active.id, active.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
+    if (active.bingoClaimDeadline) {
+      gracePeriods.set(active.id, { endTime: active.bingoClaimDeadline.getTime(), winners: [] });
+    }
+  }
+  if (waiting) gameBingoModes.set(waiting.id, waiting.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
 }
 
 export function invalidateGameCache() {
@@ -182,7 +191,8 @@ export async function registerBingoCall(
   gameId: string,
   userId: string,
   cardId: string,
-  username: string
+  username: string,
+  claimDeadline?: number
 ): Promise<{ success: boolean; reason?: string }> {
   if (gameState.activeGameId !== gameId) {
     await syncCacheFromDB();
@@ -194,7 +204,7 @@ export async function registerBingoCall(
   const now = Date.now();
   let grace = gracePeriods.get(gameId);
   if (!grace) {
-    grace = { endTime: now + GRACE_MS, winners: [] };
+    grace = { endTime: claimDeadline ?? now + GRACE_MS, winners: [] };
     gracePeriods.set(gameId, grace);
     console.log(`Grace period started for game ${gameId} (${GRACE_MS}ms).`);
   }
@@ -224,6 +234,7 @@ export async function registerBingoCall(
  */
 async function checkServerBingo(gameId: string, drawnNumbers: number[]) {
   if (endingGames.has(gameId)) return;
+  if (gameBingoModes.get(gameId) === 'MANUAL') return;
 
   // Do not add winners after the grace window closed: settlement is running.
   const openGrace = gracePeriods.get(gameId);
@@ -282,6 +293,8 @@ const cleanupGame = (gameId: string) => {
   gracePeriods.delete(gameId);
   drawnSets.delete(gameId);
   cardCache.delete(gameId);
+  gameBingoModes.delete(gameId);
+  lastManualClaimChecks.delete(gameId);
 };
 
 async function processGameFinish(gameId: string) {
@@ -289,7 +302,7 @@ async function processGameFinish(gameId: string) {
   endingGames.add(gameId);
 
   const grace = gracePeriods.get(gameId);
-  const winners = grace?.winners ? [...grace.winners] : [];
+  let winners = grace?.winners ? [...grace.winners] : [];
   const wasActive = gameState.activeGameId === gameId;
   if (wasActive) gameState.activeGameId = null;
   let shouldSpawnNextGame = true;
@@ -297,10 +310,42 @@ async function processGameFinish(gameId: string) {
   try {
     const finishedGame = await prisma.game.findUnique({
       where: { id: gameId },
-      select: { id: true, drawnNumbers: true, prizePool: true }
+      select: { id: true, drawnNumbers: true, prizePool: true, bingoMode: true }
     });
     if (!finishedGame) return;
     const drawnNumbers = finishedGame.drawnNumbers || [];
+    if (finishedGame.bingoMode === 'MANUAL') {
+      const claims = await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ status: string }>>`
+          SELECT "status"::text
+          FROM "Game"
+          WHERE "id" = ${gameId}
+          FOR UPDATE
+        `;
+        if (locked[0]?.status !== 'ACTIVE') return [];
+        return tx.card.findMany({
+          where: { gameId, isWinner: true },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            userId: true,
+            user: { select: { username: true, firstName: true } }
+          }
+        });
+      });
+      const seenUsers = new Set<string>();
+      winners = claims
+        .filter((claim) => {
+          if (seenUsers.has(claim.userId)) return false;
+          seenUsers.add(claim.userId);
+          return true;
+        })
+        .map((claim) => ({
+          userId: claim.userId,
+          cardId: claim.id,
+          username: claim.user?.username || claim.user?.firstName || 'A Player'
+        }));
+    }
 
     if (winners.length === 0) {
       const finished = await prisma.game.updateMany({
@@ -503,11 +548,12 @@ async function spawnNewWaitingGame() {
   const existing = await prisma.game.findFirst({
     where: { status: 'WAITING' },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, startTime: true }
+    select: { id: true, startTime: true, bingoMode: true }
   });
   if (existing) {
     gameState.waitingGameId = existing.id;
     gameState.waitingStartTime = existing.startTime;
+    gameBingoModes.set(existing.id, existing.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
     return;
   }
 
@@ -516,14 +562,22 @@ async function spawnNewWaitingGame() {
   const targetStart = new Date(Date.now() + intervalSecs * 1000);
 
   const newGame = await prisma.game.create({
-    data: { status: 'WAITING', prizePool: 0, drawnNumbers: [], startTime: targetStart }
+    data: {
+      status: 'WAITING',
+      bingoMode: settings?.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO',
+      prizePool: 0,
+      drawnNumbers: [],
+      startTime: targetStart
+    }
   });
+  gameBingoModes.set(newGame.id, newGame.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
   gameState.waitingGameId = newGame.id;
   gameState.waitingStartTime = targetStart;
   lastEmittedStartTime = targetStart.toISOString();
 
   io.emit('new_game_waiting', {
     gameId: newGame.id,
+    bingoMode: newGame.bingoMode,
     startTime: targetStart.toISOString(),
     serverTime: Date.now()
   });
@@ -592,8 +646,27 @@ async function engineLoop() {
       const activeGameId = gameState.activeGameId;
       const grace = gracePeriods.get(activeGameId);
 
-      if (grace) {
-        if (Date.now() >= grace.endTime) {
+      if (!grace && gameBingoModes.get(activeGameId) === 'MANUAL') {
+        const now = Date.now();
+        const lastCheck = lastManualClaimChecks.get(activeGameId) ?? 0;
+        if (now - lastCheck >= 250) {
+          lastManualClaimChecks.set(activeGameId, now);
+          const current = await prisma.game.findUnique({
+            where: { id: activeGameId },
+            select: { bingoClaimDeadline: true }
+          });
+          if (current?.bingoClaimDeadline) {
+            gracePeriods.set(activeGameId, {
+              endTime: current.bingoClaimDeadline.getTime(),
+              winners: []
+            });
+          }
+        }
+      }
+
+      const activeGrace = gracePeriods.get(activeGameId);
+      if (activeGrace) {
+        if (Date.now() >= activeGrace.endTime) {
           await processGameFinish(activeGameId);
         }
         return;
@@ -697,10 +770,15 @@ async function engineLoop() {
         return;
       }
 
-      await prisma.game.update({
+      const activatedGame = await prisma.game.update({
         where: { id: gameState.waitingGameId },
-        data: { status: 'ACTIVE' }
+        data: { status: 'ACTIVE' },
+        select: { bingoMode: true }
       });
+      gameBingoModes.set(
+        gameState.waitingGameId,
+        activatedGame.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO'
+      );
       // Load the round cards once, so the draw loop needs no card query.
       await loadCardCache(gameState.waitingGameId).catch((error) =>
         console.error('Failed to cache round cards:', error)
@@ -710,7 +788,10 @@ async function engineLoop() {
       gameState.waitingStartTime = null;
       lastEmittedStartTime = null;
       gameState.lastDrawTime = Date.now() - 10000;
-      io.emit('game_started', { gameId: gameState.activeGameId });
+      io.emit('game_started', {
+        gameId: gameState.activeGameId,
+        bingoMode: activatedGame.bingoMode
+      });
     }
   } catch (error) {
     // Avoid flooding logs when the database is briefly unavailable (e.g. a
@@ -789,7 +870,19 @@ async function finishGameWithAllNumbers(gameId: string, _drawnNumbers: number[])
   if (endingGames.has(gameId)) return;
   if (gracePeriods.has(gameId)) return;
 
-  gracePeriods.set(gameId, { endTime: Date.now() + GRACE_MS, winners: [] });
+  let deadline = Date.now() + GRACE_MS;
+  if (gameBingoModes.get(gameId) === 'MANUAL') {
+    await prisma.game.updateMany({
+      where: { id: gameId, status: 'ACTIVE', bingoClaimDeadline: null },
+      data: { bingoClaimDeadline: new Date(deadline) }
+    });
+    const game = await prisma.game.findUnique({
+      where: { id: gameId },
+      select: { bingoClaimDeadline: true }
+    });
+    if (game?.bingoClaimDeadline) deadline = game.bingoClaimDeadline.getTime();
+  }
+  gracePeriods.set(gameId, { endTime: deadline, winners: [] });
   console.log(`All 75 numbers drawn for game ${gameId}; final BINGO window opened.`);
 }
 

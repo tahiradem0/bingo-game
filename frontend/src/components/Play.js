@@ -36,6 +36,8 @@ let serverTimeOffset = 0;
 let timeStuckOnZero = 0;
 let autoBingoPending = false;
 let lastAutoBingoCount = -1;
+const pendingBingoClaims = new Set();
+const submittedBingoClaims = new Set();
 
 export const renderBingoCard = (cardData, drawnSet, isWinnerDisplay = false) => {
   const letters = ['B', 'I', 'N', 'G', 'O'];
@@ -384,9 +386,39 @@ const updatePlayUI = (container, game) => {
     } else {
       // Always draw the marks for numbers that are already called, so a
       // re-render keeps the card in sync with the caller board.
+      const manualBingo = game.bingoMode === 'MANUAL';
       ui += myCards
-        .map((card) => `<div class="card-container">${renderBingoCard(card.gridData, drawnNumbers)}</div>`)
+        .map((card) => {
+          const disqualified = Boolean(card.isDisqualified);
+          const submitted = submittedBingoClaims.has(card.id) || Boolean(card.isWinner);
+          const claiming = pendingBingoClaims.has(card.id);
+          const claimControl = manualBingo
+            ? `<button class="btn btn-claim-bingo" data-card-id="${escapeHtml(card.id)}" ${
+                disqualified || submitted || claiming ? 'disabled' : ''
+              } style="margin-top: 8px; width: 100%;">
+                 ${
+                   disqualified
+                     ? 'Card disqualified'
+                     : submitted
+                       ? 'Bingo claim submitted'
+                       : claiming
+                         ? 'Checking card...'
+                         : 'BINGO'
+                 }
+               </button>`
+            : '';
+          return `<div class="card-container">
+            ${renderBingoCard(card.gridData, drawnNumbers)}
+            ${claimControl}
+          </div>`;
+        })
         .join('');
+
+      if (manualBingo) {
+        ui += `<p class="txn-note" style="text-align:center; margin: 8px 0;">
+          Press BINGO on a completed card. A false claim disqualifies only that card.
+        </p>`;
+      }
 
       const allDisqualified = myCards.every((card) => card.isDisqualified);
       if (allDisqualified) {
@@ -433,6 +465,7 @@ const checkBingoOnCard = (grid) => {
 // the card, so a wrong claim is rejected. After a rejected claim, wait for the
 // next drawn number before trying again.
 const autoCallBingo = async () => {
+  if (cachedGame?.bingoMode === 'MANUAL') return;
   if (autoBingoPending) return;
   const hasBingo = myCards.some((card) => !card.isDisqualified && checkBingoOnCard(card.gridData));
   if (!hasBingo) return;
@@ -527,6 +560,38 @@ const bindStaticEvents = (container) => {
     const selectCell = target.closest('.select-card-cell');
     if (selectCell && !selectCell.classList.contains('taken')) {
       buyCardNow(Number(selectCell.dataset.num));
+      return;
+    }
+
+    const bingoClaim = target.closest('.btn-claim-bingo');
+    if (bingoClaim) {
+      const cardId = bingoClaim.dataset.cardId;
+      if (!cardId || pendingBingoClaims.has(cardId) || submittedBingoClaims.has(cardId)) return;
+      pendingBingoClaims.add(cardId);
+      bingoClaim.disabled = true;
+      bingoClaim.textContent = 'Checking card...';
+      void (async () => {
+        try {
+          const result = await callBingo(cardId);
+          submittedBingoClaims.add(cardId);
+          showToast(result.message || 'Bingo claim received. Checking for ties...', 'success');
+          if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+        } catch (error) {
+          const data = error?.response?.data;
+          if (data?.code === 'FALSE_BINGO') {
+            const card = myCards.find((item) => item.id === (data.cardId || cardId));
+            if (card) card.isDisqualified = true;
+            showToast(data.error, 'error');
+            if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+          } else {
+            showToast(data?.error || 'Could not submit your Bingo claim.', 'error');
+            bingoClaim.disabled = false;
+            bingoClaim.textContent = 'BINGO';
+          }
+        } finally {
+          pendingBingoClaims.delete(cardId);
+        }
+      })();
       return;
     }
 
@@ -725,6 +790,8 @@ socket.on('winner_ticker', (data) => {
 const onCardsRefunded = async (data) => {
   if (!data || (currentGameId && data.gameId && data.gameId !== currentGameId)) return;
   myCards = [];
+  pendingBingoClaims.clear();
+  submittedBingoClaims.clear();
   if (cachedGame) {
     cachedGame.cards = [];
     cachedGame.prizePool = 0;
@@ -798,6 +865,8 @@ socket.on('new_game_waiting', (data) => {
   stopLocalTimer();
   currentGameId = data?.gameId || null;
   myCards = [];
+  pendingBingoClaims.clear();
+  submittedBingoClaims.clear();
   drawnNumbers = new Set();
   drawnHistory = [];
   takenCardsList = new Set();
@@ -809,6 +878,7 @@ socket.on('new_game_waiting', (data) => {
 
   if (cachedGame) {
     cachedGame.id = data.gameId;
+    cachedGame.bingoMode = data.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
     cachedGame.status = 'WAITING';
     cachedGame.startTime = data.startTime;
     cachedGame.drawnNumbers = [];
@@ -824,6 +894,13 @@ socket.on('new_game_waiting', (data) => {
   }
 });
 
+socket.on('game_mode_updated', (data) => {
+  if (!cachedGame || currentGameId !== data.gameId) return;
+  cachedGame.bingoMode = data.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
+  const container = document.getElementById('view-play');
+  if (container && container.classList.contains('active')) renderPlay(container);
+});
+
 socket.on('game_sync', (data) => {
   if (currentGameId !== data.gameId) return;
   if (data.serverTime) serverTimeOffset = data.serverTime - Date.now();
@@ -834,6 +911,7 @@ socket.on('game_sync', (data) => {
 socket.on('game_started', (data) => {
   if (currentGameId !== data.gameId) return;
   stopLocalTimer();
+  if (cachedGame) cachedGame.bingoMode = data.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
   showToast('Game has started!', 'success');
   if (cachedGame) cachedGame.status = 'ACTIVE';
   const container = document.getElementById('view-play');

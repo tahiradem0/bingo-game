@@ -114,6 +114,20 @@ export function checkBingo(grid: number[][], drawnNumbers: number[]): boolean {
   );
 }
 
+export function findValidBingoClaimCard<T extends {
+  id: string;
+  gridData: number[][];
+  isDisqualified: boolean;
+}>(
+  cards: T[],
+  cardId: string,
+  drawnNumbers: number[]
+): T | null {
+  const card = cards.find((candidate) => candidate.id === cardId);
+  if (!card || card.isDisqualified || !checkBingo(card.gridData, drawnNumbers)) return null;
+  return card;
+}
+
 /**
  * Split the pot in cents, so the payouts always add up to the exact net prize.
  * The last winner gets the leftover cent(s).

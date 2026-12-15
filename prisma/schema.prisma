@@ -39,6 +39,8 @@ model User {
 model Game {
   id               String     @id @default(uuid())
   status           GameStatus @default(WAITING)
+  bingoMode        String     @default("AUTO")
+  bingoClaimDeadline DateTime?
   startTime        DateTime?
   endTime          DateTime?
   prizePool        Float      @default(0.0)
@@ -103,6 +105,7 @@ model Transaction {
 
 model Settings {
   id              String   @id @default("singleton")
+  bingoMode       String   @default("AUTO")
   // The house fee is taken from each card when it is bought, not from the pot
   // at the end. PERCENT: a share of the card price. FLAT: a fixed ETB amount
   // for each card.
