@@ -92,6 +92,8 @@ const renderMode = (state) => {
   methods = Array.isArray(state.methods) ? state.methods : [];
   renderMethods();
   document.getElementById('input-manual-note').value = state.manualPaymentNote || '';
+  const ageInput = document.getElementById('input-receipt-age');
+  if (ageInput) ageInput.value = state.manualReceiptMaxAgeMinutes ?? 1440;
 
   const enabledCount = accounts.filter((account) => account.enabled).length;
   const warning = document.getElementById('mode-warning');
@@ -218,63 +220,6 @@ const clearFormError = () => {
   box.style.display = 'none';
 };
 
-const money = (value) => Number(value || 0).toFixed(2);
-
-const renderVerifications = (deposits) => {
-  const container = document.getElementById('verifications-list');
-  if (!deposits.length) {
-    container.innerHTML = '<div class="sa-empty">No manual deposits here.</div>';
-    return;
-  }
-
-  container.innerHTML = deposits
-    .map((deposit) => {
-      const user = deposit.user || {};
-      const who = user.username ? `@${user.username}` : [user.firstName, user.lastName].filter(Boolean).join(' ') || user.telegramId || 'Player';
-      const when = deposit.createdAt ? new Date(deposit.createdAt).toLocaleString() : '';
-      const receipt = deposit.proofUrl
-        ? `<a href="${escapeHtml(deposit.proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7ab8ff;">Open receipt link</a>`
-        : '<span style="color:#666;">No receipt link</span>';
-      const autoCheck = deposit.metadata?.autoCheck
-        ? `<div class="sa-verify-meta">Auto check: ${escapeHtml(deposit.metadata.autoCheck)}${
-            deposit.metadata.autoReason ? ` — ${escapeHtml(deposit.metadata.autoReason)}` : ''
-          }${deposit.metadata.payMethod ? ` · ${escapeHtml(deposit.metadata.payMethod)}` : ''}</div>`
-        : '';
-      const pending = deposit.status === 'PENDING';
-      const actions = pending
-        ? `<div class="sa-verify-actions">
-             <button class="btn" data-action="approve" data-id="${escapeHtml(deposit.id)}">Approve and add money</button>
-             <button class="btn" data-action="reject" data-id="${escapeHtml(deposit.id)}" style="background:#4a1d1d;">Reject</button>
-           </div>`
-        : '';
-
-      return `
-        <div class="sa-verify">
-          <div class="sa-verify-head">
-            <div>
-              <div class="sa-verify-amount">${money(deposit.amount)} ETB</div>
-              <div class="sa-verify-meta">${escapeHtml(who)} · payer ${escapeHtml(deposit.user?.phoneNumber || '-')}</div>
-            </div>
-            <div style="text-align:right;">
-              <div style="color:#cccccc; font-size:0.85rem;">${escapeHtml(deposit.status)}</div>
-              <div class="sa-verify-meta">${escapeHtml(when)}</div>
-            </div>
-          </div>
-          <div class="sa-verify-meta">Transaction: ${escapeHtml(deposit.proofRef || '-')} · ${receipt}</div>
-          ${autoCheck}
-          ${actions}
-        </div>
-      `;
-    })
-    .join('');
-};
-
-const loadVerifications = async () => {
-  const status = document.getElementById('verify-status').value;
-  const deposits = await request(`/verifications?status=${encodeURIComponent(status)}`);
-  renderVerifications(deposits);
-};
-
 const loadState = async () => {
   const state = await request('/payment-settings');
   renderMode(state);
@@ -285,7 +230,6 @@ const refreshAll = async () => {
   try {
     await loadState();
     await loadBingoSettings();
-    await loadVerifications();
   } catch {
     // Keep the last view. A 401 already returns to the login screen.
   }
@@ -399,31 +343,35 @@ const saveMode = async () => {
   }
 };
 
-const act = async (action, id) => {
-  if (action === 'reject') {
-    const reason = window.prompt('Reason for rejecting this deposit? (optional)') ?? null;
-    if (reason === null) return;
-    try {
-      const result = await request(`/verifications/${encodeURIComponent(id)}/reject`, {
-        method: 'POST',
-        body: JSON.stringify({ reason })
-      });
-      showToast(result.message, 'success');
-    } catch (error) {
-      showToast(error.message, 'error');
-    }
-    refreshAll();
+const saveReceiptPolicy = async () => {
+  const button = document.getElementById('btn-save-policy');
+  const input = document.getElementById('input-receipt-age');
+  const raw = String(input?.value ?? '').trim();
+  const minutes = Number(raw);
+  if (raw === '' || !Number.isFinite(minutes) || minutes < 0 || minutes > 43200) {
+    showToast('Enter a receipt age between 0 and 43200 minutes.', 'error');
     return;
   }
-
-  if (!window.confirm('Add this money to the player wallet?')) return;
+  button.disabled = true;
+  button.innerText = 'Saving...';
   try {
-    const result = await request(`/verifications/${encodeURIComponent(id)}/approve`, { method: 'POST' });
-    showToast(result.message, 'success');
+    const state = await request('/receipt-policy', {
+      method: 'POST',
+      body: JSON.stringify({ manualReceiptMaxAgeMinutes: Math.floor(minutes) })
+    });
+    renderMode(state);
+    showToast(
+      state.manualReceiptMaxAgeMinutes > 0
+        ? `Receipts older than ${state.manualReceiptMaxAgeMinutes} minutes will be rejected.`
+        : 'Receipt age limit turned off.',
+      'success'
+    );
   } catch (error) {
     showToast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.innerText = 'Save receipt age';
   }
-  refreshAll();
 };
 
 const attemptLogin = async () => {
@@ -435,11 +383,6 @@ const attemptLogin = async () => {
     sessionStorage.setItem(TOKEN_KEY, data.token);
     showDashboard();
     await refreshAll();
-    if (!refreshTimer) {
-      refreshTimer = setInterval(() => {
-        if (!document.hidden) loadVerifications().catch(() => undefined);
-      }, 20000);
-    }
   } catch (loginError) {
     sessionStorage.removeItem(TOKEN_KEY);
     showLogin(loginError.message);
@@ -456,11 +399,8 @@ const bind = () => {
     showLogin();
   });
   document.getElementById('btn-save-mode')?.addEventListener('click', saveMode);
+  document.getElementById('btn-save-policy')?.addEventListener('click', saveReceiptPolicy);
   document.getElementById('btn-save-bingo-mode')?.addEventListener('click', saveBingoMode);
-  document.getElementById('btn-refresh-verifications')?.addEventListener('click', refreshAll);
-  document.getElementById('verify-status')?.addEventListener('change', () => {
-    loadVerifications().catch((error) => showToast(error.message, 'error'));
-  });
 
   const methodsList = document.getElementById('methods-list');
 
@@ -535,12 +475,6 @@ const bind = () => {
     const input = card.querySelector('input');
     if (input) input.checked = true;
   });
-
-  document.getElementById('verifications-list')?.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-action]');
-    if (!button) return;
-    act(button.dataset.action, button.dataset.id);
-  });
 };
 
 const start = async () => {
@@ -549,11 +483,6 @@ const start = async () => {
   try {
     showDashboard();
     await refreshAll();
-    if (!refreshTimer) {
-      refreshTimer = setInterval(() => {
-        if (!document.hidden) loadVerifications().catch(() => undefined);
-      }, 20000);
-    }
   } catch {
     showLogin();
   }

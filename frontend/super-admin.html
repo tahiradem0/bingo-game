@@ -230,7 +230,7 @@
             <label class="sa-mode" data-mode="MANUAL">
               <input type="radio" name="payment-mode" value="MANUAL" />
               <span class="sa-mode-title">Verifiers (manual)</span>
-              <span class="sa-mode-desc">Players pick Telebirr or a bank, pay the account, then send the transaction number. You check it here.</span>
+              <span class="sa-mode-desc">Players pick Telebirr or a bank, pay the account, then send the transaction number. Receipts are checked automatically; admins review exceptions.</span>
               <span class="sa-badge" id="mode-manual-badge">Waiting list</span>
             </label>
           </div>
@@ -246,30 +246,22 @@
             <textarea id="input-manual-note" rows="2" placeholder="Example: Send the exact amount. Your deposit is checked in 5 minutes."></textarea>
           </label>
 
+          <label style="display: block; margin-top: 12px; color: #ffffff;">Reject receipts older than (minutes)
+            <input type="number" id="input-receipt-age" min="0" max="43200" step="1" value="1440" />
+          </label>
+          <p class="sa-hint" style="margin-top: 4px;">Payments older than this are rejected automatically. 1440 = 24 hours, 30 = 30 minutes. Set 0 to turn the age limit off.</p>
+          <button id="btn-save-policy" class="btn" style="margin-top: 10px;">Save receipt age</button>
+
           <div id="mode-error" class="sa-form-error" role="alert" style="display: none;"></div>
 
           <button id="btn-save-mode" class="btn" style="margin-top: 16px;">Save payment mode</button>
         </section>
 
         <section class="glass" style="padding: 20px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
-            <div>
-              <h3 style="margin: 0; font-weight: 400; letter-spacing: 1px;">Manual deposit checks</h3>
-              <p style="color: #888888; margin-top: 6px; font-size: 0.85rem;">Open the receipt link or match the transaction number, then approve or reject.</p>
-            </div>
-            <div style="display: flex; gap: 8px;">
-              <select id="verify-status" style="padding: 8px;">
-                <option value="PENDING">Pending</option>
-                <option value="COMPLETED">Approved</option>
-                <option value="FAILED">Rejected</option>
-                <option value="ALL">All</option>
-              </select>
-              <button id="btn-refresh-verifications" class="btn" style="width: auto; padding: 8px 16px;">Refresh</button>
-            </div>
-          </div>
-          <div id="verifications-list">
-            <div class="sa-empty">Loading...</div>
-          </div>
+          <h3 style="margin: 0 0 8px; font-weight: 400; letter-spacing: 1px;">Manual deposit checks</h3>
+          <p style="color: #888888; font-size: 0.85rem; margin: 0;">
+            Manual deposits are now reviewed by admins in the Admin Panel → Manual deposit checks. This page only controls payment settings and the receipt age limit.
+          </p>
         </section>
       </main>
     </div>

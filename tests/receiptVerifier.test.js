@@ -1,0 +1,391 @@
+// Receipt verifier tests. These run against the compiled output so they cover
+// the same code the server uses.
+//
+//   npm test
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+
+const { parseTelebirrHtml } = require('../dist/services/receipt/telebirr');
+const { parseBoaBody } = require('../dist/services/receipt/boa');
+const { parseCbeJsonBody, parseCbePdfText } = require('../dist/services/receipt/cbe');
+const { evaluateReceipt, numberMatches, nameMatches } = require('../dist/services/receipt/verify');
+const { extractReference } = require('../dist/services/receipt/reference');
+
+const TELEBIRR_ACCOUNT = {
+  id: 'telebirr-test',
+  method: 'TELEBIRR',
+  number: '0978787960',
+  name: 'Tahir Adem',
+  enabled: true
+};
+
+const BOA_ACCOUNT = {
+  id: 'boa-test',
+  method: 'BOA',
+  number: '179679148',
+  name: 'Tahir Adem',
+  enabled: true
+};
+
+const CBE_ACCOUNT = {
+  id: 'cbe-test',
+  method: 'CBE',
+  number: '1000552561205',
+  name: 'Tahir Adem',
+  enabled: true
+};
+
+const NOW = new Date('2026-12-13T13:00:00Z'); // 8 minutes after the receipt
+
+function telebirrReceipt(overrides = {}) {
+  return {
+    provider: 'TELEBIRR',
+    reference: 'DLD9IIV6W9',
+    amount: 50,
+    status: 'Completed',
+    account: '2519****7960',
+    name: 'Tahir Adem',
+    payerPhone: '2519****2568',
+    paidAt: new Date('2026-12-13T12:51:59Z'),
+    rawDate: '13-12-2026 15:51:59',
+    ...overrides
+  };
+}
+
+function validTelebirrHtml() {
+  return `
+    <html><body>
+      <table><tbody>
+        <tr><td>Payer Name</td><td>Test Payer</td></tr>
+        <tr><td>Payer telebirr no.</td><td>2519****2568</td></tr>
+        <tr><td>Credited Party name</td><td>Tahir Adem</td></tr>
+        <tr><td>Credited party account no</td><td>2519****7960</td></tr>
+        <tr><td>transaction status</td><td>Completed</td></tr>
+      </tbody></table>
+      <table><tbody>
+        <tr>
+          <td>Invoice No.</td><td>Payment date</td><td>Settled Amount</td>
+        </tr>
+        <tr>
+          <td>DLD9IIV6W9</td><td>13-12-2026 15:51:59</td><td>50 Birr</td>
+        </tr>
+      </tbody></table>
+    </body></html>
+  `;
+}
+
+test('Telebirr parser reads the live label/value and header/value layout', () => {
+  const result = parseTelebirrHtml(validTelebirrHtml());
+  assert.equal(result.kind, 'parsed');
+  const receipt = result.receipt;
+  assert.equal(receipt.reference, 'DLD9IIV6W9');
+  assert.equal(receipt.amount, 50);
+  assert.equal(receipt.status, 'Completed');
+  assert.equal(receipt.account, '2519****7960');
+  assert.equal(receipt.name, 'Tahir Adem');
+  assert.equal(receipt.payerPhone, '2519****2568');
+  assert.equal(receipt.paidAt.toISOString(), '2026-12-13T12:51:59.000Z');
+});
+
+test('Telebirr parser marks "This request is not correct" as invalid', () => {
+  const result = parseTelebirrHtml('<html><body><div>This request is not correct</div></body></html>');
+  assert.equal(result.kind, 'invalid');
+});
+
+test('BOA parser marks an invalid reference body as invalid', () => {
+  const result = parseBoaBody({
+    body: [{ 'Tel.': '+251****51', "Payer's Name": 'Invalid reference number' }]
+  });
+  assert.equal(result.kind, 'invalid');
+});
+
+test('BOA parser reads a valid slip', () => {
+  const result = parseBoaBody({
+    body: [
+      {
+        'Tel.': '+251****51',
+        "Payer's Name": 'Test Payer',
+        'Transferred Amount': '50.00',
+        "Receiver's Name": 'Tahir Adem',
+        "Receiver's Account": '1******148',
+        'Transaction Date': '13/12/2026 15:51:59',
+        'Transaction ID': 'FT253183LQF089873510'
+      }
+    ]
+  });
+  assert.equal(result.kind, 'parsed');
+  assert.equal(result.receipt.amount, 50);
+  assert.equal(result.receipt.account, '1******148');
+  assert.equal(result.receipt.name, 'Tahir Adem');
+  assert.equal(result.receipt.paidAt.toISOString(), '2026-12-13T12:51:59.000Z');
+});
+
+test('CBE mobile JSON keeps the full decimal amount', () => {
+  const result = parseCbeJsonBody({
+    debitAmount: '50.50',
+    creditAccountNo: '1000552561205',
+    creditAccountHolder: 'Tahir Adem',
+    dateTimes: ['2026-12-13T15:51:59'],
+    transactionReference: 'FT25292FRPWD-89873710'
+  });
+  assert.equal(result.kind, 'parsed');
+  assert.equal(result.receipt.amount, 50.5);
+  assert.equal(result.receipt.account, '1000552561205');
+  assert.equal(result.receipt.paidAt.toISOString(), '2026-12-13T12:51:59.000Z');
+});
+
+test('CBE PDF text extracts amount, receiver, account and date', () => {
+  const result = parseCbePdfText(`
+    Commercial Bank of Ethiopia
+    Transferred Amount 50.00 ETB
+    Payment Date & Time 12/13/2026 15:51:59
+    Receiver TAHIR ADEM Account 1******205
+  `);
+  assert.equal(result.kind, 'parsed');
+  assert.equal(result.receipt.amount, 50);
+  assert.equal(result.receipt.account, '1******205');
+  assert.equal(result.receipt.name, 'TAHIR ADEM');
+  assert.equal(result.receipt.paidAt.toISOString(), '2026-12-13T12:51:59.000Z');
+});
+
+test('numberMatches handles full, masked and international numbers', () => {
+  assert.equal(numberMatches('0978787960', '2519****7960'), true);
+  assert.equal(numberMatches('0978787960', '0978787960'), true);
+  assert.equal(numberMatches('0978787960', '251978787960'), true);
+  assert.equal(numberMatches('0978787960', '2519****3151'), false);
+  assert.equal(numberMatches('179679148', '1******148'), true);
+  assert.equal(numberMatches('179679148', '1******999'), false);
+});
+
+test('nameMatches allows extra names but not a different person', () => {
+  assert.equal(nameMatches('Tahir Adem', 'TAHIR ADEM'), true);
+  assert.equal(nameMatches('Tahir Adem', 'Tahir Adem Yalew'), true);
+  assert.equal(nameMatches('Tahir Adem', 'Aleyu Desie Yesuf'), false);
+});
+
+test('a matching Telebirr receipt verifies', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt(), 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'VERIFIED');
+});
+
+test('wrong amount is rejected', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 10, telebirrReceipt(), 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /amount/i);
+});
+
+test('wrong receiver account is rejected', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt({ account: '2519****3151' }), 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /different account/i);
+});
+
+test('wrong receiver name is rejected', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt({ name: 'Aleyu Desie Yesuf' }), 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /holder name/i);
+});
+
+test('a different payer phone is rejected', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt(), 'DLD9IIV6W9', {
+    payerPhone: '0911111111',
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /different phone/i);
+});
+
+test('a stale receipt is rejected by the configured window', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt(), 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 30,
+    now: new Date('2026-12-13T14:00:00Z')
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /older than/i);
+});
+
+test('a future receipt is rejected', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt(), 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: new Date('2026-12-12T13:00:00Z')
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /future/i);
+});
+
+test('a receipt for another transaction number is rejected', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt(), 'CJP9OSP9WZ', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /different transaction/i);
+});
+
+test('missing amount, status, receiver and date all fail', () => {
+  for (const override of [
+    { amount: null },
+    { status: 'Pending' },
+    { account: null },
+    { name: null },
+    { paidAt: null }
+  ]) {
+    const check = evaluateReceipt(TELEBIRR_ACCOUNT, 50, telebirrReceipt(override), 'DLD9IIV6W9', {
+      payerPhone: '0912342568',
+      maxAgeMinutes: 1440,
+      now: NOW
+    });
+    assert.equal(check.outcome, 'FAILED', `expected FAILED for ${JSON.stringify(override)}`);
+  }
+});
+
+test('a receipt without payer details skips only the payer check', () => {
+  const check = evaluateReceipt(
+    TELEBIRR_ACCOUNT,
+    50,
+    telebirrReceipt({ payerPhone: null }),
+    'DLD9IIV6W9',
+    { payerPhone: '0912342568', maxAgeMinutes: 1440, now: NOW }
+  );
+  assert.equal(check.outcome, 'VERIFIED');
+});
+
+test('an unconfigured holder name goes to review, not to a rejection', () => {
+  const check = evaluateReceipt(
+    { ...TELEBIRR_ACCOUNT, name: '' },
+    50,
+    telebirrReceipt(),
+    'DLD9IIV6W9',
+    { payerPhone: '0912342568', maxAgeMinutes: 1440, now: NOW }
+  );
+  assert.equal(check.outcome, 'UNVERIFIABLE');
+});
+
+test('a CBE PDF without a readable date goes to review', () => {
+  const receipt = {
+    provider: 'CBE',
+    reference: null,
+    amount: 50,
+    status: null,
+    account: '1******205',
+    name: 'Tahir Adem',
+    payerPhone: null,
+    paidAt: null,
+    rawDate: null,
+    fields: { text: 'Transferred Amount 50.00 ETB' }
+  };
+  const check = evaluateReceipt(CBE_ACCOUNT, 50, receipt, 'FT25292FRPWD89873710', {
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'UNVERIFIABLE');
+});
+
+test('BOA and CBE receipts pass the same rules', () => {
+  const boa = evaluateReceipt(
+    BOA_ACCOUNT,
+    50,
+    {
+      provider: 'BOA',
+      reference: 'FT253183LQF089873510',
+      amount: 50,
+      status: null,
+      account: '1******148',
+      name: 'Tahir Adem',
+      payerPhone: null,
+      paidAt: new Date('2026-12-13T12:51:59Z'),
+      rawDate: '13/12/2026 15:51:59'
+    },
+    'FT253183LQF089873510',
+    { maxAgeMinutes: 1440, now: NOW }
+  );
+  assert.equal(boa.outcome, 'VERIFIED');
+
+  const cbe = evaluateReceipt(
+    CBE_ACCOUNT,
+    50,
+    {
+      provider: 'CBE',
+      reference: 'FT25292FRPWD-89873710',
+      amount: 50,
+      status: null,
+      account: '1000552561205',
+      name: 'Tahir Adem',
+      payerPhone: null,
+      paidAt: new Date('2026-12-13T12:51:59Z'),
+      rawDate: '2026-12-13T15:51:59'
+    },
+    'FT25292FRPWD-89873710',
+    { maxAgeMinutes: 1440, now: NOW }
+  );
+  assert.equal(cbe.outcome, 'VERIFIED');
+});
+
+test('a CBE branch reference with & matches the receipt printed with -', () => {
+  const cbe = evaluateReceipt(
+    CBE_ACCOUNT,
+    50,
+    {
+      provider: 'CBE',
+      reference: 'FT25292FRPWD-89873710',
+      amount: 50,
+      status: null,
+      account: '1000552561205',
+      name: 'Tahir Adem',
+      payerPhone: null,
+      paidAt: new Date('2026-12-13T12:51:59Z'),
+      rawDate: '2026-12-13T15:51:59'
+    },
+    'FT25292FRPWD&89873710',
+    { maxAgeMinutes: 1440, now: NOW }
+  );
+  assert.equal(cbe.outcome, 'VERIFIED');
+});
+
+test('reference extraction accepts links and SMS text for every method', () => {
+  assert.equal(
+    extractReference('TELEBIRR', 'https://transactioninfo.ethiotelecom.et/receipt/DLD9IIV6W9'),
+    'DLD9IIV6W9'
+  );
+  assert.equal(
+    extractReference('CBE', 'https://apps.cbe.com.et:100/BranchReceipt/FT25292FRPWD&89873710'),
+    'FT25292FRPWD&89873710'
+  );
+  assert.equal(
+    extractReference('CBE', 'https://apps.cbe.com.et:100/?id=FT25292FRPWD89873710'),
+    'FT25292FRPWD89873710'
+  );
+  assert.equal(
+    extractReference('CBE', 'https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/FT25292FRPWD-89873710'),
+    'FT25292FRPWD-89873710'
+  );
+  assert.equal(
+    extractReference('BOA', 'https://cs.bankofabyssinia.com/api/onlineSlip/getDetails/?trx=FT253183LQF089873510'),
+    'FT253183LQF089873510'
+  );
+  assert.equal(
+    extractReference('TELEBIRR', 'Payment done. Transaction number DLD9IIV6W9. Thank you.'),
+    'DLD9IIV6W9'
+  );
+});

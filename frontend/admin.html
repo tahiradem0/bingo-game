@@ -236,6 +236,26 @@
           </div>
         </section>
 
+        <!-- Manual deposit verification -->
+        <section class="glass admin-card">
+          <div class="admin-table-head">
+            <h3>Manual deposit checks</h3>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <select id="verify-status" style="padding: 7px 9px; background: #111; color: #fff; border: 1px solid #333; border-radius: 6px;">
+                <option value="PENDING">Pending</option>
+                <option value="COMPLETED">Approved</option>
+                <option value="FAILED">Rejected</option>
+                <option value="ALL">All</option>
+              </select>
+              <button id="btn-refresh-verifications" class="btn btn-small">Refresh</button>
+            </div>
+          </div>
+          <p class="admin-hint">Receipts are checked automatically. This list shows the exceptions: the bank was slow, the receipt is unclear, or the payer details did not match. Re-check first; approve anyway only after you verify the payment yourself.</p>
+          <div id="verifications-list" class="verify-list">
+            <div class="payout-empty">Loading manual deposits...</div>
+          </div>
+        </section>
+
         <!-- Pending withdrawals -->
         <section class="glass admin-card">
           <div class="admin-table-head">

@@ -7,6 +7,11 @@ import { config } from '../config';
 import { invalidateSettingsCache } from '../game/engine';
 import { promoKeyboard } from '../bot/promo';
 import { splitNetPrize } from '../gameEngine';
+import {
+  creditManualDeposit,
+  rejectManualDeposit,
+  runManualVerification
+} from '../services/manualDeposit';
 
 const router = Router();
 const upload = multer({
@@ -858,6 +863,141 @@ router.post('/broadcast', upload.single('file'), async (req: any, res) => {
 
 router.get('/ping', (_req, res) => {
   res.json({ success: true, message: 'Server is awake and running!' });
+});
+
+// ---------------------------------------------------------------------------
+// Manual deposit verification.
+//
+// The public receipt check runs in the background; this queue is the fallback
+// for receipts the bank could not confirm (timeouts, unreadable PDFs) and for
+// players who paid from someone else's phone. Approving is always an explicit
+// override and is recorded with the admin's identity.
+// ---------------------------------------------------------------------------
+
+function parseStatusFilter(raw: unknown): 'PENDING' | 'COMPLETED' | 'FAILED' | 'ALL' | null {
+  const status = String(raw ?? 'PENDING').toUpperCase();
+  const allowed = ['PENDING', 'COMPLETED', 'FAILED', 'ALL'];
+  return allowed.includes(status) ? (status as any) : null;
+}
+
+router.get('/verifications', async (req, res) => {
+  try {
+    const status = parseStatusFilter(req.query.status);
+    if (!status) return res.status(400).json({ error: 'Invalid status filter.' });
+
+    const deposits = await prisma.transaction.findMany({
+      where: {
+        type: 'DEPOSIT',
+        paymentMethod: 'MANUAL',
+        ...(status === 'ALL' ? {} : { status: status as any })
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: {
+        user: {
+          select: {
+            id: true,
+            telegramId: true,
+            username: true,
+            firstName: true,
+            lastName: true,
+            phoneNumber: true
+          }
+        }
+      }
+    });
+
+    res.json(deposits);
+  } catch (error) {
+    console.error('Verification list error:', error);
+    res.status(500).json({ error: 'Failed to load manual deposits.' });
+  }
+});
+
+// Re-run the public receipt check. This is what the admin presses when the
+// bank was down during the first attempt.
+router.post('/verifications/:id/recheck', async (req, res) => {
+  try {
+    const deposit = await prisma.transaction.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, type: true, status: true, paymentMethod: true }
+    });
+    if (
+      !deposit ||
+      deposit.type !== 'DEPOSIT' ||
+      deposit.paymentMethod !== 'MANUAL' ||
+      deposit.status !== 'PENDING'
+    ) {
+      return res.status(409).json({ error: 'This deposit is not pending anymore.' });
+    }
+
+    const result = await runManualVerification(deposit.id);
+    res.json({
+      success: true,
+      outcome: result.outcome,
+      reason: result.reason,
+      message:
+        result.outcome === 'VERIFIED'
+          ? 'The receipt matches. The player was credited.'
+          : result.outcome === 'FAILED'
+            ? `The receipt was rejected: ${result.reason}`
+            : `The bank could not confirm it yet: ${result.reason}`
+    });
+  } catch (error) {
+    console.error('Verification recheck error:', error);
+    res.status(500).json({ error: 'Failed to check this deposit.' });
+  }
+});
+
+// Approve a pending deposit. `override` means the admin is crediting it even
+// though the automatic check did not verify it, so a reason is required.
+router.post('/verifications/:id/approve', async (req, res) => {
+  try {
+    const override = req.body?.override === true || req.body?.override === 'true';
+    const reason = String(req.body?.reason ?? '').trim().slice(0, 300);
+    if (override && reason.length < 3) {
+      return res.status(400).json({ error: 'Please write why you are approving this receipt.' });
+    }
+
+    const result = await creditManualDeposit(req.params.id, {
+      processedBy: 'admin',
+      override,
+      overrideReason: reason || undefined
+    });
+    if (!result.credited || !result.deposit) {
+      return res.status(409).json({ error: 'This deposit is not pending anymore.' });
+    }
+
+    res.json({
+      success: true,
+      message: `Deposit of ${Number(result.deposit.amount).toFixed(2)} ETB approved.`
+    });
+  } catch (error) {
+    console.error('Verification approve error:', error);
+    res.status(500).json({ error: 'Failed to approve the deposit.' });
+  }
+});
+
+router.post('/verifications/:id/reject', async (req, res) => {
+  try {
+    const reason = String(req.body?.reason ?? '').trim().slice(0, 300);
+    if (reason.length < 3) {
+      return res.status(400).json({ error: 'Please write why this receipt was rejected.' });
+    }
+
+    const result = await rejectManualDeposit(req.params.id, {
+      processedBy: 'admin',
+      reason
+    });
+    if (!result.rejected) {
+      return res.status(409).json({ error: 'This deposit is not pending anymore.' });
+    }
+
+    res.json({ success: true, message: 'Deposit rejected. No money was added.' });
+  } catch (error) {
+    console.error('Verification reject error:', error);
+    res.status(500).json({ error: 'Failed to reject the deposit.' });
+  }
 });
 
 export default router;

@@ -361,17 +361,30 @@ socket.on('payout_updated', (data) => {
   if (activeTab === 'wallet' || activeTab === 'withdraw') loadView(activeTab);
 });
 
-// Manual deposit decisions arrive from the super admin.
+// Automatic receipt decisions arrive from the server (background verification
+// or an admin decision).
 socket.on('deposit_updated', (data) => {
   if (!data || !currentUserId || data.userId !== currentUserId) return;
+
+  // The bank was slow. The deposit stays pending and the player is told to wait.
+  if (data.status === 'PENDING') {
+    showToast(
+      data.message ||
+        'We are still checking your receipt with the bank. Please wait — we will tell you as soon as it is confirmed.',
+      'info'
+    );
+    return;
+  }
+
   const confirmed = data.status === 'COMPLETED';
   showToast(
-    confirmed
-      ? `Deposit confirmed: ${Number(data.amount || 0).toFixed(2)} ETB added.`
-      : 'Deposit was not confirmed. Contact support if you did pay.',
+    data.message ||
+      (confirmed
+        ? `Deposit confirmed: ${Number(data.amount || 0).toFixed(2)} ETB added.`
+        : 'Deposit was not confirmed. Contact support if you did pay.'),
     confirmed ? 'success' : 'error'
   );
-  if (confirmed) localStorage.removeItem('pending_deposit_tx');
+  localStorage.removeItem('pending_deposit_tx');
   if (activeTab === 'deposit' || activeTab === 'wallet') loadView(activeTab);
 });
 

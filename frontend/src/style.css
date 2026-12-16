@@ -572,12 +572,65 @@ h2 {
   cursor: not-allowed;
 }
 
+/* At the card limit, free numbers stay visible but cannot be picked. */
+.select-card-cell.available.locked {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Waiting for the server (buy or release in flight). */
+.select-card-cell.pending {
+  animation: pendingPulse 0.8s ease-in-out infinite;
+}
+
 /* Card locked on tap, before the server answer arrives */
 .select-card-cell.taken.pending {
   background: rgba(255, 204, 0, 0.35);
   color: rgba(255, 255, 255, 0.95);
   border-color: rgba(255, 204, 0, 0.9);
   animation: pendingPulse 0.8s ease-in-out infinite;
+}
+
+.grid-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.grid-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+}
+
+.legend-dot.selected {
+  background: var(--accent);
+}
+
+.legend-dot.available {
+  background: #e9eef4;
+}
+
+.legend-dot.pending {
+  background: rgba(255, 204, 0, 0.6);
+  animation: pendingPulse 0.8s ease-in-out infinite;
+}
+
+.legend-dot.taken {
+  background: rgba(0, 0, 0, 0.6);
 }
 
 @keyframes pendingPulse {

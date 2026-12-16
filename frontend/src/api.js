@@ -153,6 +153,11 @@ export const cancelCards = async () => {
   return data;
 };
 
+export const cancelCard = async (cardNumber) => {
+  const { data } = await api.post('/game/cancel-card', { cardNumber });
+  return data;
+};
+
 export const callBingo = async (cardId) => {
   const { data } = await api.post('/game/bingo', cardId ? { cardId } : {});
   return data;
@@ -235,6 +240,26 @@ export const approvePayout = async (id, telebirrRef = '') => {
 
 export const rejectPayout = async (id) => {
   const { data } = await api.post(`/admin/payouts/${encodeURIComponent(id)}/reject`);
+  return data;
+};
+
+export const getAdminVerifications = async (status = 'PENDING') => {
+  const { data } = await api.get(`/admin/verifications?status=${encodeURIComponent(status)}`);
+  return data;
+};
+
+export const approveVerification = async (id, payload = {}) => {
+  const { data } = await api.post(`/admin/verifications/${encodeURIComponent(id)}/approve`, payload);
+  return data;
+};
+
+export const rejectVerification = async (id, reason) => {
+  const { data } = await api.post(`/admin/verifications/${encodeURIComponent(id)}/reject`, { reason });
+  return data;
+};
+
+export const recheckVerification = async (id) => {
+  const { data } = await api.post(`/admin/verifications/${encodeURIComponent(id)}/recheck`);
   return data;
 };
 

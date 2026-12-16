@@ -18,6 +18,7 @@ import { verifySession } from './session';
 import apiRouter from './routes/api';
 import adminRouter from './routes/admin';
 import superAdminRouter from './routes/superadmin';
+import { startManualDepositSweeper } from './services/manualDeposit';
 
 validateConfig();
 
@@ -272,6 +273,9 @@ server.listen(config.port, async () => {
     console.log('[engine] DISABLE_ENGINE=true: draw loop not started.');
   } else {
     startEngine();
+    // Re-check manual deposits that timed out. This is what turns an old
+    // "pending" row into a credit or a clear rejection.
+    startManualDepositSweeper();
   }
 
   // Render's Free plan spins a web service down after 15 minutes without

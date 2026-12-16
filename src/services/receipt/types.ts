@@ -1,0 +1,60 @@
+// Shared types for the public receipt checkers.
+//
+// Outcome:
+//   VERIFIED     - the receipt exists, is paid, and every field matches this deposit
+//   FAILED       - the receipt was read (or the provider said "not found") and it
+//                  does not belong to this deposit
+//   UNVERIFIABLE - the provider could not be reached, or the receipt loaded but
+//                  its fields could not be read. This is never a rejection.
+
+import type { ManualMethod } from '../../paymentAccounts';
+
+export type ReceiptOutcome = 'VERIFIED' | 'FAILED' | 'UNVERIFIABLE';
+
+export interface ParsedReceipt {
+  provider: ManualMethod;
+  // The invoice / transaction number printed on the receipt.
+  reference?: string | null;
+  // Amount that reached the receiver (never the amount including fees).
+  amount?: number | null;
+  status?: string | null;
+  // Receiver (the account the player paid into).
+  account?: string | null;
+  name?: string | null;
+  // Payer (the player).
+  payerName?: string | null;
+  payerPhone?: string | null;
+  // When the payment happened, normalised to a real Date.
+  paidAt?: Date | null;
+  rawDate?: string | null;
+  // Everything else printed on the receipt, kept for the admin card.
+  fields?: Record<string, string>;
+}
+
+export interface ReceiptCheck {
+  outcome: ReceiptOutcome;
+  reason: string;
+  amount?: number;
+  account?: string;
+  name?: string;
+  payer?: string;
+  date?: string;
+  status?: string;
+  reference?: string;
+  receipt?: ParsedReceipt;
+}
+
+export interface VerifyOptions {
+  // Receipts older than this are rejected. Set by the super admin.
+  maxAgeMinutes?: number;
+  // The number the player says they paid from. Checked when the receipt shows it.
+  payerPhone?: string | null;
+  // Injectable clock for tests.
+  now?: Date;
+}
+
+// The result of one provider parser before the shared rules run.
+export type ProviderResult =
+  | { kind: 'invalid'; reason: string }
+  | { kind: 'unreadable'; reason: string }
+  | { kind: 'parsed'; receipt: ParsedReceipt };

@@ -144,6 +144,8 @@ model Settings {
   // List of accounts players may pay: { id, method, number, name }[]
   manualPaymentAccounts Json?
   paymentModeChangedAt DateTime?
+  // How old a manual payment receipt may be. 0 disables the age check.
+  manualReceiptMaxAgeMinutes Int @default(1440)
 
   // Bonus rollover / wager protection
   wagerMultiplier     Float   @default(5.0)

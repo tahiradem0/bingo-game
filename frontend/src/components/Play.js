@@ -2,6 +2,7 @@ import {
   getCurrentGame,
   getTakenCards,
   buyCard,
+  cancelCard,
   callBingo,
   getConfig,
   getUser,
@@ -293,10 +294,11 @@ const updatePlayUI = (container, game) => {
       </div>
     `;
 
-    // Taken numbers are removed from the grid, not shown as black cells.
-    const availableNumbers = Array.from({ length: 400 }, (_, i) => i + 1).filter(
-      (num) => !takenCardsList.has(num)
-    );
+    // All 400 numbers stay on the shelf so a taken card never disappears.
+    // Each cell shows its real state: selected by you, pending a server
+    // answer, taken by someone else, or free to pick.
+    const myCardNumbers = new Set(myCards.map((card) => card.cardNumber));
+    const atLimit = myCards.length >= maxCards;
 
     ui += `
       <div class="waiting-panel">
@@ -329,20 +331,37 @@ const updatePlayUI = (container, game) => {
         </div>
     `;
 
-    if (myCards.length < maxCards) {
-      ui += `
-        <div class="buy-grid-wrap">
-          <div class="card-selection-grid">
-            ${availableNumbers
-              .map((num) => `<div class="select-card-cell available" data-num="${num}">${num}</div>`)
-              .join('')}
-          </div>
-          ${availableNumbers.length === 0 ? '<div class="grid-empty">All cards are taken for this game.</div>' : ''}
+    ui += `
+      <div class="buy-grid-wrap">
+        <div class="card-selection-grid">
+          ${Array.from({ length: 400 }, (_, i) => i + 1)
+            .map((num) => {
+              const mine = myCardNumbers.has(num);
+              const taken = takenCardsList.has(num) && !mine;
+              const pending = pendingBuys.has(num) || pendingCancels.has(num);
+              const state = mine
+                ? 'selected'
+                : taken
+                  ? 'taken'
+                  : atLimit
+                    ? 'available locked'
+                    : 'available';
+              return `<div class="select-card-cell ${state}${pending ? ' pending' : ''}" data-num="${num}">${num}</div>`;
+            })
+            .join('')}
         </div>
+        <div class="grid-legend">
+          <span><i class="legend-dot selected"></i>Yours</span>
+          <span><i class="legend-dot available"></i>Free</span>
+          <span><i class="legend-dot pending"></i>Checking</span>
+          <span><i class="legend-dot taken"></i>Taken</span>
+        </div>
+      </div>
 
-        <div class="buy-hint">Tap a number to buy · <b>${runtimeConfig.cardPrice ?? 10} ETB</b> per card</div>
-      `;
-    } else {
+      <div class="buy-hint">Tap a free number to buy · tap your card again to release it · <b>${runtimeConfig.cardPrice ?? 10} ETB</b> per card</div>
+    `;
+
+    if (atLimit) {
       ui += `
         <div class="full-message">
           <span class="full-check" aria-hidden="true">
@@ -350,7 +369,7 @@ const updatePlayUI = (container, game) => {
           </span>
           <div class="full-text">
             <strong>You're in!</strong>
-            <span>Maximum ${maxCards} cards purchased</span>
+            <span>Maximum ${maxCards} cards selected — tap one to release it</span>
           </div>
         </div>
       `;
@@ -484,24 +503,20 @@ const autoCallBingo = async () => {
   }
 };
 
-// One-tap buy: tapping an available card number buys it immediately.
-// The card is locked on screen at once, so the tap feels instant. If the
-// server rejects the buy, the cell becomes available again.
+// One-tap buy: tapping a free card number buys it immediately. The cell shows
+// "Checking" while the server replies. If the buy fails, the cell becomes
+// available again; if someone else got it first, it becomes taken.
 const pendingBuys = new Set();
+const pendingCancels = new Set();
 const buyCardNow = async (num) => {
-  if (takenCardsList.has(num) || pendingBuys.has(num)) return;
-  pendingBuys.add(num);
-
-  const cell = document.querySelector(`.select-card-cell[data-num="${num}"]`);
-  const oldClass = cell ? cell.className : '';
-
-  // Optimistic lock: mark it taken now, both for this user and (through the
-  // card_purchased broadcast) for every other user.
-  takenCardsList.add(num);
-  if (cell) {
-    cell.classList.remove('available', 'selected');
-    cell.classList.add('taken', 'pending');
+  const maxCards = runtimeConfig.maxCardsPerGame || cachedGame?.settings?.maxCardsPerGame || 5;
+  if (takenCardsList.has(num) || pendingBuys.has(num) || pendingCancels.has(num)) return;
+  if (myCards.length >= maxCards) {
+    showToast(`Card limit reached (${maxCards}). Tap one of your cards to release it.`, 'info');
+    return;
   }
+  pendingBuys.add(num);
+  if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
 
   try {
     const result = await buyCard(num);
@@ -511,33 +526,52 @@ const buyCardNow = async (num) => {
     takenCardsList.add(num);
     if (result.user && cachedGame) cachedGame.user = result.user;
 
-    showToast(`Card #${num} purchased successfully!`, 'success');
-
-    if (playContainer) {
-      if (cachedGame) {
-        cachedGame.cards = myCards;
-        cachedGame.takenCardNumbers = Array.from(takenCardsList);
-      }
-      updatePlayUI(playContainer, cachedGame);
-    }
+    showToast(`Card #${num} selected! Tap it again to release it.`, 'success');
   } catch (error) {
     const message = error?.response?.data?.error || 'Failed to buy card';
     showToast(message, 'error');
 
     if (error?.response?.status === 409) {
-      // Another player got it first: keep it taken.
+      // Another player got it first: it stays taken.
       takenCardsList.add(num);
-      if (playContainer) renderPlay(playContainer);
-    } else {
-      // The buy failed: give the card back on screen.
-      takenCardsList.delete(num);
-      if (cell) {
-        cell.className = oldClass;
-        cell.innerText = num;
-      }
     }
   } finally {
     pendingBuys.delete(num);
+    if (playContainer && cachedGame) {
+      cachedGame.cards = myCards;
+      cachedGame.takenCardNumbers = Array.from(takenCardsList);
+      updatePlayUI(playContainer, cachedGame);
+    }
+  }
+};
+
+// Tap a selected card again to release it. The server refunds the stakes and
+// the number goes back to the free shelf at once.
+const cancelCardNow = async (num) => {
+  if (pendingCancels.has(num) || pendingBuys.has(num)) return;
+  pendingCancels.add(num);
+  if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+
+  try {
+    const result = await cancelCard(num);
+    myCards = myCards.filter((card) => card.cardNumber !== num);
+    takenCardsList.delete(num);
+    if (result.user && cachedGame) cachedGame.user = result.user;
+
+    playSound('purchase');
+    showToast(
+      result.message || `Card #${num} released. ${Number(result.refund || 0).toFixed(2)} ETB refunded.`,
+      'success'
+    );
+  } catch (error) {
+    showToast(error?.response?.data?.error || 'Could not release this card.', 'error');
+  } finally {
+    pendingCancels.delete(num);
+    if (playContainer && cachedGame) {
+      cachedGame.cards = myCards;
+      cachedGame.takenCardNumbers = Array.from(takenCardsList);
+      updatePlayUI(playContainer, cachedGame);
+    }
   }
 };
 const bindStaticEvents = (container) => {
@@ -558,8 +592,17 @@ const bindStaticEvents = (container) => {
     }
 
     const selectCell = target.closest('.select-card-cell');
-    if (selectCell && !selectCell.classList.contains('taken')) {
-      buyCardNow(Number(selectCell.dataset.num));
+    if (selectCell) {
+      const num = Number(selectCell.dataset.num);
+      if (selectCell.classList.contains('selected')) {
+        cancelCardNow(num);
+      } else if (selectCell.classList.contains('taken')) {
+        showToast('That card was already taken. Pick a free number.', 'warning');
+      } else if (selectCell.classList.contains('locked')) {
+        showToast('Card limit reached. Tap one of your cards to release it.', 'info');
+      } else {
+        buyCardNow(num);
+      }
       return;
     }
 
@@ -755,13 +798,40 @@ socket.on('player_count_updated', (data) => {
 });
 
 socket.on('card_purchased', (data) => {
-  if (!currentGameId || data.gameId === currentGameId) {
-    takenCardsList.add(data.cardNumber);
-    // Taken numbers disappear from the shelf instead of turning into an X.
-    // Keep an optimistic "pending" cell: the buyer's own request is still in
-    // flight and has to restore it if the purchase fails.
-    const cell = document.querySelector(`.select-card-cell[data-num="${data.cardNumber}"]`);
-    if (cell && !cell.classList.contains('pending')) cell.remove();
+  if (currentGameId && data.gameId !== currentGameId) return;
+  takenCardsList.add(data.cardNumber);
+  // Keep every number on the shelf; it turns "taken" (or stays pending for
+  // the buyer whose own request is still in flight).
+  if (playContainer && cachedGame && cachedGame.status === 'WAITING') {
+    cachedGame.takenCardNumbers = Array.from(takenCardsList);
+    updatePlayUI(playContainer, cachedGame);
+  }
+});
+
+// A selected card was released in the waiting room. Everyone sees the number
+// become free again; if it was ours (another tab or this one), remove it from
+// our card list and refresh the wallet.
+socket.on('card_released', async (data) => {
+  if (currentGameId && data.gameId !== currentGameId) return;
+  takenCardsList.delete(data.cardNumber);
+
+  const wasMine = myCards.some((card) => card.cardNumber === data.cardNumber);
+  if (wasMine) {
+    myCards = myCards.filter((card) => card.cardNumber !== data.cardNumber);
+    pendingBingoClaims.delete(data.cardId);
+    if (cachedGame) cachedGame.cards = myCards;
+    try {
+      const user = await getUser();
+      if (cachedGame) cachedGame.user = user;
+      updateStat('wallet', totalBalanceOf({ user }));
+    } catch {
+      // Non-fatal: the wallet refreshes on the next poll/change.
+    }
+  }
+
+  if (cachedGame) cachedGame.takenCardNumbers = Array.from(takenCardsList);
+  if (playContainer && cachedGame && cachedGame.status === 'WAITING') {
+    updatePlayUI(playContainer, cachedGame);
   }
 });
 
@@ -1013,7 +1083,7 @@ const showHowToModal = () => {
           <span class="howto-step-icon" aria-hidden="true">🎟️</span>
           <div class="howto-step-body">
             <span class="howto-step-title">Buy a card</span>
-            <p>Tap any free number on the shelf. You can hold up to ${maxCards} cards in one round.</p>
+            <p>Tap any free number to select it. Tap your card again to release it. You can hold up to ${maxCards} cards in one round.</p>
           </div>
           <span class="howto-step-num" aria-hidden="true">1</span>
         </div>

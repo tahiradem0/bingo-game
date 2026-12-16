@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+﻿import crypto from 'crypto';
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
@@ -12,8 +12,7 @@ import {
   normalizeAccounts
 } from '../paymentAccounts';
 import { getSettings, invalidateSettingsCache } from '../game/engine';
-import { bot, io } from '../server';
-import { creditReferralForDeposit } from './api';
+import { io } from '../server';
 
 const router = Router();
 
@@ -130,6 +129,8 @@ async function paymentState() {
       };
     }),
     paymentModeChangedAt: settings?.paymentModeChangedAt ?? null,
+    // Receipts older than this are rejected automatically. 0 = no age limit.
+    manualReceiptMaxAgeMinutes: Number(settings?.manualReceiptMaxAgeMinutes ?? 1440),
     pendingVerifications,
     approvedToday,
     rejectedToday
@@ -254,6 +255,33 @@ router.post('/payment-mode', async (req, res) => {
   }
 });
 
+// Receipt policy. Only the maximum receipt age is editable here; the matching
+// rules themselves are fixed in services/receipt/verify.ts.
+router.post('/receipt-policy', async (req, res) => {
+  try {
+    const raw = req.body?.manualReceiptMaxAgeMinutes;
+    const minutes = Number(raw);
+    if (!Number.isFinite(minutes) || minutes < 0 || minutes > 60 * 24 * 30) {
+      return res.status(400).json({
+        error: 'Receipt age must be between 0 and 43200 minutes (0 turns the limit off).'
+      });
+    }
+
+    const value = Math.floor(minutes);
+    await prisma.settings.upsert({
+      where: { id: 'singleton' },
+      update: { manualReceiptMaxAgeMinutes: value },
+      create: { id: 'singleton', manualReceiptMaxAgeMinutes: value }
+    });
+
+    invalidateSettingsCache();
+    res.json({ success: true, ...(await paymentState()) });
+  } catch (error) {
+    console.error('Super admin receipt policy error:', error);
+    res.status(500).json({ error: 'Failed to save the receipt policy.' });
+  }
+});
+
 async function bingoState() {
   const [settings, waitingGame, activeGame] = await Promise.all([
     getSettings(),
@@ -319,180 +347,6 @@ router.post('/bingo-settings', async (req, res) => {
   } catch (error) {
     console.error('Super admin Bingo settings update error:', error);
     res.status(500).json({ error: 'Failed to update Bingo settings.' });
-  }
-});
-
-router.get('/verifications', async (req, res) => {
-  try {
-    const status = String(req.query.status ?? 'PENDING').toUpperCase();
-    const allowed = ['PENDING', 'COMPLETED', 'FAILED', 'ALL'];
-    if (!allowed.includes(status)) {
-      return res.status(400).json({ error: 'Invalid status filter.' });
-    }
-
-    const deposits = await prisma.transaction.findMany({
-      where: {
-        type: 'DEPOSIT',
-        paymentMethod: 'MANUAL',
-        ...(status === 'ALL' ? {} : { status: status as any })
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-      include: {
-        user: {
-          select: { id: true, telegramId: true, username: true, firstName: true, lastName: true, phoneNumber: true }
-        }
-      }
-    });
-
-    res.json(deposits);
-  } catch (error) {
-    console.error('Super admin verification list error:', error);
-    res.status(500).json({ error: 'Failed to load manual deposits.' });
-  }
-});
-
-router.post('/verifications/:id/approve', async (req, res) => {
-  try {
-    const deposit = await prisma.transaction.findUnique({
-      where: { id: req.params.id },
-      select: {
-        id: true,
-        userId: true,
-        amount: true,
-        type: true,
-        status: true,
-        paymentMethod: true,
-        proofRef: true,
-        metadata: true,
-        user: { select: { telegramId: true } }
-      }
-    });
-
-    if (
-      !deposit ||
-      deposit.type !== 'DEPOSIT' ||
-      deposit.paymentMethod !== 'MANUAL' ||
-      deposit.status !== 'PENDING'
-    ) {
-      return res.status(409).json({ error: 'This deposit is not pending anymore.' });
-    }
-
-    const processedBy = 'superadmin';
-    const settings = await getSettings();
-    const metadata = {
-      ...((deposit.metadata as Record<string, unknown> | null) || {}),
-      checkedAt: new Date().toISOString(),
-      checkedBy: processedBy,
-      proofRef: deposit.proofRef
-    };
-
-    let credited = false;
-    await prisma.$transaction(async (tx) => {
-      const completed = await tx.transaction.updateMany({
-        where: { id: deposit.id, status: 'PENDING' },
-        data: { status: 'COMPLETED', processedBy, metadata }
-      });
-      if (completed.count === 0) return;
-      credited = true;
-
-      await tx.user.update({
-        where: { id: deposit.userId },
-        data: { depositBalance: { increment: deposit.amount } }
-      });
-      await creditReferralForDeposit(tx, deposit.userId, deposit.amount, settings);
-    });
-
-    if (!credited) {
-      return res.status(409).json({ error: 'This deposit is not pending anymore.' });
-    }
-
-    if (bot && deposit.user?.telegramId) {
-      bot.telegram
-        .sendMessage(
-          deposit.user.telegramId,
-          `✅ Your deposit of ${deposit.amount.toFixed(2)} ETB is confirmed. You can play now.`
-        )
-        .catch(() => undefined);
-    }
-    if (deposit.user?.telegramId) {
-      io.to(`user:${deposit.user.telegramId}`).emit('deposit_updated', {
-        userId: deposit.userId,
-        status: 'COMPLETED',
-        amount: deposit.amount
-      });
-    }
-
-    res.json({ success: true, message: `Deposit of ${deposit.amount.toFixed(2)} ETB approved.` });
-  } catch (error) {
-    console.error('Super admin approve error:', error);
-    res.status(500).json({ error: 'Failed to approve the deposit.' });
-  }
-});
-
-router.post('/verifications/:id/reject', async (req, res) => {
-  try {
-    const reason = String(req.body?.reason ?? '').trim().slice(0, 200);
-    const deposit = await prisma.transaction.findUnique({
-      where: { id: req.params.id },
-      select: {
-        id: true,
-        userId: true,
-        amount: true,
-        type: true,
-        status: true,
-        paymentMethod: true,
-        metadata: true,
-        user: { select: { telegramId: true } }
-      }
-    });
-
-    if (
-      !deposit ||
-      deposit.type !== 'DEPOSIT' ||
-      deposit.paymentMethod !== 'MANUAL' ||
-      deposit.status !== 'PENDING'
-    ) {
-      return res.status(409).json({ error: 'This deposit is not pending anymore.' });
-    }
-
-    const metadata = {
-      ...((deposit.metadata as Record<string, unknown> | null) || {}),
-      checkedAt: new Date().toISOString(),
-      checkedBy: 'superadmin',
-      rejectReason: reason || null
-    };
-
-    const rejected = await prisma.transaction.updateMany({
-      where: { id: deposit.id, status: 'PENDING' },
-      data: { status: 'FAILED', processedBy: 'superadmin', metadata }
-    });
-    if (rejected.count === 0) {
-      return res.status(409).json({ error: 'This deposit is not pending anymore.' });
-    }
-
-    if (bot && deposit.user?.telegramId) {
-      bot.telegram
-        .sendMessage(
-          deposit.user.telegramId,
-          `❌ Your deposit of ${deposit.amount.toFixed(2)} ETB was not confirmed.${
-            reason ? ` Reason: ${reason}.` : ''
-          } Contact support if you did pay.`
-        )
-        .catch(() => undefined);
-    }
-    if (deposit.user?.telegramId) {
-      io.to(`user:${deposit.user.telegramId}`).emit('deposit_updated', {
-        userId: deposit.userId,
-        status: 'FAILED',
-        amount: deposit.amount
-      });
-    }
-
-    res.json({ success: true, message: 'Deposit rejected. No money was added.' });
-  } catch (error) {
-    console.error('Super admin reject error:', error);
-    res.status(500).json({ error: 'Failed to reject the deposit.' });
   }
 });
 

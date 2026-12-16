@@ -53,8 +53,8 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
 
   const pendingBanner = pendingTx
     ? `<div class="txn-banner warn">
-         <span>Payment pending</span>
-         <button id="btn-verify-pending" class="txn-banner-btn">Verify</button>
+         <span>We are checking your payment. Please wait.</span>
+         <button id="btn-verify-pending" class="txn-banner-btn">Check status</button>
        </div>`
     : '';
 

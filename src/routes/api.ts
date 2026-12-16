@@ -25,7 +25,12 @@ import {
 import { config } from '../config';
 import { signSession } from '../session';
 import { enabledAccountsOf, manualAccountsOf, METHOD_LABELS } from '../paymentAccounts';
-import { checkReceipt, extractReference } from '../services/receiptVerifier';
+import {
+  extractReference,
+  extractReceiptUrl,
+  isValidReference
+} from '../services/receiptVerifier';
+import { runManualVerification } from '../services/manualDeposit';
 
 const router = express.Router();
 
@@ -137,6 +142,7 @@ const protectedRoutes = [
   '/user/streak',
   '/game/buy-card',
   '/game/cancel-cards',
+  '/game/cancel-card',
   '/game/bingo',
   '/wallet/deposit',
   '/wallet/verify',
@@ -265,84 +271,10 @@ function streakState(user: any, settings: any) {
   };
 }
 
-/**
- * Referral bookkeeping. Called inside the deposit-completion transaction, so
- * the credit only happens when the deposit is genuinely completed.
- */
-export async function creditReferralForDeposit(
-  tx: Prisma.TransactionClient,
-  referredUserId: string,
-  depositAmount: number,
-  settings: any
-) {
-  const referred = await tx.user.findUnique({
-    where: { id: referredUserId },
-    select: { id: true, referredById: true, referralRewardedAt: true }
-  });
-  if (!referred?.referredById) return;
-
-  const oneTime = Math.max(0, Number(settings?.referralBonus ?? 0));
-  const commissionPct = Math.max(0, Number(settings?.referralCommissionPct ?? 0));
-  const minDeposit = Math.max(0, Number(settings?.referralMinDeposit ?? 50));
-  const cap = Math.max(0, Number(settings?.referralMaxPerUser ?? 0));
-  if (oneTime <= 0 && commissionPct <= 0) return;
-
-  const referrer = await tx.user.findUnique({
-    where: { id: referred.referredById },
-    select: { id: true, referralEarnings: true }
-  });
-  if (!referrer || referrer.id === referredUserId) return;
-
-  let credit = 0;
-  let rewardOneTime = false;
-  if (!referred.referralRewardedAt && oneTime > 0) {
-    const totals = await tx.transaction.aggregate({
-      where: { userId: referredUserId, type: 'DEPOSIT', status: 'COMPLETED' },
-      _sum: { amount: true }
-    });
-    if (Number(totals._sum.amount || 0) >= minDeposit) {
-      credit += oneTime;
-      rewardOneTime = true;
-    }
-  }
-  if (commissionPct > 0 && depositAmount > 0) {
-    credit += (depositAmount * commissionPct) / 100;
-  }
-  credit = Math.round(credit * 100) / 100;
-  if (credit <= 0) return;
-
-  if (cap > 0) {
-    credit = Math.min(credit, Math.max(0, cap - Number(referrer.referralEarnings || 0)));
-  }
-  credit = Math.round(credit * 100) / 100;
-  // A capped reward is not paid, so leave the one-time bonus open for the next
-  // deposit instead of marking it as given.
-  if (credit <= 0) return;
-
-  await tx.user.update({
-    where: { id: referrer.id },
-    data: {
-      winningBalance: { increment: credit },
-      referralEarnings: { increment: credit }
-    }
-  });
-  await tx.transaction.create({
-    data: {
-      userId: referrer.id,
-      amount: credit,
-      type: 'REFERRAL',
-      status: 'COMPLETED',
-      reference: makeReference('REF'),
-      metadata: { referredUserId }
-    }
-  });
-  if (rewardOneTime) {
-    await tx.user.update({
-      where: { id: referredUserId },
-      data: { referralRewardedAt: new Date() }
-    });
-  }
-}
+// Referral bookkeeping lives in services/referrals so the deposit helpers and
+// the admin routes can use it without importing this router.
+import { creditReferralForDeposit } from '../services/referrals';
+export { creditReferralForDeposit } from '../services/referrals';
 
 function totalBalance(user: any): number {
   return (user.welcomeBonus || 0) + (user.depositBalance || 0) + (user.winningBalance || 0);
@@ -916,6 +848,107 @@ router.post('/game/cancel-cards', async (req, res) => {
   }
 });
 
+// Tap a card again in the waiting room to release just that card. The player
+// gets the exact stakes back and the number becomes available to everyone.
+router.post('/game/cancel-card', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    const cardNumber = Number(req.body?.cardNumber);
+    if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > 400) {
+      return res.status(400).json({ error: 'Card number must be between 1 and 400.' });
+    }
+
+    const result = await withDbRetry(() => runLocked(async (tx) => {
+      const game = await tx.game.findFirst({
+        where: { status: 'WAITING' },
+        orderBy: { createdAt: 'desc' }
+      });
+      if (!game) throw new ApiError(409, 'There is no waiting round to change.');
+      if (game.startTime && game.startTime.getTime() <= Date.now()) {
+        throw new ApiError(400, 'Too late to cancel: this round already started.', 'ROUND_STARTED');
+      }
+
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "User" WHERE "telegramId" = ${telegramId} FOR UPDATE
+      `;
+      const user = locked[0];
+      if (!user) throw new ApiError(404, 'User not found.');
+
+      const card = await tx.card.findUnique({
+        where: { gameId_cardNumber: { gameId: game.id, cardNumber } }
+      });
+      if (!card || card.userId !== user.id) {
+        throw new ApiError(404, 'You have not selected this card.', 'CARD_NOT_OWNED');
+      }
+
+      const bonusRefund = Math.max(0, Number(card.bonusStake || 0));
+      const depositRefund = Math.max(0, Number(card.depositStake || 0));
+      const winningRefund = Math.max(0, Number(card.winningStake || 0));
+      const feeRefund = Math.max(0, Number(card.feeAmount || 0));
+      const wagerRestore = Math.max(0, Number(card.wagerApplied || 0));
+      const pricePerCard = Math.round((bonusRefund + depositRefund + winningRefund) * 100) / 100;
+      const potRefund = Math.max(0, Math.round((bonusRefund + depositRefund + winningRefund - feeRefund) * 100) / 100);
+
+      await tx.card.delete({ where: { id: card.id } });
+      const remainingCards = await tx.card.count({
+        where: { gameId: game.id, userId: user.id }
+      });
+
+      const updatedUser = await tx.user.update({
+        where: { id: user.id },
+        data: {
+          welcomeBonus: { increment: bonusRefund },
+          depositBalance: { increment: depositRefund },
+          winningBalance: { increment: winningRefund },
+          wagerRequired: { increment: wagerRestore },
+          totalWagered: { decrement: pricePerCard }
+        }
+      });
+
+      const updatedGame = await tx.game.update({
+        where: { id: game.id },
+        data: {
+          prizePool: { decrement: Math.min(game.prizePool, potRefund) },
+          platformFee: { decrement: Math.min(game.platformFee, feeRefund) },
+          playerCount:
+            remainingCards === 0 && game.playerCount > 0 ? { decrement: 1 } : undefined
+        }
+      });
+
+      return {
+        game: updatedGame,
+        user: updatedUser,
+        refund: Math.round((bonusRefund + depositRefund + winningRefund) * 100) / 100,
+        leftGame: remainingCards === 0
+      };
+    }));
+
+    io.emit('card_released', { gameId: result.game.id, cardNumber });
+    io.emit('prize_pool_updated', { gameId: result.game.id, prizePool: result.game.prizePool });
+    if (result.leftGame) {
+      io.emit('player_count_updated', {
+        gameId: result.game.id,
+        playerCount: result.game.playerCount
+      });
+    }
+
+    res.json({
+      success: true,
+      message: `${result.refund.toFixed(2)} ETB refunded. Card ${cardNumber} is available again.`,
+      refund: result.refund,
+      cardNumber,
+      user: slimUser(result.user)
+    });
+  } catch (error) {
+    if (error instanceof ApiError) return sendError(res, error);
+    const code = (error as any)?.code;
+    if (code === 'P2002' || code === 'P2025') {
+      return res.status(409).json({ error: 'Card was already released. Please try again.' });
+    }
+    sendError(res, error);
+  }
+});
+
 router.post('/game/bingo', async (req, res) => {
   try {
     const telegramId = requireTelegramId(req);
@@ -1187,13 +1220,12 @@ router.post('/wallet/deposit', async (req, res) => {
     const depositMax = Math.max(depositMin, Number(settings?.depositMax ?? 10000));
     const dailyLimit = Math.max(0, Number(settings?.depositDailyLimit ?? 0));
 
-    // Remember the paying phone number so the user does not retype it.
+    // Remember the paying phone number so the user does not retype it. It is
+    // saved only after a manual payment is actually confirmed, so a mistyped or
+    // failed attempt never overwrites the real number.
     const depositPhone = String(req.body?.phoneNumber ?? '').replace(/[^0-9]/g, '');
     if (depositPhone.length < 9 || depositPhone.length > 15) {
       return res.status(400).json({ error: 'Please provide a valid Telebirr phone number.' });
-    }
-    if (depositPhone !== user.phoneNumber) {
-      await prisma.user.update({ where: { id: user.id }, data: { phoneNumber: depositPhone } });
     }
 
     const amount = Math.round(Number(req.body?.amount) * 100) / 100;
@@ -1265,27 +1297,29 @@ router.post('/wallet/deposit', async (req, res) => {
         return res.status(400).json({ error: 'Choose a payment method.', code: 'NO_METHOD' });
       }
 
-      // The player can type the number or paste the whole SMS. Both are
-      // normalised to the reference the checker expects. CBE references keep
-      // their dash.
+      // The player can type the number, paste the receipt link, or paste the
+      // whole SMS. Everything is normalised to the reference the checker needs.
       const typedRef = String(req.body?.proofRef ?? '')
-        .replace(/[^A-Za-z0-9-]/g, '')
-        .slice(0, 40);
+        .replace(/[^A-Za-z0-9&-]/g, '')
+        .slice(0, 60);
       const proofTextRaw =
         typeof req.body?.proofText === 'string' ? req.body.proofText.trim().slice(0, 600) : '';
       const proofRef = (
         (proofTextRaw ? extractReference(account.method, proofTextRaw) : null) ||
+        extractReference(account.method, typedRef) ||
         typedRef ||
         ''
       ).toUpperCase();
-      const proofUrlRaw = typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : '';
 
-      if (proofRef.length < 6) {
+      if (!proofRef || !isValidReference(account.method, proofRef)) {
         return res.status(400).json({
-          error: `We could not find a ${METHOD_LABELS[account.method]} transaction number. Paste the full payment message or type the number.`,
-          code: 'NO_REFERENCE'
+          error: `That does not look like a ${METHOD_LABELS[account.method]} transaction number. Paste the full payment message or the receipt link.`,
+          code: 'INVALID_REFERENCE'
         });
       }
+
+      const providedUrl = typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : '';
+      const proofUrlRaw = providedUrl || extractReceiptUrl(proofTextRaw) || '';
       if (proofUrlRaw && !/^https?:\/\/[^\s]+$/i.test(proofUrlRaw)) {
         return res.status(400).json({ error: 'The receipt link must start with http:// or https://.' });
       }
@@ -1301,8 +1335,9 @@ router.post('/wallet/deposit', async (req, res) => {
         });
       }
 
-      const auto = await checkReceipt(account, proofRef, amount);
-      const autoVerified = auto.outcome === 'VERIFIED';
+      // The deposit is stored as pending first. The public receipt check runs
+      // after the reply, because the bank pages regularly take longer than the
+      // browser's request timeout. The result credits or rejects the row.
       const metadata = {
         method: 'manual',
         payMethod: account.method,
@@ -1310,71 +1345,51 @@ router.post('/wallet/deposit', async (req, res) => {
         accountName: account.name,
         payerPhone: depositPhone,
         proofText: proofTextRaw || null,
-        autoCheck: auto.outcome,
-        autoReason: auto.reason,
-        autoCheckedAt: new Date().toISOString()
+        autoCheck: 'PENDING',
+        autoReason: 'Waiting for the automatic receipt check',
+        verifyAttempts: 0
       };
 
+      let depositId: string | null = null;
       try {
-        await prisma.$transaction(async (tx) => {
-          await tx.transaction.create({
-            data: {
-              userId: user.id,
-              amount,
-              type: 'DEPOSIT',
-              status: autoVerified ? 'COMPLETED' : 'PENDING',
-              reference: txRef,
-              paymentMethod: 'MANUAL',
-              proofRef,
-              proofUrl: proofUrlRaw || null,
-              processedBy: autoVerified ? 'auto-verifier' : null,
-              metadata
-            }
-          });
-
-          if (autoVerified) {
-            await tx.user.update({
-              where: { id: user.id },
-              data: { depositBalance: { increment: amount } }
-            });
-            await creditReferralForDeposit(tx, user.id, amount, settings);
-          }
+        const created = await prisma.transaction.create({
+          data: {
+            userId: user.id,
+            amount,
+            type: 'DEPOSIT',
+            status: 'PENDING',
+            reference: txRef,
+            paymentMethod: 'MANUAL',
+            proofRef,
+            proofUrl: proofUrlRaw || null,
+            metadata
+          },
+          select: { id: true }
         });
+        depositId = created.id;
       } catch (error: any) {
         if (error?.code === 'P2002') {
-          return res.status(409).json({ error: 'This transaction number was already used.' });
+          return res.status(409).json({
+            error: 'This transaction number was already used.',
+            code: 'REFERENCE_USED'
+          });
         }
         throw error;
       }
 
-      const message = autoVerified
-        ? `Payment checked. ${amount.toFixed(2)} ETB is in your balance.`
-        : auto.outcome === 'FAILED'
-          ? `We could not match this payment: ${auto.reason}. An admin will check it.`
-          : 'Payment sent for a check. Your balance updates after the admin confirms it.';
+      if (depositId) {
+        void runManualVerification(depositId).catch((error) =>
+          console.error('[deposit] background receipt check failed:', error?.message || error)
+        );
+      }
 
-      if (autoVerified) {
-        if (bot) {
-          bot.telegram
-            .sendMessage(
-              user.telegramId,
-              `✅ Your deposit of ${amount.toFixed(2)} ETB is confirmed. You can play now.`
-            )
-            .catch(() => undefined);
-        }
-        io.to(`user:${user.telegramId}`).emit('deposit_updated', {
-          userId: user.id,
-          status: 'COMPLETED',
-          amount
-        });
-      } else if (bot && config.adminTelegramIds.length > 0) {
+      if (bot && config.adminTelegramIds.length > 0) {
         const notice = [
-          '💳 New manual deposit needs a check',
+          '💳 New manual deposit',
           `Amount: ${amount.toFixed(2)} ETB`,
           `Account: ${account.method} ${account.number}`,
           `Payer number: ${depositPhone}`,
           `Transaction: ${proofRef}`,
-          `Auto check: ${auto.outcome} - ${auto.reason}`,
           proofUrlRaw ? `Receipt: ${proofUrlRaw}` : '',
           `Player: ${user.username ? '@' + user.username : user.firstName || user.id}`
         ]
@@ -1385,14 +1400,17 @@ router.post('/wallet/deposit', async (req, res) => {
         }
       }
 
-      return res.json({
+      return res.status(202).json({
         success: true,
         manual: true,
-        autoVerified,
-        checkOutcome: auto.outcome,
+        checking: true,
+        autoVerified: false,
+        status: 'PENDING',
+        checkOutcome: 'PENDING',
         txRef,
         amount,
-        message,
+        message:
+          'Payment received. We are checking your receipt now — this usually takes a few seconds. We will message you when it is confirmed.',
         instructions: {
           phone: account.number,
           name: account.name,
@@ -1565,20 +1583,27 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
       return res.status(404).json({ error: 'Transaction not found.' });
     }
     if (transaction.status !== 'PENDING') {
+      const metadata = (transaction.metadata as any) || {};
       return res.json({
         success: transaction.status === 'COMPLETED',
         status: transaction.status,
+        reason: metadata.rejectReason || metadata.autoReason || null,
         message:
           transaction.status === 'COMPLETED'
             ? 'Payment already processed.'
-            : 'This payment did not complete.'
+            : metadata.rejectReason || 'This payment could not be confirmed.'
       });
     }
     if (transaction.paymentMethod === 'MANUAL') {
+      const metadata = (transaction.metadata as any) || {};
       return res.json({
         success: false,
         status: 'PENDING',
-        message: 'Your payment is waiting for an admin check. This can take a few minutes.'
+        checking: true,
+        checkOutcome: metadata.autoCheck || 'PENDING',
+        reason: metadata.autoReason || null,
+        message:
+          'We are still checking your receipt with the bank. Please wait a little — we will message you when it is confirmed.'
       });
     }
 
@@ -1591,7 +1616,7 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
     const verifyResponse = await axios.get(
       `https://api.chapa.co/v1/transaction/verify/${encodeURIComponent(req.params.tx_ref)}`,
       {
-        headers: { Authorization: `Bearer ${config.chapaSecretKey}` },
+        headers: { Authorization: `Bearer ${chapaKey}` },
         timeout: 20000
       }
     );

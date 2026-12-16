@@ -6,6 +6,10 @@ import api, {
   getAdminPayouts,
   approvePayout,
   rejectPayout,
+  getAdminVerifications,
+  approveVerification,
+  rejectVerification,
+  recheckVerification,
   errorMessage,
   getApiBaseUrl
 } from './api.js';
@@ -25,7 +29,7 @@ const refreshDashboard = async () => {
   try {
     const stats = await getAdminStats();
     renderStats(stats);
-    await Promise.allSettled([fetchHistory(), fetchPayouts(), fetchReferrals()]);
+    await Promise.allSettled([fetchHistory(), fetchPayouts(), fetchReferrals(), fetchVerifications()]);
   } catch {
     // Keep the last good numbers on screen.
   } finally {
@@ -82,6 +86,7 @@ const attemptLogin = async (password) => {
     fetchHistory();
     fetchPayouts();
     fetchReferrals();
+    fetchVerifications();
     if (!controlsBound) bindControls();
     startLive();
   } catch (loginError) {
@@ -290,6 +295,167 @@ const bindControls = () => {
 
   document.getElementById('btn-refresh-payouts')?.addEventListener('click', fetchPayouts);
   document.getElementById('btn-refresh-referrals')?.addEventListener('click', fetchReferrals);
+  document.getElementById('btn-refresh-verifications')?.addEventListener('click', () => {
+    fetchVerifications().catch((error) => showToast(errorMessage(error, 'Failed to load deposits'), 'error'));
+  });
+  document.getElementById('verify-status')?.addEventListener('change', () => {
+    fetchVerifications().catch((error) => showToast(errorMessage(error, 'Failed to load deposits'), 'error'));
+  });
+  document.getElementById('verifications-list')?.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const card = button.closest('.verify-card');
+    const id = card?.getAttribute('data-id');
+    if (!id) return;
+    handleVerificationAction(button.dataset.action, id, card?.getAttribute('data-autocheck') || '');
+  });
+};
+
+const verificationStatusLabel = (status) => {
+  if (status === 'PENDING') return 'Needs review';
+  if (status === 'COMPLETED') return 'Approved';
+  if (status === 'FAILED') return 'Rejected';
+  return status || '-';
+};
+
+const renderVerifications = (deposits) => {
+  const container = document.getElementById('verifications-list');
+  if (!container) return;
+
+  if (!Array.isArray(deposits) || deposits.length === 0) {
+    container.innerHTML = '<div class="payout-empty">No manual deposits here.</div>';
+    return;
+  }
+
+  container.innerHTML = deposits
+    .map((deposit) => {
+      const user = deposit.user || {};
+      const who =
+        user.username
+          ? `@${user.username}`
+          : [user.firstName, user.lastName].filter(Boolean).join(' ') ||
+            user.telegramId ||
+            'Player';
+      const metadata = deposit.metadata || {};
+      const parsed = metadata.parsedReceipt || null;
+      const when = deposit.createdAt ? new Date(deposit.createdAt).toLocaleString() : '';
+      const receiptLink = deposit.proofUrl
+        ? `<a href="${escapeHtml(deposit.proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7ab8ff;">Open receipt link</a>`
+        : '<span style="color:#666;">No receipt link</span>';
+      const autoCheck = metadata.autoCheck
+        ? `<div class="verify-meta"><span>Automatic check: <b>${escapeHtml(metadata.autoCheck)}</b></span>${
+            metadata.autoReason ? `<span>${escapeHtml(metadata.autoReason)}</span>` : ''
+          }</div>`
+        : '';
+      const parsedLine = parsed
+        ? `<div class="verify-meta">
+             <span>Receipt amount: <b>${parsed.amount != null ? `${Number(parsed.amount).toFixed(2)} ETB` : '-'}</b></span>
+             <span>Name: <b>${escapeHtml(parsed.name || '-')}</b></span>
+             <span>Account: <b>${escapeHtml(parsed.account || '-')}</b></span>
+             <span>Status: <b>${escapeHtml(parsed.status || '-')}</b></span>
+             <span>Date: <b>${escapeHtml(parsed.date ? new Date(parsed.date).toLocaleString() : '-')}</b></span>
+           </div>`
+        : '';
+      const reasonBox =
+        deposit.status === 'PENDING' && metadata.autoReason
+          ? `<div class="verify-reason">Why it is waiting: ${escapeHtml(metadata.autoReason)}</div>`
+          : deposit.status === 'FAILED' && metadata.rejectReason
+            ? `<div class="verify-reason bad">Rejected: ${escapeHtml(metadata.rejectReason)}</div>`
+            : metadata.override
+              ? `<div class="verify-reason">Approved anyway by admin${
+                  metadata.overrideReason ? `: ${escapeHtml(metadata.overrideReason)}` : ''
+                }</div>`
+              : '';
+      const pending = deposit.status === 'PENDING';
+      const notVerified = metadata.autoCheck !== 'VERIFIED';
+      const actions = pending
+        ? `<div class="verify-actions">
+             <button class="btn btn-recheck" data-action="recheck">Re-check receipt</button>
+             <button class="btn ${notVerified ? 'btn-override' : 'btn-approve'}" data-action="approve">${
+               notVerified ? 'Approve anyway' : 'Approve and add money'
+             }</button>
+             <button class="btn btn-reject" data-action="reject">Reject</button>
+           </div>`
+        : '';
+
+      return `
+        <div class="verify-card" data-id="${escapeHtml(deposit.id)}" data-autocheck="${escapeHtml(metadata.autoCheck || '')}">
+          <div class="verify-top">
+            <div>
+              <div class="verify-amount">${Number(deposit.amount || 0).toFixed(2)} ETB</div>
+              <div class="verify-meta">
+                <span><b>${escapeHtml(who)}</b></span>
+                <span>Payer number: <b>${escapeHtml(metadata.payerPhone || user.phoneNumber || '-')}</b></span>
+                <span>Paid to: <b>${escapeHtml(metadata.payMethod || '-')} ${escapeHtml(metadata.accountNumber || '')}</b></span>
+              </div>
+            </div>
+            <span class="verify-status ${escapeHtml(deposit.status || '')}">${escapeHtml(verificationStatusLabel(deposit.status))}</span>
+          </div>
+          <div class="verify-meta">
+            <span>Transaction: <b>${escapeHtml(deposit.proofRef || metadata.originalProofRef || '-')}</b></span>
+            <span>Submitted: <b>${escapeHtml(when)}</b></span>
+            <span>${receiptLink}</span>
+          </div>
+          ${autoCheck}
+          ${parsedLine}
+          ${reasonBox}
+          ${actions}
+        </div>
+      `;
+    })
+    .join('');
+};
+
+const fetchVerifications = async () => {
+  const container = document.getElementById('verifications-list');
+  if (!container) return;
+  const status = document.getElementById('verify-status')?.value || 'PENDING';
+  const deposits = await getAdminVerifications(status);
+  renderVerifications(deposits);
+};
+
+const handleVerificationAction = async (action, id, autoCheck) => {
+  try {
+    if (action === 'recheck') {
+      const button = document.querySelector(`.verify-card[data-id="${CSS.escape(id)}"] .btn-recheck`);
+      if (button) {
+        button.disabled = true;
+        button.innerText = 'Checking...';
+      }
+      const result = await recheckVerification(id);
+      showToast(result.message || 'Receipt re-checked.', result.outcome === 'FAILED' ? 'error' : 'success');
+    } else if (action === 'approve') {
+      let payload = {};
+      if (autoCheck !== 'VERIFIED') {
+        const reason = window.prompt(
+          'This receipt did not pass the automatic check. Type why you are approving it anyway:'
+        );
+        if (reason === null) return;
+        if (reason.trim().length < 3) {
+          showToast('Please write a short reason for approving anyway.', 'error');
+          return;
+        }
+        payload = { override: true, reason: reason.trim() };
+      } else if (!window.confirm('Add this money to the player wallet?')) {
+        return;
+      }
+      const result = await approveVerification(id, payload);
+      showToast(result.message || 'Deposit approved.', 'success');
+    } else if (action === 'reject') {
+      const reason = window.prompt('Reason for rejecting this deposit?');
+      if (reason === null) return;
+      if (reason.trim().length < 3) {
+        showToast('Please write a short reason so the player understands.', 'error');
+        return;
+      }
+      const result = await rejectVerification(id, reason.trim());
+      showToast(result.message || 'Deposit rejected.', 'success');
+    }
+  } catch (error) {
+    showToast(errorMessage(error, 'Action failed. Please try again.'), 'error');
+  } finally {
+    fetchVerifications().catch(() => undefined);
+  }
 };
 
 const fetchHistory = async () => {

@@ -12,7 +12,7 @@
     "prisma:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:migrate": "node scripts/migrate.js",
-    "test": "npm run build && node --test tests/gameEngine.test.js",
+    "test": "npm run build && node --test tests/gameEngine.test.js tests/receiptVerifier.test.js",
     "seed:test": "ts-node --transpile-only scripts/seed-test-data.ts",
     "clear:data": "node scripts/clear-platform-data.js"
   },
@@ -23,6 +23,7 @@
   "dependencies": {
     "@prisma/client": "^6.19.3",
     "axios": "^1.18.1",
+    "cheerio": "^1.2.0",
     "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
@@ -30,6 +31,7 @@
     "express-rate-limit": "^8.6.0",
     "helmet": "^8.3.0",
     "multer": "^2.2.0",
+    "pdf-parse": "^2.4.5",
     "pg": "^8.22.0",
     "prisma": "^6.19.3",
     "socket.io": "^4.8.3",
