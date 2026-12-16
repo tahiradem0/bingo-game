@@ -31,6 +31,7 @@ import {
   isValidReference
 } from '../services/receiptVerifier';
 import { runManualVerification } from '../services/manualDeposit';
+import { requestWithdrawal, WithdrawalError } from '../services/withdrawals';
 
 const router = express.Router();
 
@@ -1666,157 +1667,30 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
 router.post('/wallet/withdraw', async (req, res) => {
   try {
     const telegramId = requireTelegramId(req);
-    const rawAmount = Number(req.body?.amount);
-    const amount = Math.round(rawAmount * 100) / 100;
-    const payoutPhoneRaw = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
-    const payoutName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : null;
-
-    const digits = payoutPhoneRaw.replace(/[^0-9]/g, '');
-    if (digits.length < 9 || digits.length > 15) {
-      return res.status(400).json({ error: 'Please provide a valid Telebirr phone number.' });
-    }
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({ error: 'Invalid withdrawal amount.' });
-    }
-
-    const settings = await getSettings();
-    const minWithdrawal = Math.max(0, Number(settings?.minWithdrawal ?? 50));
-    const minGamesPlayed = Math.max(0, Number(settings?.minGamesPlayed ?? 5));
-    const feeMode = settings?.withdrawalFeeMode === 'FLAT' ? 'FLAT' : 'PERCENT';
-
-    let withdrawalFee: number;
-    if (feeMode === 'FLAT') {
-      withdrawalFee = Math.max(0, Number(settings?.withdrawalFee ?? 20));
-    } else {
-      const feePct = Math.max(0, Number(settings?.withdrawalFeePct ?? 2));
-      const feeMin = Math.max(0, Number(settings?.withdrawalFeeMin ?? 0));
-      const feeMax = Math.max(feeMin, Number(settings?.withdrawalFeeMax ?? 0));
-      withdrawalFee = (amount * feePct) / 100;
-      withdrawalFee = Math.max(feeMin, withdrawalFee);
-      if (feeMax > 0) withdrawalFee = Math.min(feeMax, withdrawalFee);
-    }
-    withdrawalFee = Math.min(amount, Math.round(withdrawalFee * 100) / 100);
-
-    if (amount < minWithdrawal) {
-      return res.status(400).json({ error: `Minimum withdrawal is ${minWithdrawal.toFixed(2)} ETB.` });
-    }
-    if (amount <= withdrawalFee) {
-      return res
-        .status(400)
-        .json({ error: `Withdrawal amount must be greater than the ${withdrawalFee.toFixed(2)} ETB fee.` });
-    }
-
-    const result = await runSerializable(async (tx) => {
-      const locked = await tx.$queryRaw<
-        Array<{
-          id: string;
-          depositBalance: number;
-          winningBalance: number;
-          gamesPlayed: number;
-          totalWagered: number;
-          wagerRequired: number;
-        }>
-      >`
-        SELECT "id", "depositBalance", "winningBalance", "gamesPlayed", "totalWagered", "wagerRequired"
-        FROM "User"
-        WHERE "telegramId" = ${telegramId}
-        FOR UPDATE
-      `;
-      const user = locked[0];
-      if (!user) throw new ApiError(404, 'User not found.');
-
-      if (user.gamesPlayed < minGamesPlayed) {
-        throw new ApiError(400, `You must finish at least ${minGamesPlayed} games before withdrawing.`);
-      }
-
-      // Bonus-funded winnings stay locked until the play-through is complete.
-      const rolloverRemaining = Math.max(
-        0,
-        Number(user.wagerRequired || 0) - Number(user.totalWagered || 0)
-      );
-      const lockedWinning = Math.min(Number(user.winningBalance || 0), rolloverRemaining);
-      const withdrawableWinning = Math.max(0, Number(user.winningBalance || 0) - lockedWinning);
-      const available = Number(user.depositBalance || 0) + withdrawableWinning;
-
-      if (available < amount) {
-        if (lockedWinning > 0) {
-          throw new ApiError(
-            400,
-            `${lockedWinning.toFixed(2)} ETB of winnings is still locked by the bonus play-through. Wager ${rolloverRemaining.toFixed(2)} ETB more to unlock it.`,
-            'WAGER_LOCKED'
-          );
-        }
-        throw new ApiError(400, 'Insufficient withdrawable funds.', 'INSUFFICIENT_BALANCE');
-      }
-
-      const fromWinning = Math.min(withdrawableWinning, amount);
-      const fromDeposit = amount - fromWinning;
-
-      const updatedUser = await tx.user.update({
-        where: { id: user.id },
-        data: {
-          winningBalance: Number(user.winningBalance || 0) - fromWinning,
-          depositBalance: Number(user.depositBalance || 0) - fromDeposit,
-          phoneNumber: digits
-        }
-      });
-
-      const payout = await tx.transaction.create({
-        data: {
-          userId: user.id,
-          amount,
-          type: 'WITHDRAW',
-          status: 'PENDING',
-          reference: makeReference('WD'),
-          payoutPhone: digits,
-          payoutName,
-          metadata: {
-            fromWinning,
-            fromDeposit,
-            fee: withdrawalFee,
-            feeMode,
-            finalAmount: Math.round((amount - withdrawalFee) * 100) / 100
-          }
-        }
-      });
-
-      return {
-        payout,
-        user: updatedUser,
-        fee: withdrawalFee,
-        finalAmount: Math.round((amount - withdrawalFee) * 100) / 100
-      };
+    const result = await requestWithdrawal(telegramId, {
+      amount: req.body?.amount,
+      phoneNumber: req.body?.phoneNumber,
+      fullName: req.body?.fullName
     });
-
-    // Notify configured admin Telegram accounts (best effort, non-blocking).
-    if (config.adminTelegramIds.length > 0) {
-      import('../server')
-        .then(({ bot }) => {
-          if (!bot) return;
-          const text = `💸 Withdrawal request\nUser: @${result.user.username || result.user.id}\nAmount: ${amount} ETB\nPhone: ${payoutPhoneRaw}\nNet: ${result.finalAmount} ETB\nRef: ${result.payout.reference}`;
-          Promise.all(
-            config.adminTelegramIds.map((adminId) =>
-              bot.telegram.sendMessage(adminId, text).catch(() => undefined)
-            )
-          );
-        })
-        .catch(() => undefined);
-    }
 
     res.json({
       success: true,
       status: 'PENDING',
       message: 'Withdrawal request submitted. An admin will review it.',
-      amount,
+      amount: Math.round(Number(req.body?.amount) * 100) / 100,
       fee: result.fee,
       finalAmount: result.finalAmount,
       reference: result.payout.reference,
       balance: slimUser(result.user)
     });
   } catch (error) {
+    if (error instanceof WithdrawalError) {
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
     sendError(res, error);
   }
 });
+
 
 router.get('/wallet/withdrawals', async (req, res) => {
   try {
