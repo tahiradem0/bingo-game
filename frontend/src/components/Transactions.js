@@ -1,4 +1,4 @@
-import { deposit, withdraw, verifyDeposit, getConfig, getUser, getWithdrawals, getReferral, errorMessage } from '../api.js';
+import { deposit, withdraw, verifyDeposit, getConfig, getUser, getWithdrawals, errorMessage } from '../api.js';
 import { showToast, escapeHtml } from '../utils.js';
 
 const formatMoney = (value) => Number(value || 0).toFixed(2);
@@ -102,9 +102,6 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
     : '';
 
   if (step !== 'pay' || !draft) {
-    const quick = [100, 300, 500, 1000, 3000, 5000].filter(
-      (value) => value >= depMin && value <= depMax
-    );
     const notes = manualNote || 'Send the exact amount. A different amount can fail the check.';
     const noAccounts = accountList.length === 0;
 
@@ -116,23 +113,10 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
         <div class="txn-card">
           ${pendingBanner}
 
-          <div class="txn-chips">
-            <span>Min ${formatMoney(depMin)}</span>
-            <span>Max ${formatMoney(depMax)}</span>
-            ${dailyLimit > 0 ? `<span>Daily ${formatMoney(dailyLimit)}</span>` : ''}
-          </div>
-
           <label class="txn-field">
             <span>Amount (ETB)</span>
             <input type="number" id="dep-amount" placeholder="100" min="${depMin}" max="${depMax}" inputmode="numeric">
           </label>
-
-          ${quick.length
-        ? `<div class="pay-quick" id="pay-quick">
-                   ${quick.map((value) => `<button type="button" data-amount="${value}">${value}</button>`).join('')}
-                 </div>`
-        : ''
-      }
 
           <p class="pay-section-title">Select payment method</p>
 
@@ -176,13 +160,6 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
     `;
 
     if (pendingTx) watchPendingDeposit(container, pendingTx);
-
-    document.getElementById('pay-quick')?.addEventListener('click', (event) => {
-      const button = event.target.closest('button[data-amount]');
-      if (!button) return;
-      const input = document.getElementById('dep-amount');
-      if (input) input.value = button.dataset.amount;
-    });
 
     document.getElementById('pay-methods')?.addEventListener('click', (event) => {
       const button = event.target.closest('.pay-method');
@@ -366,15 +343,6 @@ const renderVerifyStep = (container, ctx, draft) => {
 
         <button id="btn-submit-verify" class="btn txn-submit" type="button">Submit verification</button>
         <button id="btn-chat-agent" class="btn txn-submit verify-chat" type="button">Chat with agent</button>
-
-        <div class="referral-card" id="verify-referral">
-          <p class="referral-card-title">Invite friends and earn</p>
-          <p class="referral-card-text" id="verify-referral-text">Loading your referral link…</p>
-          <div class="referral-card-row">
-            <input id="verify-referral-link" type="text" readonly value="">
-            <button id="btn-copy-referral" class="pay-copy" type="button">Copy</button>
-          </div>
-        </div>
       </div>
     </div>
   `;
@@ -394,44 +362,6 @@ const renderVerifyStep = (container, ctx, draft) => {
     renderManualDeposit(container, ctx, 'pay', draft);
   });
   document.getElementById('btn-chat-agent')?.addEventListener('click', openSupport);
-
-  // The referral share card is loaded here so the deposit screen stays fast.
-  getReferral()
-    .then((data) => {
-      const text = document.getElementById('verify-referral-text');
-      const link = document.getElementById('verify-referral-link');
-      if (!text || !link) return;
-      const bonus = Number(data?.bonus || 0);
-      if (data?.link) {
-        text.textContent =
-          bonus > 0
-            ? `Share your link. You earn ${formatMoney(bonus)} ETB when a friend joins and deposits.`
-            : 'Share your link with friends who want to play.';
-        link.value = data.link;
-      } else if (data?.code) {
-        text.textContent = `Your referral code is ${data.code}. Share it with friends.`;
-        link.value = data.code;
-      } else {
-        text.textContent = 'Your referral link will appear here after your first game.';
-        link.value = '';
-      }
-    })
-    .catch(() => {
-      const text = document.getElementById('verify-referral-text');
-      if (text) text.textContent = 'Your referral link is not available right now.';
-    });
-
-  document.getElementById('btn-copy-referral')?.addEventListener('click', async () => {
-    const link = document.getElementById('verify-referral-link');
-    if (!link?.value) return showToast('No referral link to copy yet.', 'info');
-    try {
-      await navigator.clipboard.writeText(link.value);
-      showToast('Referral link copied.', 'success');
-    } catch {
-      link.select();
-      showToast('Press and hold the link to copy it.', 'info');
-    }
-  });
 
   document.getElementById('btn-submit-verify')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
