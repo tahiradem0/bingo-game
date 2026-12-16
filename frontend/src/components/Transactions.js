@@ -10,9 +10,9 @@ const METHOD_TITLES = {
 };
 
 const METHOD_LOGOS = {
-  TELEBIRR: '/logos/telebirr.svg',
-  CBE: '/logos/cbe.svg',
-  BOA: '/logos/boa.svg'
+  TELEBIRR: '/logos/telebirr.jpg',
+  CBE: '/logos/cbe.jpg',
+  BOA: '/logos/boa.jpg'
 };
 
 const methodLogo = (method, extraClass = '') =>
@@ -84,39 +84,36 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
             <input type="number" id="dep-amount" placeholder="100" min="${depMin}" max="${depMax}" inputmode="numeric">
           </label>
 
-          ${
-            quick.length
-              ? `<div class="pay-quick" id="pay-quick">
+          ${quick.length
+        ? `<div class="pay-quick" id="pay-quick">
                    ${quick.map((value) => `<button type="button" data-amount="${value}">${value}</button>`).join('')}
                  </div>`
-              : ''
-          }
+        : ''
+      }
 
           <p class="pay-section-title">Select payment method</p>
 
-          ${
-            noAccounts
-              ? `<div class="txn-banner warn">Deposits are paused. Please ask support for the payment number.</div>`
-              : `<div class="pay-methods" id="pay-methods">
+          ${noAccounts
+        ? `<div class="txn-banner warn">Deposits are paused. Please ask support for the payment number.</div>`
+        : `<div class="pay-methods" id="pay-methods">
                    ${accountList
-                     .map(
-                       (account, index) => `
+          .map(
+            (account, index) => `
                          <button type="button" class="pay-method${index === 0 ? ' selected' : ''}" data-account="${escapeHtml(
-                           account.id
-                         )}">
+              account.id
+            )}">
                            ${methodLogo(account.method)}
                            <span class="pay-method-text">
                              <strong>${escapeHtml(METHOD_TITLES[account.method] || account.method)}</strong>
-                             <small>${escapeHtml(account.number)}${
-                               account.name ? ` · ${escapeHtml(account.name)}` : ''
-                             }</small>
+                             <small>${escapeHtml(account.number)}${account.name ? ` · ${escapeHtml(account.name)}` : ''
+              }</small>
                            </span>
                            <span class="pay-method-check" aria-hidden="true">✓</span>
                          </button>`
-                     )
-                     .join('')}
+          )
+          .join('')}
                  </div>`
-          }
+      }
 
           <p class="txn-note">${escapeHtml(notes)}</p>
 
@@ -334,8 +331,8 @@ const renderVerifyStep = (container, ctx, draft) => {
         <label class="txn-field">
           <span>Phone number that paid</span>
           <input type="tel" id="verify-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(
-            savedPhone
-          )}">
+    savedPhone
+  )}">
         </label>
 
         <label class="txn-field">
@@ -489,14 +486,13 @@ export const renderDeposit = async (container) => {
       <p class="txn-sub">Add funds with Telebirr or Chapa.</p>
 
       <div class="txn-card">
-        ${
-          pendingTx
-            ? `<div class="txn-banner warn">
+        ${pendingTx
+      ? `<div class="txn-banner warn">
                  <span>Payment pending</span>
                  <button id="btn-verify-pending" class="txn-banner-btn">Verify</button>
                </div>`
-            : ''
-        }
+      : ''
+    }
 
         <div class="txn-chips">
           <span>Min ${formatMoney(depMin)}</span>
@@ -522,9 +518,8 @@ export const renderDeposit = async (container) => {
             <li>Enter how much ETB you want to add.</li>
             <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
             <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
-            <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${
-              dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
-            }</li>
+            <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
+    }</li>
           </ol>
         </div>
       </div>
@@ -667,28 +662,25 @@ export const renderWithdraw = async (container) => {
           <span>${minGames} games</span>
         </div>
 
-        ${
-          pending.length > 0
-            ? `<div class="txn-banner warn">
+        ${pending.length > 0
+      ? `<div class="txn-banner warn">
                  <span>${formatMoney(pending[0].amount)} ETB pending approval</span>
                </div>`
-            : ''
-        }
-        ${
-          user && Number(user.lockedWinning || 0) > 0
-            ? `<div class="txn-banner info">
+      : ''
+    }
+        ${user && Number(user.lockedWinning || 0) > 0
+      ? `<div class="txn-banner info">
                  ${formatMoney(user.lockedWinning)} ETB of winnings is locked by the bonus play-through.
                  Wager ${formatMoney(user.rolloverRemaining)} ETB more to unlock it.
                </div>`
-            : ''
-        }
-        ${
-          !user
-            ? `<div class="txn-banner info">Balance did not load. Pull down to refresh.</div>`
-            : available < min && pending.length === 0
-              ? `<div class="txn-banner info">You need at least ${formatMoney(min)} ETB to withdraw.</div>`
-              : ''
-        }
+      : ''
+    }
+        ${!user
+      ? `<div class="txn-banner info">Balance did not load. Pull down to refresh.</div>`
+      : available < min && pending.length === 0
+        ? `<div class="txn-banner info">You need at least ${formatMoney(min)} ETB to withdraw.</div>`
+        : ''
+    }
 
         <label class="txn-field">
           <span>Amount (ETB)</span>
