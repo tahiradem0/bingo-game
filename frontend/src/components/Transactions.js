@@ -38,7 +38,7 @@ const watchPendingDeposit = (container, txRef) => {
   let busy = false;
   const tick = async () => {
     if (busy) return;
-    if (!container.querySelector('.txn-checking')) {
+    if (!document.body.contains(container)) {
       stopPendingWatch();
       return;
     }
@@ -94,13 +94,6 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
     return;
   }
 
-  const pendingBanner = pendingTx
-    ? `<div class="txn-banner info txn-checking">
-         <span class="txn-spinner" aria-hidden="true"></span>
-         <span>Checking your payment now. Your balance will update by itself.</span>
-       </div>`
-    : '';
-
   if (step !== 'pay' || !draft) {
     const notes = manualNote || 'Send the exact amount. A different amount can fail the check.';
     const noAccounts = accountList.length === 0;
@@ -111,8 +104,6 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
         <p class="txn-sub">Pay by Telebirr or bank transfer, then confirm your payment.</p>
 
         <div class="txn-card">
-          ${pendingBanner}
-
           <label class="txn-field">
             <span>Amount (ETB)</span>
             <input type="number" id="dep-amount" placeholder="100" min="${depMin}" max="${depMax}" inputmode="numeric">
@@ -439,20 +430,6 @@ export const renderDeposit = async (container) => {
       <p class="txn-sub">Add funds with Telebirr or Chapa.</p>
 
       <div class="txn-card">
-        ${pendingTx
-      ? `<div class="txn-banner info txn-checking">
-                 <span class="txn-spinner" aria-hidden="true"></span>
-                 <span>Waiting for your payment. This page updates by itself.</span>
-               </div>`
-      : ''
-    }
-
-        <div class="txn-chips">
-          <span>Min ${formatMoney(depMin)}</span>
-          <span>Max ${formatMoney(depMax)}</span>
-          ${dailyLimit > 0 ? `<span>Daily ${formatMoney(dailyLimit)}</span>` : ''}
-        </div>
-
         <label class="txn-field">
           <span>Amount (ETB)</span>
           <input type="number" id="dep-amount" placeholder="100" min="${depMin}" max="${depMax}" inputmode="numeric">
@@ -471,8 +448,7 @@ export const renderDeposit = async (container) => {
             <li>Enter how much ETB you want to add.</li>
             <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
             <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
-            <li>Finish the payment and come back here. Your balance updates by itself.${dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
-    }</li>
+            <li>Finish the payment and come back here. Your balance updates by itself.</li>
           </ol>
         </div>
       </div>
