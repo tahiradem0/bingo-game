@@ -140,12 +140,12 @@ export function evaluateReceipt(
   if (receipt.status) {
     if (!completedStatus(receipt.status)) {
       return fail(
-        `This payment is not complete yet (status: ${receipt.status}). Please wait a moment and try again.`,
+        `This payment is not complete yet (status: ${receipt.status}).`,
         receipt
       );
     }
   } else if (receipt.provider === 'TELEBIRR') {
-    return fail('This receipt does not show the payment status. Please send the full receipt message.', receipt);
+    return fail('The receipt does not show the payment status.', receipt);
   }
 
   // 2. The receipt has to be the transaction the player submitted. Providers
@@ -159,7 +159,7 @@ export function evaluateReceipt(
     const normalize = (value: string) => value.replace(/[\s-&]/g, '').toUpperCase();
     if (normalize(printed) !== normalize(submittedReference)) {
       return fail(
-        'This receipt is for a different transaction. Please send the receipt for this payment.',
+        'This receipt is for a different transaction.',
         receipt
       );
     }
@@ -169,29 +169,29 @@ export function evaluateReceipt(
   // receipt shows more, the check passes and the deposit is credited with the
   // amount on the receipt.
   if (receipt.amount === null || receipt.amount === undefined) {
-    return fail('The receipt does not show the amount. Please send the full receipt message.', receipt);
+    return fail('The receipt does not show the amount.', receipt);
   }
   const receiptAmount = Number(receipt.amount);
   if (!Number.isFinite(receiptAmount) || receiptAmount <= 0) {
-    return fail('The receipt does not show the amount. Please send the full receipt message.', receipt);
+    return fail('The receipt does not show the amount.', receipt);
   }
   if (receiptAmount < amount - 0.005) {
     return fail(
-      `This receipt shows ${receiptAmount.toFixed(2)} ETB, but you entered ${amount.toFixed(2)} ETB. Please check the amount and try again.`,
+      `This receipt amount is ${receiptAmount.toFixed(2)} ETB. You entered ${amount.toFixed(2)} ETB.`,
       receipt
     );
   }
 
   // 4. Receiver account: required, and must be the account the player chose.
   if (!clean(receipt.account)) {
-    return fail('The receipt does not show the receiving account. Please send the full receipt message.', receipt);
+    return fail('The receipt does not show the receiving account.', receipt);
   }
   if (!expected.number) {
     return unverifiable('This payment account has no number set, so an admin must check it', receipt);
   }
   if (!numberMatches(expected.number, receipt.account)) {
     return fail(
-      'This receipt is not for our account. It is a payment to a different account. Please send the receipt of your payment to our account.',
+      'This receipt is for a different account, not our account.',
       receipt
     );
   }
@@ -201,11 +201,11 @@ export function evaluateReceipt(
     return unverifiable('This payment account has no holder name set, so an admin must check it', receipt);
   }
   if (!clean(receipt.name)) {
-    return fail('The receipt does not show the receiver name. Please send the full receipt message.', receipt);
+    return fail('The receipt does not show the receiver name.', receipt);
   }
   if (!nameMatches(expected.name, receipt.name)) {
     return fail(
-      'This receipt shows a different account holder name. It is not a payment to our account. Please send the correct receipt.',
+      'This receipt shows a different account holder name.',
       receipt
     );
   }
@@ -214,7 +214,7 @@ export function evaluateReceipt(
   if (options.payerPhone && clean(receipt.payerPhone)) {
     if (!numberMatches(options.payerPhone, receipt.payerPhone)) {
       return fail(
-        'This receipt was paid from a different phone number. Please use the phone number that made the payment.',
+        'This receipt was paid from a different phone.',
         receipt
       );
     }
@@ -225,15 +225,15 @@ export function evaluateReceipt(
     if (isCbePdf(receipt)) {
       return unverifiable('The CBE receipt date could not be read, so an admin must check it', receipt);
     }
-    return fail('The receipt does not show a valid payment date. Please send the full receipt message.', receipt);
+    return fail('The receipt does not show a valid payment date.', receipt);
   }
 
   const age = ageInMinutes(receipt.paidAt, now);
   if (age < -FUTURE_TOLERANCE_MINUTES) {
-    return fail('This receipt date is in the future. Please check the date on the receipt.', receipt);
+    return fail('This receipt date is in the future.', receipt);
   }
   if (maxAge > 0 && age > maxAge) {
-    return fail(`This receipt is older than ${ageLabel(maxAge)}, so we cannot accept it. Please send a new receipt.`, receipt);
+    return fail(`This receipt is older than ${ageLabel(maxAge)}.`, receipt);
   }
 
   return baseCheck(receipt);

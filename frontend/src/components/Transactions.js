@@ -213,9 +213,9 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
             </div>
           </div>
 
-          <div class="pay-row">
+          <div class="pay-row pay-row-account">
             <span>Account number</span>
-            <strong>
+            <strong class="pay-account-value">
               <span id="pay-account-number">${escapeHtml(account.number)}</span>
               <button id="btn-copy-account" class="pay-copy" type="button">Copy</button>
             </strong>

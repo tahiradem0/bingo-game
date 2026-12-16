@@ -1,5 +1,5 @@
 import './style.css';
-import './ui.css';
+import './ui.css';
 import { syncUser, verifyDeposit, errorMessage, getApiBaseUrl } from './api.js';
 import { socket, refreshSocketAuth } from './socket.js';
 import { showToast, escapeHtml } from './utils.js';
@@ -369,8 +369,7 @@ socket.on('deposit_updated', (data) => {
   // The bank was slow. The deposit stays pending and the player is told to wait.
   if (data.status === 'PENDING') {
     showToast(
-      data.message ||
-        'We are still checking your receipt with the bank. Please wait — we will tell you as soon as it is confirmed.',
+      data.message || 'Still checking your payment. Please wait.',
       'info'
     );
     return;
@@ -381,7 +380,7 @@ socket.on('deposit_updated', (data) => {
     data.message ||
       (confirmed
         ? `Deposit confirmed: ${Number(data.amount || 0).toFixed(2)} ETB added.`
-        : 'Deposit was not confirmed. Contact support if you did pay.'),
+        : 'Deposit not confirmed. Contact support if you paid.'),
     confirmed ? 'success' : 'error'
   );
   localStorage.removeItem('pending_deposit_tx');

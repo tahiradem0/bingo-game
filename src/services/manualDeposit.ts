@@ -229,9 +229,9 @@ export async function rejectManualDeposit(
     await notifyPlayer(
       deposit,
       'FAILED',
-      `ℹ️ We could not confirm your deposit of ${money(deposit.amount)} ETB.\n` +
+      `Deposit of ${money(deposit.amount)} ETB was not confirmed.\n` +
         `${friendlyReason(options.reason)}\n` +
-        `No money was added to your balance. If you paid, open the app and send your receipt to support.`,
+        `No money was added to your balance.`,
       options.reason
     );
   }
@@ -336,8 +336,8 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
       await notifyPlayer(
         deposit,
         'PENDING',
-        `⏳ We received your deposit of ${money(deposit.amount)} ETB and we are checking it.\n` +
-          `The bank is slow to answer. Please wait — we will message you here as soon as it is confirmed.`,
+        `We received your deposit of ${money(deposit.amount)} ETB and are checking it.\n` +
+          `Please wait. We will message you when it is confirmed.`,
         check.reason
       );
     }

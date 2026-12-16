@@ -1317,7 +1317,7 @@ router.post('/wallet/deposit', async (req, res) => {
 
       if (!proofRef || !isValidReference(account.method, proofRef)) {
         return res.status(400).json({
-          error: `We could not read this receipt link or transaction number. Please paste the full ${METHOD_LABELS[account.method]} payment message or the receipt link again.`,
+          error: `Could not read this receipt. Paste the ${METHOD_LABELS[account.method]} link or number again.`,
           code: 'INVALID_REFERENCE'
         });
       }
@@ -1334,7 +1334,7 @@ router.post('/wallet/deposit', async (req, res) => {
       });
       if (usedRef) {
         return res.status(409).json({
-          error: 'This transaction number was already used. Check your history or contact support.',
+          error: 'This transaction number was already used.',
           code: 'REFERENCE_USED'
         });
       }
@@ -1413,8 +1413,7 @@ router.post('/wallet/deposit', async (req, res) => {
         checkOutcome: 'PENDING',
         txRef,
         amount,
-        message:
-          'Payment received. We are checking your receipt now — this usually takes a few seconds. We will message you when it is confirmed.',
+        message: 'Payment received. Checking your receipt.',
         instructions: {
           phone: account.number,
           name: account.name,
@@ -1606,8 +1605,7 @@ router.get('/wallet/verify/:tx_ref', async (req, res) => {
         checking: true,
         checkOutcome: metadata.autoCheck || 'PENDING',
         reason: metadata.autoReason || null,
-        message:
-          'We are still checking your receipt with the bank. Please wait a little — we will message you when it is confirmed.'
+        message: 'Still checking your payment. Please wait.'
       });
     }
 

@@ -15,13 +15,13 @@ const TOAST_ICONS = {
 };
 
 const TOAST_TITLES = {
-  success: 'Done',
-  error: 'Not completed',
-  warning: 'Heads up',
-  info: 'Please wait'
+  success: 'Success',
+  error: 'Error',
+  warning: 'Warning',
+  info: 'Notice'
 };
 
-const MAX_TOASTS = 3;
+const MAX_TOASTS = 1;
 
 // Small card notification. Keeps the old showToast(message, type) signature.
 export const showToast = (message, type = 'info', options = {}) => {
@@ -44,13 +44,12 @@ export const showToast = (message, type = 'info', options = {}) => {
   const text = String(message ?? '');
   const duration = Math.max(
     2500,
-    Number(options.duration) || (text.length > 90 ? 6500 : 4000)
+    Number(options.duration) || (text.length > 90 ? 5000 : 3500)
   );
 
   const toast = document.createElement('div');
   toast.className = `toast ${kind} toast-${kind}`;
   toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-  toast.style.setProperty('--toast-duration', `${duration}ms`);
 
   const icon = document.createElement('span');
   icon.className = 'toast-icon';
@@ -61,11 +60,7 @@ export const showToast = (message, type = 'info', options = {}) => {
 
   const title = document.createElement('span');
   title.className = 'toast-title';
-  title.textContent =
-    options.title ||
-    (kind === 'info' && /check/i.test(text) ? 'Checking payment' : null) ||
-    TOAST_TITLES[kind] ||
-    TOAST_TITLES.info;
+  title.textContent = options.title || TOAST_TITLES[kind] || TOAST_TITLES.info;
 
   const textNode = document.createElement('span');
   textNode.className = 'toast-text';
@@ -80,11 +75,7 @@ export const showToast = (message, type = 'info', options = {}) => {
   close.innerHTML =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 
-  const bar = document.createElement('span');
-  bar.className = 'toast-progress';
-  bar.setAttribute('aria-hidden', 'true');
-
-  toast.append(icon, body, close, bar);
+  toast.append(icon, body, close);
   container.appendChild(toast);
 
   let removed = false;
