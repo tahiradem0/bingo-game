@@ -24,6 +24,48 @@ const methodLogo = (method, extraClass = '') =>
 const SUPPORT_LINK = 'https://t.me/relaxbingo0_bot';
 
 let manualTimer = null;
+let pendingTimer = null;
+
+const stopPendingWatch = () => {
+  if (pendingTimer) clearInterval(pendingTimer);
+  pendingTimer = null;
+};
+
+// The deposit page checks a pending payment by itself. The player never has to
+// press a button: the balance and the message update on their own.
+const watchPendingDeposit = (container, txRef) => {
+  stopPendingWatch();
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    if (!container.querySelector('.txn-checking')) {
+      stopPendingWatch();
+      return;
+    }
+    busy = true;
+    try {
+      const result = await verifyDeposit(txRef);
+      if (result.success) {
+        stopPendingWatch();
+        localStorage.removeItem('pending_deposit_tx');
+        showToast(result.message || 'Payment verified!', 'success');
+        renderDeposit(container);
+        return;
+      }
+      if (result.status === 'FAILED') {
+        stopPendingWatch();
+        localStorage.removeItem('pending_deposit_tx');
+        showToast(result.message || 'This payment could not be confirmed.', 'error');
+        renderDeposit(container);
+      }
+    } catch {
+      // Still waiting. Try again on the next tick.
+    } finally {
+      busy = false;
+    }
+  };
+  pendingTimer = setInterval(tick, 4000);
+};
 
 const openSupport = () => {
   if (window.Telegram?.WebApp?.openTelegramLink) {
@@ -44,6 +86,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
     clearInterval(manualTimer);
     manualTimer = null;
   }
+  stopPendingWatch();
 
   // Step 3: the player sends the transaction number for a check.
   if (step === 'verify' && draft) {
@@ -52,9 +95,9 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
   }
 
   const pendingBanner = pendingTx
-    ? `<div class="txn-banner warn">
-         <span>We are checking your payment. Please wait.</span>
-         <button id="btn-verify-pending" class="txn-banner-btn">Check status</button>
+    ? `<div class="txn-banner info txn-checking">
+         <span class="txn-spinner" aria-hidden="true"></span>
+         <span>Checking your payment now. Your balance will update by itself.</span>
        </div>`
     : '';
 
@@ -132,28 +175,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
       </div>
     `;
 
-    if (pendingTx) {
-      document.getElementById('btn-verify-pending')?.addEventListener('click', async (event) => {
-        const button = event.currentTarget;
-        button.disabled = true;
-        button.innerText = '...';
-        try {
-          const result = await verifyDeposit(pendingTx);
-          if (result.success) {
-            showToast(result.message || 'Payment verified!', 'success');
-            localStorage.removeItem('pending_deposit_tx');
-          } else {
-            if (result.status === 'FAILED') localStorage.removeItem('pending_deposit_tx');
-            showToast(result.message || 'This payment is still waiting for a check.', 'info');
-          }
-          setTimeout(() => renderDeposit(container), 800);
-        } catch (error) {
-          showToast(errorMessage(error, 'Payment has not completed yet.'), 'error');
-          button.disabled = false;
-          button.innerText = 'Verify';
-        }
-      });
-    }
+    if (pendingTx) watchPendingDeposit(container, pendingTx);
 
     document.getElementById('pay-quick')?.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-amount]');
@@ -450,6 +472,7 @@ const renderVerifyStep = (container, ctx, draft) => {
 };
 
 export const renderDeposit = async (container) => {
+  stopPendingWatch();
   const pendingTx = localStorage.getItem('pending_deposit_tx');
   let config = {};
   let user = null;
@@ -487,9 +510,9 @@ export const renderDeposit = async (container) => {
 
       <div class="txn-card">
         ${pendingTx
-      ? `<div class="txn-banner warn">
-                 <span>Payment pending</span>
-                 <button id="btn-verify-pending" class="txn-banner-btn">Verify</button>
+      ? `<div class="txn-banner info txn-checking">
+                 <span class="txn-spinner" aria-hidden="true"></span>
+                 <span>Waiting for your payment. This page updates by itself.</span>
                </div>`
       : ''
     }
@@ -518,7 +541,7 @@ export const renderDeposit = async (container) => {
             <li>Enter how much ETB you want to add.</li>
             <li>Enter the Telebirr phone number that will pay. We keep it for next time.</li>
             <li>Tap Proceed to Pay. The secure Chapa checkout opens.</li>
-            <li>Finish the payment and come back here. Your balance updates by itself. If it does not, tap Verify.${dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
+            <li>Finish the payment and come back here. Your balance updates by itself.${dailyLimit > 0 ? ` The daily deposit limit is ${formatMoney(dailyLimit)} ETB.` : ''
     }</li>
           </ol>
         </div>
@@ -526,30 +549,7 @@ export const renderDeposit = async (container) => {
     </div>
   `;
 
-  if (pendingTx) {
-    document.getElementById('btn-verify-pending')?.addEventListener('click', async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      button.innerText = '...';
-      try {
-        const result = await verifyDeposit(pendingTx);
-        if (result.success) {
-          showToast(result.message || 'Payment verified!', 'success');
-          localStorage.removeItem('pending_deposit_tx');
-          setTimeout(() => renderDeposit(container), 800);
-        } else {
-          // A terminal FAILED payment should not keep showing as pending.
-          if (result.status === 'FAILED') localStorage.removeItem('pending_deposit_tx');
-          showToast(result.message || 'This payment did not complete.', 'error');
-          setTimeout(() => renderDeposit(container), 800);
-        }
-      } catch (error) {
-        showToast(errorMessage(error, 'Payment has not completed yet.'), 'error');
-        button.disabled = false;
-        button.innerText = 'Verify';
-      }
-    });
-  }
+  if (pendingTx) watchPendingDeposit(container, pendingTx);
 
   document.getElementById('btn-deposit')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
@@ -574,7 +574,7 @@ export const renderDeposit = async (container) => {
         if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
         if (window.Telegram?.WebApp?.openLink) {
           window.Telegram.WebApp.openLink(result.checkoutUrl);
-          showToast('After paying, come back and tap Verify.', 'info');
+          showToast('After paying, come back to this app. Your balance updates by itself.', 'info');
         } else {
           window.location.href = result.checkoutUrl;
         }

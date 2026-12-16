@@ -559,10 +559,7 @@ const cancelCardNow = async (num) => {
     if (result.user && cachedGame) cachedGame.user = result.user;
 
     playSound('purchase');
-    showToast(
-      result.message || `Card #${num} released. ${Number(result.refund || 0).toFixed(2)} ETB refunded.`,
-      'success'
-    );
+    // The card goes back to the shelf without a popup.
   } catch (error) {
     showToast(error?.response?.data?.error || 'Could not release this card.', 'error');
   } finally {

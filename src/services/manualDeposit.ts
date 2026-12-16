@@ -10,8 +10,10 @@ import { bot, io } from '../server';
 import { creditReferralForDeposit } from './referrals';
 import { checkReceipt, type ReceiptCheck } from './receiptVerifier';
 
-const MAX_ATTEMPTS = 5;
-const RETRY_MINUTES = [1, 2, 5, 10, 10];
+// The check runs by itself until the deposit is 24 hours old. Early retries
+// are quick; later ones slow down to once an hour so the bank is not spammed.
+const MAX_ATTEMPTS = 48;
+const RETRY_MINUTES = [1, 2, 5, 10, 20, 30, 60];
 const inFlight = new Set<string>();
 
 type DepositUser = {
