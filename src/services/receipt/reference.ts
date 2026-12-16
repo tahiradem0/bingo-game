@@ -15,6 +15,9 @@ const REFERENCE_FORMATS: Record<ManualMethod, RegExp> = {
 };
 
 const CBE_PLAIN = /^[A-Z0-9]{12}\d{8}$/;
+// New CBE mobile receipt links: mbreciept.cbe.com.et/v2-<token>. The token is
+// case-sensitive, so it is kept exactly as the player pasted it.
+const CBE_V2 = /^v2-[A-Za-z0-9_-]{8,64}$/;
 
 const LABELED_REFERENCE =
   /(?:transaction|trx|txn|transfer|reference|receipt|invoice)\s*(?:number|no\.?|id|code|#)?\s*[:#\-–]?\s*([A-Za-z0-9][A-Za-z0-9&-]{5,39})/i;
@@ -31,7 +34,7 @@ function upper(value: string): string {
 }
 
 function isCbe(value: string): boolean {
-  return REFERENCE_FORMATS.CBE.test(value) || CBE_PLAIN.test(value);
+  return CBE_V2.test(value) || REFERENCE_FORMATS.CBE.test(value) || CBE_PLAIN.test(value);
 }
 
 function isReference(method: ManualMethod, value: string): boolean {
@@ -49,7 +52,9 @@ function isReference(method: ManualMethod, value: string): boolean {
 // True when a value is a well-formed reference for this provider. Used by the
 // deposit route to reject junk before a background check is queued.
 export function isValidReference(method: ManualMethod, raw: unknown): boolean {
-  return isReference(method, upper(tidy(raw)));
+  const text = tidy(raw);
+  if (isReference(method, text)) return true;
+  return isReference(method, upper(text));
 }
 
 // Pull the id out of a receipt link for the given provider.
@@ -70,6 +75,10 @@ export function referenceFromUrl(method: ManualMethod, rawUrl: string): string |
     }
 
     if (method === 'CBE') {
+      // mbreciept.cbe.com.et/v2-<token>
+      const v2 = path.match(/(v2-[A-Za-z0-9_-]{8,64})/i);
+      if (v2?.[1]) return `v2-${v2[1].slice(3)}`;
+
       const queryId = (url.searchParams.get('id') || '').toUpperCase();
       if (isCbe(queryId)) return queryId;
 
@@ -112,6 +121,8 @@ function scanForReference(method: ManualMethod, text: string): string | null {
   }
 
   if (method === 'CBE') {
+    const v2 = text.match(/\bv2-[A-Za-z0-9_-]{8,64}\b/i);
+    if (v2?.[0]) return `v2-${v2[0].slice(3)}`;
     const withSeparator = text.match(/\b[A-Z0-9]{12}[&-]\d{8}\b/i);
     if (withSeparator) return withSeparator[0].toUpperCase();
     const plain = text.match(/\b[A-Z0-9]{12}\d{8}\b/i);
@@ -134,6 +145,7 @@ export function extractReference(method: ManualMethod, raw: unknown): string | n
   if (!text) return null;
 
   // 1. The whole input is already a reference.
+  if (method === 'CBE' && CBE_V2.test(text)) return text;
   const whole = upper(text);
   if (isReference(method, whole)) return whole;
 

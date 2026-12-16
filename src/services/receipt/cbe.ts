@@ -52,7 +52,7 @@ function firstMatch(source: string, patterns: RegExp[]): string {
 export function parseCbeJsonBody(body: any): ProviderResult {
   const data = body?.data && typeof body.data === 'object' ? body.data : body;
   if (!data || typeof data !== 'object') {
-    return { kind: 'invalid', reason: 'CBE did not find this transaction number' };
+    return { kind: 'invalid', reason: 'We could not find a CBE receipt with this link or number. Please check the link and try again.' };
   }
 
   const amountText = pick(data, 'debitAmount', 'amount', 'transferredAmount', 'creditAmount');
@@ -60,10 +60,10 @@ export function parseCbeJsonBody(body: any): ProviderResult {
   const name = pick(data, 'creditAccountHolder', 'creditAccountName', 'receiverName');
   const payerName = pick(data, 'debitAccountHolder', 'debitAccountName', 'payerName');
   const dateText = Array.isArray(data.dateTimes) ? text(data.dateTimes[0]) : text(data.date ?? data.paymentDate);
-  const referenceText = pick(data, 'transactionReference', 'reference', 'transactionId');
+  const referenceText = pick(data, 'transactionReference', 'reference', 'transactionId', 'id');
 
   if (!amountText && !account && !name) {
-    return { kind: 'invalid', reason: 'CBE did not find this transaction number' };
+    return { kind: 'invalid', reason: 'We could not find a CBE receipt with this link or number. Please check the link and try again.' };
   }
 
   return {
@@ -158,12 +158,13 @@ async function parseCbeMobile(reference: string): Promise<ProviderResult> {
   }
 
   if (response.status === 404 || response.status === 400) {
-    return { kind: 'invalid', reason: 'CBE did not find this transaction number' };
+    return { kind: 'invalid', reason: 'We could not find a CBE receipt with this link or number. Please check the link and try again.' };
   }
   if (response.status >= 500) {
     // The API sometimes reports a bad reference with HTTP 500 and a message.
+    // This includes "Invalid V2 token" for an old or false receipt link.
     if (/not (?:found|correct)|does not exist|invalid/i.test(response.text)) {
-      return { kind: 'invalid', reason: 'CBE did not find this transaction number' };
+      return { kind: 'invalid', reason: 'We could not find a CBE receipt with this link or number. Please check the link and try again.' };
     }
     return { kind: 'unreadable', reason: `The CBE receipt returned ${response.status}` };
   }
@@ -195,13 +196,13 @@ async function parseCbePdf(reference: string): Promise<ProviderResult> {
   }
 
   if (response.status === 404 || response.status === 410) {
-    return { kind: 'invalid', reason: 'CBE did not find this transaction number' };
+    return { kind: 'invalid', reason: 'We could not find a CBE receipt with this link or number. Please check the link and try again.' };
   }
   if (response.status !== 200) {
     // A wrong reference commonly answers with HTTP 500 and a short HTML page.
     const body = response.buffer.toString('utf8');
     if (/receipt data is not correct|not allowed to see this data|not found/i.test(body)) {
-      return { kind: 'invalid', reason: 'CBE did not find this transaction number' };
+      return { kind: 'invalid', reason: 'We could not find a CBE receipt with this link or number. Please check the link and try again.' };
     }
     return { kind: 'unreadable', reason: `The CBE receipt returned ${response.status}` };
   }
@@ -213,7 +214,7 @@ async function parseCbePdf(reference: string): Promise<ProviderResult> {
   if (!isPdf) {
     const body = response.buffer.toString('utf8');
     if (/receipt data is not correct|not allowed to see this data|not found/i.test(body)) {
-      return { kind: 'invalid', reason: 'CBE did not find this transaction number' };
+      return { kind: 'invalid', reason: 'We could not find a CBE receipt with this link or number. Please check the link and try again.' };
     }
     return { kind: 'unreadable', reason: 'The CBE receipt is not a readable PDF' };
   }

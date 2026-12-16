@@ -132,7 +132,7 @@ export async function creditManualDeposit(
 
   const settings = await getSettings();
   const existing = metadataOf(deposit.metadata);
-  const metadata = {
+  const metadata: Record<string, any> = {
     ...existing,
     ...(options.metadata || {}),
     checkedAt: new Date().toISOString(),
@@ -142,18 +142,28 @@ export async function creditManualDeposit(
     overrideReason: options.overrideReason || null
   };
 
+  // The player may send more than the amount they typed. Credit the amount on
+  // the receipt when it is higher, and keep the typed amount in metadata.
+  const declaredAmount = Math.round(Number(deposit.amount) * 100) / 100;
+  const receiptAmount = Math.round(Number(metadata.parsedReceipt?.amount ?? 0) * 100) / 100;
+  const creditedAmount = receiptAmount > declaredAmount ? receiptAmount : declaredAmount;
+  if (creditedAmount > declaredAmount) {
+    metadata.declaredAmount = declaredAmount;
+    metadata.creditedAmount = creditedAmount;
+  }
+
   let credited = false;
   await prisma.$transaction(async (tx) => {
     const completed = await tx.transaction.updateMany({
       where: { id: deposit.id, status: 'PENDING' },
-      data: { status: 'COMPLETED', processedBy: options.processedBy, metadata }
+      data: { status: 'COMPLETED', amount: creditedAmount, processedBy: options.processedBy, metadata }
     });
     if (completed.count === 0) return;
 
     await tx.user.update({
       where: { id: deposit.userId },
       data: {
-        depositBalance: { increment: deposit.amount },
+        depositBalance: { increment: creditedAmount },
         // Save the paying number only now that the receipt is confirmed, and
         // only when the player has no number stored yet.
         ...(deposit.user?.phoneNumber
@@ -163,18 +173,21 @@ export async function creditManualDeposit(
             })
       }
     });
-    await creditReferralForDeposit(tx, deposit.userId, Number(deposit.amount), settings);
+    await creditReferralForDeposit(tx, deposit.userId, creditedAmount, settings);
     credited = true;
   });
 
   if (!credited) return { credited: false, deposit };
 
-  await notifyPlayer(
-    deposit,
-    'COMPLETED',
-    `✅ Your deposit of ${money(deposit.amount)} ETB is confirmed. You can play now.`
-  );
-  return { credited: true, deposit };
+  const updatedDeposit = { ...deposit, amount: creditedAmount };
+  const message =
+    creditedAmount > declaredAmount
+      ? `✅ Your deposit is confirmed.\n` +
+        `You entered ${money(declaredAmount)} ETB, but your receipt shows ${money(creditedAmount)} ETB.\n` +
+        `We added ${money(creditedAmount)} ETB to your balance. You can play now.`
+      : `✅ Your deposit of ${money(creditedAmount)} ETB is confirmed. You can play now.`;
+  await notifyPlayer(updatedDeposit, 'COMPLETED', message);
+  return { credited: true, deposit: updatedDeposit };
 }
 
 // Reject a pending manual deposit. proofRef is cleared so a genuinely paid

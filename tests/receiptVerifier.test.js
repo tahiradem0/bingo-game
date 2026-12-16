@@ -173,8 +173,18 @@ test('a matching Telebirr receipt verifies', () => {
   assert.equal(check.outcome, 'VERIFIED');
 });
 
-test('wrong amount is rejected', () => {
+test('a receipt with more than the typed amount verifies', () => {
   const check = evaluateReceipt(TELEBIRR_ACCOUNT, 10, telebirrReceipt(), 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: NOW
+  });
+  assert.equal(check.outcome, 'VERIFIED');
+  assert.equal(check.receipt.amount, 50);
+});
+
+test('a receipt with less than the typed amount is rejected', () => {
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 100, telebirrReceipt(), 'DLD9IIV6W9', {
     payerPhone: '0912342568',
     maxAgeMinutes: 1440,
     now: NOW
@@ -363,6 +373,26 @@ test('a CBE branch reference with & matches the receipt printed with -', () => {
   assert.equal(cbe.outcome, 'VERIFIED');
 });
 
+test('CBE v2 mobile receipt JSON is parsed', () => {
+  const result = parseCbeJsonBody({
+    id: 'FT26350RB821',
+    debitAccountNo: '1********1205',
+    debitAmount: '300.00',
+    creditAccountNo: '1********6763',
+    dateTimes: ['2026-12-16T11:11:00Z'],
+    creditAccountHolder: 'Alemtsehay Guade Nega',
+    debitAccountHolder: 'Tahir Adem Muhammed',
+    status: 'COMPLETED'
+  });
+  assert.equal(result.kind, 'parsed');
+  assert.equal(result.receipt.amount, 300);
+  assert.equal(result.receipt.status, 'COMPLETED');
+  assert.equal(result.receipt.account, '1********6763');
+  assert.equal(result.receipt.name, 'Alemtsehay Guade Nega');
+  assert.equal(result.receipt.payerName, 'Tahir Adem Muhammed');
+  assert.equal(result.receipt.reference, 'FT26350RB821');
+});
+
 test('reference extraction accepts links and SMS text for every method', () => {
   assert.equal(
     extractReference('TELEBIRR', 'https://transactioninfo.ethiotelecom.et/receipt/DLD9IIV6W9'),
@@ -379,6 +409,11 @@ test('reference extraction accepts links and SMS text for every method', () => {
   assert.equal(
     extractReference('CBE', 'https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/FT25292FRPWD-89873710'),
     'FT25292FRPWD-89873710'
+  );
+  // The token is case-sensitive: letter O and digit 0 are different tokens.
+  assert.equal(
+    extractReference('CBE', 'https://mbreciept.cbe.com.et/v2-hfHCxOLMXiOc6wVTbVFe'),
+    'v2-hfHCxOLMXiOc6wVTbVFe'
   );
   assert.equal(
     extractReference('BOA', 'https://cs.bankofabyssinia.com/api/onlineSlip/getDetails/?trx=FT253183LQF089873510'),

@@ -1300,20 +1300,24 @@ router.post('/wallet/deposit', async (req, res) => {
       // The player can type the number, paste the receipt link, or paste the
       // whole SMS. Everything is normalised to the reference the checker needs.
       const typedRef = String(req.body?.proofRef ?? '')
-        .replace(/[^A-Za-z0-9&-]/g, '')
-        .slice(0, 60);
+        .replace(/[^A-Za-z0-9&_-]/g, '')
+        .slice(0, 80);
       const proofTextRaw =
         typeof req.body?.proofText === 'string' ? req.body.proofText.trim().slice(0, 600) : '';
-      const proofRef = (
+      const rawProofRef =
         (proofTextRaw ? extractReference(account.method, proofTextRaw) : null) ||
         extractReference(account.method, typedRef) ||
         typedRef ||
-        ''
-      ).toUpperCase();
+        '';
+      // CBE v2 receipt tokens are case-sensitive; every other reference is
+      // stored in upper case.
+      const proofRef = /^v2-/i.test(rawProofRef)
+        ? `v2-${rawProofRef.slice(3)}`
+        : rawProofRef.toUpperCase();
 
       if (!proofRef || !isValidReference(account.method, proofRef)) {
         return res.status(400).json({
-          error: `That does not look like a ${METHOD_LABELS[account.method]} transaction number. Paste the full payment message or the receipt link.`,
+          error: `We could not read this receipt link or transaction number. Please paste the full ${METHOD_LABELS[account.method]} payment message or the receipt link again.`,
           code: 'INVALID_REFERENCE'
         });
       }

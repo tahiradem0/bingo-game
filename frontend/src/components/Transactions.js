@@ -106,7 +106,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
         <div class="txn-card">
           <label class="txn-field">
             <span>Amount (ETB)</span>
-            <input type="number" id="dep-amount" placeholder="100" min="${depMin}" max="${depMax}" inputmode="numeric">
+            <input type="number" id="dep-amount" placeholder="${depMin}" min="${depMin}" max="${depMax}" value="${depMin}" inputmode="numeric">
           </label>
 
           <p class="pay-section-title">Select payment method</p>
