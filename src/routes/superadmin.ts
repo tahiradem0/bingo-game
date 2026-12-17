@@ -12,6 +12,7 @@ import {
   normalizeAccounts
 } from '../paymentAccounts';
 import { getSettings, invalidateSettingsCache } from '../game/engine';
+import { probeTelebirrProxy } from '../services/receipt/http';
 import { io } from '../server';
 
 const router = Router();
@@ -327,6 +328,33 @@ router.post('/telegram-settings', async (req, res) => {
   } catch (error) {
     console.error('Super admin telegram settings error:', error);
     res.status(500).json({ error: 'Failed to save Telegram settings.' });
+  }
+});
+
+// Test the saved (or typed) Telebirr proxy and report a clear OK or error.
+router.post('/test-telebirr-proxy', async (req, res) => {
+  try {
+    let proxyUrl = String(req.body?.telebirrProxyUrl ?? '').trim().slice(0, 500);
+    if (!proxyUrl) {
+      const settings = await getSettings();
+      proxyUrl = String(settings?.telebirrProxyUrl ?? '').trim();
+    }
+    if (!proxyUrl) {
+      return res.status(400).json({ ok: false, error: 'Set a Telebirr proxy URL first.' });
+    }
+    try {
+      const parsed = new URL(proxyUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('bad protocol');
+    } catch {
+      return res.status(400).json({
+        ok: false,
+        error: 'Telebirr proxy URL must start with http:// or https://.'
+      });
+    }
+    res.json(await probeTelebirrProxy(proxyUrl));
+  } catch (error) {
+    console.error('Super admin proxy test error:', error);
+    res.status(500).json({ ok: false, error: 'The proxy test could not run right now.' });
   }
 });
 

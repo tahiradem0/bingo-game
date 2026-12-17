@@ -407,6 +407,41 @@ const saveTelegramSettings = async () => {
   }
 };
 
+const testTelebirrProxy = async () => {
+  const button = document.getElementById('btn-test-proxy');
+  const result = document.getElementById('proxy-test-result');
+  const telebirrProxyUrl = document.getElementById('input-telebirr-proxy')?.value || '';
+  if (result) {
+    result.textContent = '';
+    result.style.display = 'none';
+  }
+  button.disabled = true;
+  button.innerText = 'Testing...';
+  try {
+    const data = await request('/test-telebirr-proxy', {
+      method: 'POST',
+      body: JSON.stringify({ telebirrProxyUrl })
+    });
+    const message = data.message || (data.ok ? 'Proxy works.' : 'Proxy failed.');
+    if (result) {
+      result.textContent = message;
+      result.style.color = data.ok ? '#4cd964' : '#ff6b6b';
+      result.style.display = 'block';
+    }
+    showToast(message, data.ok ? 'success' : 'error');
+  } catch (error) {
+    if (result) {
+      result.textContent = error.message;
+      result.style.color = '#ff6b6b';
+      result.style.display = 'block';
+    }
+    showToast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.innerText = 'Test Telebirr proxy';
+  }
+};
+
 const attemptLogin = async () => {
   const password = document.getElementById('input-super-password').value;
   const error = document.getElementById('super-login-error');
@@ -434,6 +469,7 @@ const bind = () => {
   document.getElementById('btn-save-mode')?.addEventListener('click', saveMode);
   document.getElementById('btn-save-policy')?.addEventListener('click', saveReceiptPolicy);
   document.getElementById('btn-save-telegram')?.addEventListener('click', saveTelegramSettings);
+  document.getElementById('btn-test-proxy')?.addEventListener('click', testTelebirrProxy);
   document.getElementById('btn-save-bingo-mode')?.addEventListener('click', saveBingoMode);
 
   const methodsList = document.getElementById('methods-list');

@@ -7,7 +7,7 @@ import { enabledAccountsOf, manualAccountsOf, METHOD_LABELS, type ManualAccount 
 import { extractReference, extractReceiptUrl, isValidReference } from '../services/receiptVerifier';
 import { runManualVerification } from '../services/manualDeposit';
 import { requestWithdrawal, WithdrawalError } from '../services/withdrawals';
-import { attachReferral, ensureSignupReferralPaid } from '../services/referrals';
+import { attachReferral } from '../services/referrals';
 import { adminTelegramIdsOf } from '../services/adminNotify';
 import {
   BTN_BALANCE,
@@ -137,18 +137,15 @@ async function ensureUser(ctx: any) {
       .catch(() => user);
   }
 
-  // A /start ref_<code> payload attaches the new player to their referrer and
-  // pays the referrer's one-time bonus.
+  // A /start ref_<code> payload attaches the new player to their referrer. The
+  // referrer is paid later, when the friend's qualifying deposit is credited.
   const payload = String((ctx as any).startPayload || '').trim();
   if (payload && !user.referredById) {
-    const attached = await attachReferral(user.id, payload, effectiveSettings).catch(() => false);
+    const attached = await attachReferral(user.id, payload).catch(() => false);
     if (attached) {
       user =
         (await prisma.user.findUnique({ where: { id: user.id } }).catch(() => null)) || user;
     }
-  }
-  if (user.referredById) {
-    await ensureSignupReferralPaid(user.id, effectiveSettings).catch(() => undefined);
   }
 
   return { user, existingUser, settings };
@@ -166,7 +163,7 @@ async function sendBalance(ctx: any) {
 
 async function sendInstructions(ctx: any) {
   const settings = await getSettings();
-  const keyboard = playInlineKeyboard();
+  const keyboard = playInlineKeyboard(undefined, ctx.from?.id);
   await ctx.reply(instructionsText(settings), keyboard ? { reply_markup: keyboard } : undefined);
 }
 
@@ -189,9 +186,10 @@ async function sendInvite(ctx: any) {
   const link = botUsername && code ? `https://t.me/${botUsername}?start=ref_${code}` : '';
   const settings = await getSettings();
   const bonus = money(settings?.referralBonus ?? 20);
+  const minDeposit = money(settings?.referralMinDeposit ?? 50);
   const text =
     '🎁 ጓደኛ ጋብዝ\n\n' +
-    `ጓደኛዎን በዚህ ማገናኛ ወደ Relax Bingo ይጋብዙ። ጓደኛዎ ሲመዘገብ ${bonus} ብር ያገኛሉ።\n\n` +
+    `ጓደኛዎን በዚህ ማገናኛ ወደ Relax Bingo ይጋብዙ። ጓደኛዎ ቢያንስ ${minDeposit} ብር ሲያስገባ ${bonus} ብር ያገኛሉ።\n\n` +
     (link ? `የእርስዎ የግብዣ ማገናኛ:\n${link}` : 'የግብዣ ማገናኛዎ ገና አልተዘጋጀም። ከጥቂት ቆይታ በኋላ ይሞክሩ።');
   const shareUrl = link
     ? `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Relax Bingo አብረን እንጫወት!')}`
@@ -206,7 +204,7 @@ async function startDeposit(ctx: any) {
   const from = ctx.from!;
   const settings = await getSettings();
   if (!isManualMode(settings)) {
-    const keyboard = playInlineKeyboard('🎮 ገንዘብ ለማስገባት ጨዋታውን ይክፈቱ');
+    const keyboard = playInlineKeyboard('🎮 ገንዘብ ለማስገባት ጨዋታውን ይክፈቱ', ctx.from?.id);
     await ctx.reply('የካርድ ተቀማጭ በጨዋታው ውስጥ ይገባል። ከታች ያለውን ቁልፍ ተጭነው ገንዘብ ያስገቡ።', {
       ...(keyboard ? { reply_markup: keyboard } : {})
     });
@@ -478,7 +476,7 @@ export const setupBot = (bot: Telegraf) => {
     const messageText = existingUser
       ? `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\nከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`
       : `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\n${bonus} ብር የእንኳን ደህና መጡ ጉርሻ ተሰጥቶዎታል። ከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`;
-    await ctx.reply(messageText, { reply_markup: mainMenuKeyboard({ askContact }) });
+    await ctx.reply(messageText, { reply_markup: mainMenuKeyboard({ askContact, telegramId: ctx.from?.id }) });
     if (!url) {
       await ctx.reply('የጨዋታው ማገናኛ ገና አልተዘጋጀም። እባክዎ ቆይተው ይሞክሩ።');
     }
@@ -510,7 +508,7 @@ export const setupBot = (bot: Telegraf) => {
         .catch(() => undefined);
       await ctx.reply(
         `✅ የቴሌግራም መረጃዎ ተመዝግቧል።\nስልክ ቁጥር: ${phone}`,
-        { reply_markup: mainMenuKeyboard() }
+        { reply_markup: mainMenuKeyboard({ telegramId: ctx.from?.id }) }
       );
     })
   );
@@ -522,7 +520,7 @@ export const setupBot = (bot: Telegraf) => {
       return;
     }
     await ctx.reply('Relax Bingoን ለመክፈት ከታች ያለውን ቁልፍ ይጫኑ።', {
-      reply_markup: playInlineKeyboard() || { inline_keyboard: [[{ text: '🎮 Relax Bingoን ይክፈቱ', url }]] }
+      reply_markup: playInlineKeyboard(undefined, ctx.from?.id) || { inline_keyboard: [[{ text: '🎮 Relax Bingoን ይክፈቱ', url }]] }
     });
   }));
   bot.hears(BTN_DEPOSIT, safe(startDeposit));

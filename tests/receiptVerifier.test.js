@@ -11,6 +11,7 @@ const { parseBoaBody } = require('../dist/services/receipt/boa');
 const { parseCbeJsonBody, parseCbePdfText } = require('../dist/services/receipt/cbe');
 const { evaluateReceipt, numberMatches, nameMatches } = require('../dist/services/receipt/verify');
 const { extractReference } = require('../dist/services/receipt/reference');
+const { relayUrlFor, receiptCandidateUrls } = require('../dist/services/receipt/http');
 
 const TELEBIRR_ACCOUNT = {
   id: 'telebirr-test',
@@ -391,6 +392,25 @@ test('CBE v2 mobile receipt JSON is parsed', () => {
   assert.equal(result.receipt.name, 'Alemtsehay Guade Nega');
   assert.equal(result.receipt.payerName, 'Tahir Adem Muhammed');
   assert.equal(result.receipt.reference, 'FT26350RB821');
+});
+
+test('configured Telebirr proxy is used first and the direct link stays as fallback', () => {
+  const target = 'https://transactioninfo.ethiotelecom.et/receipt/DLD9IIV6W9';
+  const candidates = receiptCandidateUrls(target, 'https://relay.example.com/?url={url}');
+  assert.equal(candidates[0], `https://relay.example.com/?url=${encodeURIComponent(target)}`);
+  assert.equal(candidates[candidates.length - 1], target);
+});
+
+test('a proxy template without a placeholder gets ?url= appended', () => {
+  const target = 'https://transactioninfo.ethiotelecom.et/receipt/DLD9IIV6W9';
+  assert.equal(
+    relayUrlFor(target, 'https://relay.example.com'),
+    `https://relay.example.com?url=${encodeURIComponent(target)}`
+  );
+  assert.equal(
+    relayUrlFor(target, 'https://relay.example.com/relay?key=abc'),
+    `https://relay.example.com/relay?key=abc&url=${encodeURIComponent(target)}`
+  );
 });
 
 test('reference extraction accepts links and SMS text for every method', () => {

@@ -43,7 +43,7 @@ function timeoutFor(timeoutMs?: number): number {
 // "https://relay.example/?url={url}" or "https://relay.example" (target is
 // appended as ?url=...). Real forward proxies on ports other than 80/443 are
 // not supported by fetch, so targets on such ports skip the relay.
-function relayUrlFromTemplate(template: string, target: string, skipNonStandardPort = true): string | null {
+export function relayUrlFromTemplate(template: string, target: string, skipNonStandardPort = true): string | null {
   const clean = String(template || '').trim();
   if (!clean) return null;
 
@@ -66,7 +66,7 @@ export function relayUrlFor(target: string, proxyTemplate?: string): string | nu
   return relayUrlFromTemplate(template, target);
 }
 
-function candidateUrls(url: string, proxyUrl?: string): string[] {
+export function receiptCandidateUrls(url: string, proxyUrl?: string): string[] {
   let isTelebirrHost = false;
   try {
     isTelebirrHost = new URL(url).hostname === 'transactioninfo.ethiotelecom.et';
@@ -93,7 +93,7 @@ async function requestRaw(
   url: string,
   options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number; proxyUrl?: string } = {}
 ): Promise<Response> {
-  const candidates = candidateUrls(url, options.proxyUrl);
+  const candidates = receiptCandidateUrls(url, options.proxyUrl);
   const attempts = Math.max(1, Number(options.retries ?? DEFAULT_RETRIES) + 1);
   let lastError: unknown = null;
 
@@ -142,6 +142,62 @@ async function requestRaw(
   }
 
   throw lastError instanceof Error ? lastError : new Error('Receipt request failed');
+}
+
+// Check a configured Telebirr proxy with one real request. A clear answer lets
+// the super admin know if the relay can reach the Telebirr receipt host.
+export async function probeTelebirrProxy(
+  proxyUrl: string,
+  target = 'https://transactioninfo.ethiotelecom.et/receipt/0000000000'
+): Promise<{ ok: boolean; status: number | null; message: string }> {
+  const relay = relayUrlFromTemplate(proxyUrl, target);
+  if (!relay) {
+    return { ok: false, status: null, message: 'The Telebirr proxy URL is not valid.' };
+  }
+
+  try {
+    const response = await fetch(relay, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: '*/*'
+      }
+    });
+    const text = await response.text().catch(() => '');
+    if (response.status === 404) {
+      return {
+        ok: true,
+        status: 404,
+        message: 'Proxy reached Telebirr. The test receipt number was not found, which is expected.'
+      };
+    }
+    if (response.status === 200) {
+      const looksLikeTelebirr = /telebirr|this request is not correct|invoice/i.test(text);
+      return looksLikeTelebirr
+        ? { ok: true, status: 200, message: 'Proxy works. It reached the Telebirr receipt page.' }
+        : {
+            ok: false,
+            status: 200,
+            message: 'The proxy answered, but the reply is not a Telebirr receipt page. Check the proxy URL format.'
+          };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      message: `Proxy answered HTTP ${response.status}. It could not reach Telebirr.`
+    };
+  } catch (error: any) {
+    const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    return {
+      ok: false,
+      status: null,
+      message: timedOut
+        ? 'Proxy test timed out after 15 seconds. Check the proxy URL.'
+        : 'The proxy could not be reached. Check the proxy URL.'
+    };
+  }
 }
 
 export async function fetchText(

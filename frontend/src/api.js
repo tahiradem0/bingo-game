@@ -6,6 +6,27 @@ const getTelegramWebApp = () => window.Telegram?.WebApp;
 const getTelegramId = () => getTelegramWebApp()?.initDataUnsafe?.user?.id?.toString() || '123456789';
 const getInitData = () => getTelegramWebApp()?.initData || '';
 
+// The bot Play buttons add ?auth=<signed token>. Store it as the session token
+// and remove it from the address bar. This lets the Mini App sign in even when
+// the Telegram client opens the link without passing initData.
+let usedUrlAuth = false;
+try {
+  const params = new URLSearchParams(window.location.search);
+  const urlToken = params.get('auth');
+  if (urlToken) {
+    sessionStorage.setItem('AUTH_TOKEN', urlToken);
+    usedUrlAuth = true;
+    params.delete('auth');
+    const rest = params.toString();
+    const nextUrl = `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, document.title, nextUrl);
+  }
+} catch {
+  // Private browsing can block storage; initData auth still works.
+}
+
+export const hasUrlAuth = () => usedUrlAuth;
+
 const BACKEND_URL =
   import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:3000' : window.location.origin);
 const API_BASE_URL = `${BACKEND_URL}/api`;
@@ -18,13 +39,28 @@ const api = axios.create({
 });
 
 let sessionPromise = null;
+let initDataWaitedAt = 0;
+
+// Some Telegram clients fill initData a few moments after the page loads.
+// Wait briefly before giving up so a normal Mini App launch still signs in.
+const waitForInitData = async (timeoutMs = 2500) => {
+  if (getInitData()) return true;
+  if (Date.now() - initDataWaitedAt < 3000) return false;
+  initDataWaitedAt = Date.now();
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (getInitData()) return true;
+  }
+  return false;
+};
 
 // Exchange Telegram initData for a signed session token. The token keeps the
 // app authenticated after initData becomes older than the server's max age.
-const ensureSession = () => {
-  if (sessionStorage.getItem('AUTH_TOKEN')) return Promise.resolve();
-  const initData = getInitData();
-  if (!initData) return Promise.resolve();
+const ensureSession = async () => {
+  if (sessionStorage.getItem('AUTH_TOKEN')) return;
+  const initData = await waitForInitData();
+  if (!initData) return;
   if (!sessionPromise) {
     sessionPromise = axios
       .post(

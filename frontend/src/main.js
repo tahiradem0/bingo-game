@@ -1,6 +1,6 @@
 import './style.css';
 import './ui.css';
-import { syncUser, verifyDeposit, errorMessage, getApiBaseUrl } from './api.js';
+import { syncUser, verifyDeposit, errorMessage, getApiBaseUrl, hasUrlAuth } from './api.js';
 import { socket, refreshSocketAuth } from './socket.js';
 import { showToast, escapeHtml } from './utils.js';
 import { renderNavigation } from './components/Navigation.js';
@@ -143,7 +143,7 @@ const init = async () => {
         <div class="rule-card rule-referral">
           <h3>👥 ጓደኛ ይጋብዙ እና የዕለት ተዕለት ስትሪክ</h3>
           <ul>
-            <li>ጓደኛዎ ሲመዘገብና ሲቀዳ ጉርሻ ያገኛሉ።</li>
+            <li>ጓደኛዎ ሲመዘገብና ቢያንስ የሚፈለገውን መጠን ሲያስገባ ጉርሻ ያገኛሉ።</li>
             <li>በየቀኑ በመግባት የስትሪክ ጉርሻዎን በእጅዎ ይውሰዱ።</li>
             <li>7 ቀናትን ሲሞሉ ትልቁ ጉርሻ ይጠብቅዎታል።</li>
           </ul>
@@ -413,7 +413,8 @@ socket.on('deposit_updated', (data) => {
 
 (async () => {
   isTelegramApp = await waitForTelegram();
-  if (isTelegramApp) {
+  if (isTelegramApp || hasUrlAuth()) {
+    isTelegramApp = true;
     if (window.Telegram?.WebApp) {
       window.Telegram.WebApp.ready();
       window.Telegram.WebApp.expand();

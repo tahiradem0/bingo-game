@@ -32,7 +32,7 @@ import {
 } from '../services/receiptVerifier';
 import { runManualVerification } from '../services/manualDeposit';
 import { requestWithdrawal, WithdrawalError } from '../services/withdrawals';
-import { attachReferral, ensureSignupReferralPaid } from '../services/referrals';
+import { attachReferral } from '../services/referrals';
 import { adminTelegramIdsOf, supportLinkOf } from '../services/adminNotify';
 
 const router = express.Router();
@@ -467,7 +467,8 @@ router.post('/user/sync', async (req, res) => {
     }
 
     // A friend can only be attached before their first completed deposit.
-    // The referrer is paid the signup bonus at the same time.
+    // The referrer is paid later, when the friend's qualifying deposit is
+    // credited (creditReferralForDeposit).
     const rawRef =
       typeof body.referralCode === 'string'
         ? body.referralCode
@@ -475,13 +476,10 @@ router.post('/user/sync', async (req, res) => {
           ? body.startParam
           : '';
     if (rawRef && !user.referredById) {
-      const attached = await attachReferral(user.id, rawRef, settings).catch(() => false);
+      const attached = await attachReferral(user.id, rawRef).catch(() => false);
       if (attached) {
         user = await prisma.user.findUnique({ where: { id: user.id } }).then((row) => row || user);
       }
-    }
-    if (user.referredById) {
-      await ensureSignupReferralPaid(user.id, settings).catch(() => undefined);
     }
 
     res.json(slimUser(user));

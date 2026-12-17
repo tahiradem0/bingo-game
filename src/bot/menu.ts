@@ -2,6 +2,7 @@
 
 import type { InlineKeyboardMarkup, ReplyKeyboardMarkup } from 'telegraf/types';
 import { config } from '../config';
+import { signSession } from '../session';
 import { supportLinkOf } from '../services/adminNotify';
 
 export const BTN_PLAY = '🎮 ተጫወት';
@@ -29,9 +30,30 @@ export function isManualMode(settings: any): boolean {
   return String(settings?.paymentMode || '').toUpperCase() === 'MANUAL';
 }
 
+// The Mini App link for one player. A signed token in the URL lets the app
+// sign in even when the Telegram client opens the link without initData.
+export function userAppUrl(telegramId?: string | number | null): string {
+  const base = appUrl();
+  if (!base) return '';
+  const id = String(telegramId ?? '').trim();
+  const token = id ? signSession(id) : null;
+  if (!token) return base;
+  try {
+    const url = new URL(base);
+    url.searchParams.set('auth', token);
+    return url.toString();
+  } catch {
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}auth=${encodeURIComponent(token)}`;
+  }
+}
+
 // Inline "open the game" button for messages.
-export function playInlineKeyboard(text = '🎮 Relax Bingoን ይክፈቱ'): InlineKeyboardMarkup | undefined {
-  const url = appUrl();
+export function playInlineKeyboard(
+  text = '🎮 Relax Bingoን ይክፈቱ',
+  telegramId?: string | number | null
+): InlineKeyboardMarkup | undefined {
+  const url = userAppUrl(telegramId);
   if (!url) return undefined;
   if (url.startsWith('https://')) {
     return { inline_keyboard: [[{ text, web_app: { url } }]] };
@@ -41,11 +63,14 @@ export function playInlineKeyboard(text = '🎮 Relax Bingoን ይክፈቱ'): I
 
 // Persistent menu shown under the message box. When the player has no saved
 // phone yet, the "share Telegram info" button asks Telegram for the contact.
-export function mainMenuKeyboard(options: { askContact?: boolean } = {}): ReplyKeyboardMarkup {
+export function mainMenuKeyboard(
+  options: { askContact?: boolean; telegramId?: string | number | null } = {}
+): ReplyKeyboardMarkup {
   const url = appUrl();
+  const userUrl = userAppUrl(options.telegramId);
   const playButton =
     url && url.startsWith('https://')
-      ? { text: BTN_PLAY, web_app: { url } }
+      ? { text: BTN_PLAY, web_app: { url: userUrl } }
       : { text: BTN_PLAY };
 
   const rows: any[] = [
