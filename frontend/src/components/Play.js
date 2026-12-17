@@ -304,16 +304,6 @@ const updatePlayUI = (container, game) => {
       <div class="waiting-panel">
         ${countdownUI}
 
-        ${
-          roomPlayers < minPlayers
-            ? `<div class="waiting-note">
-                 <span class="waiting-note-dot"></span>
-                 Waiting for ${minPlayers - roomPlayers} more player${minPlayers - roomPlayers === 1 ? '' : 's'}
-                 <b>${roomPlayers}/${minPlayers}</b>
-               </div>`
-            : ''
-        }
-
         <div class="shelf-head">
           <span>Your cards</span>
           <span class="shelf-count">${myCards.length} / ${maxCards}</span>
