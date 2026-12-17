@@ -209,6 +209,11 @@ export const getWinners = async () => {
   return data;
 };
 
+export const getRecentWinners = async () => {
+  const { data } = await api.get('/game/recent-winners');
+  return data;
+};
+
 export const getStreak = async () => {
   const { data } = await api.get('/user/streak');
   return data;

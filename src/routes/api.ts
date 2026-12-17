@@ -1983,4 +1983,55 @@ router.get('/game/winners', async (_req, res) => {
   }
 });
 
+// Last 10 winners, shown on the History page.
+router.get('/game/recent-winners', async (_req, res) => {
+  try {
+    const games = await prisma.game.findMany({
+      where: { status: 'FINISHED' },
+      orderBy: { endTime: 'desc' },
+      take: 30,
+      select: {
+        id: true,
+        prizePool: true,
+        winnerIds: true,
+        winnerPrizes: true,
+        endTime: true,
+        cardPrice: true
+      }
+    });
+    const finished = games.filter((game) => (game.winnerIds || []).length > 0);
+    const winnerIds = Array.from(new Set(finished.flatMap((game) => game.winnerIds || [])));
+    const users = winnerIds.length
+      ? await prisma.user.findMany({
+          where: { id: { in: winnerIds } },
+          select: { id: true, username: true, firstName: true }
+        })
+      : [];
+    const userById = new Map(users.map((user) => [user.id, user]));
+
+    const entries = finished.flatMap((game) => {
+      const ids = game.winnerIds || [];
+      const stored = game.winnerPrizes || [];
+      const payouts =
+        stored.length === ids.length
+          ? stored.map((value) => Number(value || 0))
+          : splitNetPrize(game.prizePool, 0, ids.length);
+      return ids.map((id, index) => {
+        const user = userById.get(id);
+        return {
+          id: `${game.id}-${index}`,
+          name: user?.username || user?.firstName || 'A player',
+          prize: Math.round((payouts[index] ?? 0) * 100) / 100,
+          cardPrice: Number(game.cardPrice || 0),
+          endedAt: game.endTime
+        };
+      });
+    });
+
+    res.json(entries.slice(0, 10));
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 export default router;
