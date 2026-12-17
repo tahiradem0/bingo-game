@@ -970,81 +970,91 @@ label {
 }
 
 .shelf-head {
-  color: #3b1560;
+  color: #d8c7ee;
 }
 
 .shelf-count {
-  color: #7b2cbf;
+  color: #c084fc;
 }
 
 .card-selection-grid {
-  scrollbar-color: #9b4de0 rgba(123, 44, 191, 0.1);
+  scrollbar-color: #9b4de0 rgba(123, 44, 191, 0.15);
 }
 
 .card-selection-grid::-webkit-scrollbar-track {
-  background: rgba(123, 44, 191, 0.08);
+  background: rgba(123, 44, 191, 0.12);
 }
 
 .card-selection-grid::-webkit-scrollbar-thumb {
   background: #9b4de0;
 }
 
+.buy-grid-wrap {
+  background: linear-gradient(180deg, #1c0f2e, #140a22);
+  border: 1px solid rgba(155, 77, 224, 0.35);
+  border-radius: 16px;
+  padding: 8px;
+  box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
 .select-card-cell {
-  background: linear-gradient(180deg, #ffffff, #f0e7fb);
-  color: #3b1560;
-  border: 1px solid rgba(123, 44, 191, 0.18);
-  box-shadow: inset 0 1px 0 #ffffff, 0 2px 4px rgba(60, 20, 100, 0.12);
+  background: linear-gradient(180deg, #2a1745, #1e1033);
+  color: #e4d4f7;
+  border: 1px solid rgba(155, 77, 224, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 4px rgba(0, 0, 0, 0.35);
 }
 
 .select-card-cell.available:hover {
-  background: linear-gradient(180deg, #ffffff, #e9dbfb);
-  box-shadow: inset 0 1px 0 #ffffff, 0 4px 8px rgba(60, 20, 100, 0.14);
+  background: linear-gradient(180deg, #3a2060, #2a1745);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 8px rgba(0, 0, 0, 0.4);
 }
 
 .select-card-cell.selected,
 .select-card-cell.selected:hover {
-  background: linear-gradient(180deg, #9b4de0, #6b21a8) !important;
+  background: linear-gradient(180deg, #a855f7, #7b2cbf) !important;
   color: #ffffff !important;
-  border: 1px solid #5a1a96 !important;
-  box-shadow: 0 0 10px rgba(123, 44, 191, 0.5) !important;
+  border: 1px solid #c084fc !important;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.6) !important;
 }
 
 .select-card-cell.taken {
-  background: rgba(90, 26, 150, 0.16);
-  color: rgba(59, 21, 96, 0.4);
-  border: 1px solid rgba(90, 26, 150, 0.2);
+  background: #120a1f;
+  color: rgba(200, 180, 230, 0.3);
+  border: 1px solid rgba(155, 77, 224, 0.14);
   box-shadow: none;
 }
 
 .select-card-cell.taken.pending {
-  background: rgba(155, 77, 224, 0.3);
-  color: #3b1560;
-  border-color: rgba(123, 44, 191, 0.6);
+  background: rgba(168, 85, 247, 0.35);
+  color: #ffffff;
+  border-color: rgba(192, 132, 252, 0.8);
 }
 
 .grid-legend {
-  color: #6b4f8a;
+  color: #b9a3d6;
 }
 
 .grid-legend .legend-dot.selected {
-  background: #6b21a8;
+  background: #a855f7;
 }
 
 .grid-legend .legend-dot.available {
-  background: #ffffff;
+  background: #3a2060;
 }
 
 .grid-legend .legend-dot.taken {
-  background: #c4b7d4;
+  background: #2a1a3d;
 }
 
 .grid-legend .legend-dot.pending {
-  background: #9b4de0;
+  background: #c084fc;
 }
 
 .bingo-card {
+  background: #140a22;
   border: 3px solid #7b2cbf;
-  box-shadow: 0 8px 20px rgba(60, 20, 100, 0.2);
+  box-shadow: 0 8px 20px rgba(20, 8, 40, 0.45);
 }
 
 .bingo-header {
@@ -1060,27 +1070,27 @@ label {
 }
 
 .bingo-grid {
-  background: rgba(123, 44, 191, 0.12);
+  background: rgba(155, 77, 224, 0.22);
 }
 
 .bingo-cell {
-  background: #f5eefc;
-  color: #2e1049;
+  background: linear-gradient(180deg, #2a1745, #1e1033);
+  color: #e9dcf9;
 }
 
 .bingo-cell.free {
-  background: #e9d8fb;
-  color: #7b2cbf;
+  background: #3a2060;
+  color: #c084fc;
   text-shadow: none;
   box-shadow: none;
 }
 
 .bingo-cell.marked {
-  background: linear-gradient(135deg, #9b4de0, #6b21a8);
+  background: linear-gradient(135deg, #a855f7, #6b21a8);
   color: #ffffff;
   text-shadow: none;
-  box-shadow: 0 3px 8px rgba(107, 33, 168, 0.35);
-  border: 2px solid #ffffff;
+  box-shadow: 0 3px 8px rgba(107, 33, 168, 0.5);
+  border: 2px solid #e9dcf9;
 }
 
 .full-message {
@@ -1386,9 +1396,9 @@ body.wallet-mode .nav-item {
 }
 
 body.wallet-mode .nav-item.active {
-  color: #06130a;
-  background: #2ee66b;
-  box-shadow: 0 6px 16px rgba(46, 230, 107, 0.28);
+  color: #ffffff;
+  background: #a855f7;
+  box-shadow: 0 6px 16px rgba(168, 85, 247, 0.28);
 }
 
 body.wallet-mode .reconnect-banner {
@@ -1415,7 +1425,7 @@ body.wallet-mode .total-balance-label {
 }
 
 body.wallet-mode .total-balance-value {
-  color: #2ee66b;
+  color: #a855f7;
   font-size: 2.1rem;
   letter-spacing: -0.5px;
 }
@@ -1434,8 +1444,8 @@ body.wallet-mode .btn.wallet-action {
 }
 
 body.wallet-mode .btn.wallet-action.deposit {
-  background: #2ee66b;
-  color: #06130a;
+  background: #a855f7;
+  color: #ffffff;
   box-shadow: none;
 }
 
@@ -1492,11 +1502,11 @@ body.wallet-mode .wager-bar {
 }
 
 body.wallet-mode .wager-bar-fill {
-  background: #2ee66b;
+  background: #a855f7;
 }
 
 body.wallet-mode .referral-earn {
-  color: #2ee66b;
+  color: #a855f7;
 }
 
 body.wallet-mode .referral-sub {
@@ -1506,12 +1516,12 @@ body.wallet-mode .referral-sub {
 body.wallet-mode .referral-code-row code {
   background: #0b0b0b;
   border: 1px solid #242424;
-  color: #2ee66b;
+  color: #a855f7;
 }
 
 body.wallet-mode .referral-code-row .btn {
-  background: #2ee66b;
-  color: #06130a;
+  background: #a855f7;
+  color: #ffffff;
   box-shadow: none;
 }
 
@@ -1543,8 +1553,8 @@ body.wallet-mode .wd-status.pending {
 }
 
 body.wallet-mode .wd-status.completed {
-  background: #0d1710;
-  color: #2ee66b;
+  background: #1a0f2e;
+  color: #a855f7;
 }
 
 body.wallet-mode .wd-status.failed {
@@ -1586,7 +1596,7 @@ body.wallet-mode .txn-balance {
 }
 
 body.wallet-mode .txn-balance strong {
-  color: #2ee66b;
+  color: #a855f7;
 }
 
 body.wallet-mode .txn-chips span {
@@ -1628,14 +1638,14 @@ body.wallet-mode .txn-field textarea::placeholder {
 
 body.wallet-mode .txn-field input:focus,
 body.wallet-mode .txn-field textarea:focus {
-  border-color: #2ee66b;
+  border-color: #a855f7;
   background: #1f1f1f;
-  box-shadow: 0 0 0 3px rgba(46, 230, 107, 0.12);
+  box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.12);
 }
 
 body.wallet-mode .txn-card .btn.txn-submit {
-  background: #2ee66b;
-  color: #06130a;
+  background: #a855f7;
+  color: #ffffff;
   border: none;
   border-radius: 10px;
   min-height: 50px;
@@ -1644,7 +1654,7 @@ body.wallet-mode .txn-card .btn.txn-submit {
 }
 
 body.wallet-mode .txn-card .btn.txn-submit:active:not(:disabled) {
-  background: #25c95c;
+  background: #6b21a8;
   box-shadow: none;
 }
 
@@ -1717,7 +1727,7 @@ body.wallet-mode .pay-label {
 }
 
 body.wallet-mode .pay-amount {
-  color: #2ee66b;
+  color: #a855f7;
 }
 
 body.wallet-mode .pay-copy {
@@ -1745,19 +1755,19 @@ body.wallet-mode .pay-link.warn {
 }
 
 body.wallet-mode .pay-quick button.active {
-  border-color: #2ee66b;
-  background: #0d1710;
-  color: #2ee66b;
+  border-color: #a855f7;
+  background: #1a0f2e;
+  color: #a855f7;
 }
 
 body.wallet-mode .pay-method.selected {
-  border-color: #2ee66b;
-  background: #101a12;
-  box-shadow: inset 0 0 0 1px #2ee66b;
+  border-color: #a855f7;
+  background: #1a0f2e;
+  box-shadow: inset 0 0 0 1px #a855f7;
 }
 
 body.wallet-mode .pay-method.selected .pay-method-check {
-  border-color: #2ee66b;
-  background: #0d1710;
-  color: #2ee66b;
+  border-color: #a855f7;
+  background: #1a0f2e;
+  color: #a855f7;
 }
