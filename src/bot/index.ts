@@ -7,6 +7,8 @@ import { enabledAccountsOf, manualAccountsOf, METHOD_LABELS, type ManualAccount 
 import { extractReference, extractReceiptUrl, isValidReference } from '../services/receiptVerifier';
 import { runManualVerification } from '../services/manualDeposit';
 import { requestWithdrawal, WithdrawalError } from '../services/withdrawals';
+import { attachReferral, ensureSignupReferralPaid } from '../services/referrals';
+import { adminTelegramIdsOf } from '../services/adminNotify';
 import {
   BTN_BALANCE,
   BTN_DEPOSIT,
@@ -28,9 +30,6 @@ import {
   supportUrl
 } from './menu';
 
-// Simple per-user conversation state for the bot flows. It lives in memory,
-// which is enough for one server process; a restart only cancels a half-typed
-// deposit, never a saved payment.
 type SessionState =
   | { step: 'deposit_amount' }
   | { step: 'deposit_account'; amount: number }
@@ -43,7 +42,6 @@ type SessionState =
 const SESSION_TTL_MS = 15 * 60 * 1000;
 const sessions = new Map<string, { state: SessionState; at: number }>();
 
-// Cap receipt attempts per player, like the Mini App deposit route.
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const ATTEMPT_LIMIT = 8;
 const attempts = new Map<string, { count: number; resetAt: number }>();
@@ -87,10 +85,19 @@ function makeReference(prefix: string): string {
   return `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 }
 
+function normalizePhone(raw: unknown): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('251')) return `0${digits.slice(3)}`;
+  if (digits.length === 13 && digits.startsWith('00251')) return `0${digits.slice(5)}`;
+  if (digits.length === 9 && digits.startsWith('9')) return `0${digits}`;
+  return digits;
+}
+
 async function ensureUser(ctx: any) {
   const from = ctx.from!;
   const telegramId = from.id.toString();
   const settings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
+  const effectiveSettings = settings || (await getSettings());
 
   const existingUser = await prisma.user.findUnique({ where: { telegramId } });
   let user = await prisma.user.upsert({
@@ -130,24 +137,18 @@ async function ensureUser(ctx: any) {
       .catch(() => user);
   }
 
-  // A /start ref_<code> payload attaches the new player to their referrer.
+  // A /start ref_<code> payload attaches the new player to their referrer and
+  // pays the referrer's one-time bonus.
   const payload = String((ctx as any).startPayload || '').trim();
-  const refCode = payload.replace(/^ref[_-]?/i, '');
-  if (refCode && !user.referredById) {
-    const referrer = await prisma.user.findUnique({
-      where: { referralCode: refCode },
-      select: { id: true }
-    });
-    if (referrer && referrer.id !== user.id) {
-      const completedDeposits = await prisma.transaction.count({
-        where: { userId: user.id, type: 'DEPOSIT', status: 'COMPLETED' }
-      });
-      if (completedDeposits === 0) {
-        user = await prisma.user
-          .update({ where: { id: user.id }, data: { referredById: referrer.id } })
-          .catch(() => user);
-      }
+  if (payload && !user.referredById) {
+    const attached = await attachReferral(user.id, payload, effectiveSettings).catch(() => false);
+    if (attached) {
+      user =
+        (await prisma.user.findUnique({ where: { id: user.id } }).catch(() => null)) || user;
     }
+  }
+  if (user.referredById) {
+    await ensureSignupReferralPaid(user.id, effectiveSettings).catch(() => undefined);
   }
 
   return { user, existingUser, settings };
@@ -157,7 +158,7 @@ async function sendBalance(ctx: any) {
   const from = ctx.from!;
   const user = await prisma.user.findUnique({ where: { telegramId: from.id.toString() } });
   if (!user) {
-    await ctx.reply('Please send /start first to open your account.');
+    await ctx.reply('እባክዎ መጀመሪያ /start ይላኩ።');
     return;
   }
   await ctx.reply(balanceText(user), { reply_markup: balanceKeyboard() });
@@ -172,7 +173,7 @@ async function sendInstructions(ctx: any) {
 async function sendSupport(ctx: any) {
   const settings = await getSettings();
   await ctx.reply(supportText(settings), {
-    reply_markup: { inline_keyboard: [[{ text: '🛎 Contact support', url: supportUrl() }]] }
+    reply_markup: { inline_keyboard: [[{ text: '🛎 አስተዳዳሪውን ያነጋግሩ', url: supportUrl(settings) }]] }
   });
 }
 
@@ -180,7 +181,7 @@ async function sendInvite(ctx: any) {
   const from = ctx.from!;
   const user = await prisma.user.findUnique({ where: { telegramId: from.id.toString() } });
   if (!user) {
-    await ctx.reply('Please send /start first to open your account.');
+    await ctx.reply('እባክዎ መጀመሪያ /start ይላኩ።');
     return;
   }
   const code = user.referralCode || '';
@@ -189,13 +190,13 @@ async function sendInvite(ctx: any) {
   const settings = await getSettings();
   const bonus = money(settings?.referralBonus ?? 20);
   const text =
-    '🎁 Invite Friends\n\n' +
-    `Invite your friends to Relax Bingo. When a friend joins with your link and deposits, you earn ${bonus} ETB.\n\n` +
-    (link ? `Your invite link:\n${link}` : 'Your invite link is not ready yet. Try again in a moment.');
+    '🎁 ጓደኛ ጋብዝ\n\n' +
+    `ጓደኛዎን በዚህ ማገናኛ ወደ Relax Bingo ይጋብዙ። ጓደኛዎ ሲመዘገብ ${bonus} ብር ያገኛሉ።\n\n` +
+    (link ? `የእርስዎ የግብዣ ማገናኛ:\n${link}` : 'የግብዣ ማገናኛዎ ገና አልተዘጋጀም። ከጥቂት ቆይታ በኋላ ይሞክሩ።');
   const shareUrl = link
-    ? `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Play Relax Bingo with me!')}`
+    ? `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Relax Bingo አብረን እንጫወት!')}`
     : '';
-  const keyboard = shareUrl ? { inline_keyboard: [[{ text: '📤 Share invite link', url: shareUrl }]] } : undefined;
+  const keyboard = shareUrl ? { inline_keyboard: [[{ text: '📤 ማገናኛውን አጋራ', url: shareUrl }]] } : undefined;
   await ctx.reply(text, keyboard ? { reply_markup: keyboard } : undefined);
 }
 
@@ -205,8 +206,8 @@ async function startDeposit(ctx: any) {
   const from = ctx.from!;
   const settings = await getSettings();
   if (!isManualMode(settings)) {
-    const keyboard = playInlineKeyboard('🎮 Open game to deposit');
-    await ctx.reply('Card deposits open in the game. Tap the button below to add funds.', {
+    const keyboard = playInlineKeyboard('🎮 ገንዘብ ለማስገባት ጨዋታውን ይክፈቱ');
+    await ctx.reply('የካርድ ተቀማጭ በጨዋታው ውስጥ ይገባል። ከታች ያለውን ቁልፍ ተጭነው ገንዘብ ያስገቡ።', {
       ...(keyboard ? { reply_markup: keyboard } : {})
     });
     return;
@@ -214,7 +215,7 @@ async function startDeposit(ctx: any) {
 
   const accounts = enabledAccountsOf(settings);
   if (accounts.length === 0) {
-    await ctx.reply('Deposits are paused right now. Please contact support.');
+    await ctx.reply('ተቀማጭ በአሁኑ ጊዜ ተዘግቷል። እባክዎ ድጋፍ ያግኙ።');
     return;
   }
 
@@ -224,8 +225,9 @@ async function startDeposit(ctx: any) {
   const max = Math.max(min, Number(settings?.depositMax ?? 10000));
   setSession(from.id.toString(), { step: 'deposit_amount' });
   await ctx.reply(
-    `💰 Deposit\n\nEnter the amount you want to deposit (${money(min)} - ${money(max)} ETB).\n` +
-      'Send the amount as a number, for example 50.',
+    `💰 ገንዘብ ማስገባት\n\n` +
+      `ማስገባት የሚፈልጉትን መጠን ያስገቡ (${money(min)} - ${money(max)} ብር)።\n` +
+      'መጠኑን እንደ ቁጥር ይላኩ፤ ለምሳሌ 50።',
     { reply_markup: cancelKeyboard() }
   );
 }
@@ -235,21 +237,21 @@ async function sendPaymentDetails(ctx: any, amount: number, account: ManualAccou
   const note = String(settings?.manualPaymentNote || '').trim();
   const method = METHOD_LABELS[account.method] || account.method;
   const text =
-    '💳 Payment details\n\n' +
-    `Amount to pay: ${money(amount)} ETB\n` +
-    `Payment method: ${method}\n` +
-    `Account number: ${account.number}\n` +
-    (account.name ? `Account name: ${account.name}\n` : '') +
-    '\n⚠ Send payment only to the account number above. Sending money to a different account can lose your funds.\n\n' +
+    '💳 የክፍያ መረጃ\n\n' +
+    `የሚከፍሉት መጠን: ${money(amount)} ብር\n` +
+    `የክፍያ ዘዴ: ${method}\n` +
+    `የአካውንት ቁጥር: ${account.number}\n` +
+    (account.name ? `የአካውንት ስም: ${account.name}\n` : '') +
+    '\n⚠ ክፍያውን ከላይ ወደተጠቀሰው አካውንት ብቻ ይላኩ። ወደ ሌላ አካውንት መላክ ገንዘብዎን ሊያጣ ይችላል።\n\n' +
     (note ? `${note}\n\n` : '') +
-    "After you pay, tap \"I've Paid\" and send the receipt link, transaction number, or the full SMS.";
+    'ከከፈሉ በኋላ «ከፍያለሁ» የሚለውን ቁልፍ ተጭነው የደረሰብ ማገናኛ፣ የግብይት ቁጥር ወይም ሙሉ መልእክቱን ይላኩ።';
 
   setSession(ctx.from!.id.toString(), { step: 'deposit_paid', amount, accountId: account.id });
   await ctx.reply(text, {
     reply_markup: {
       inline_keyboard: [
-        [{ text: "✓ I've Paid", callback_data: 'dep:paid' }],
-        [{ text: '✖ Cancel', callback_data: 'flow:cancel' }]
+        [{ text: '✓ ከፍያለሁ', callback_data: 'dep:paid' }],
+        [{ text: '✖ ሰርዝ', callback_data: 'flow:cancel' }]
       ]
     }
   });
@@ -262,7 +264,7 @@ async function askReceiptOrPhone(ctx: any, amount: number, accountId: string) {
   if (savedPhone.length >= 9) {
     setSession(from.id.toString(), { step: 'deposit_receipt', amount, accountId, phone: savedPhone });
     await ctx.reply(
-      '🧾 Send the receipt now.\n\nPaste the payment receipt link, the transaction number, or the full SMS from Telebirr or your bank.',
+      '🧾 አሁን ደረሰቡን ይላኩ።\n\nከቴሌብር ወይም ከባንክ የተቀበሉትን የክፍያ ማገናኛ፣ የግብይት ቁጥር ወይም ሙሉ መልእክት ይላጩ።',
       { reply_markup: cancelKeyboard() }
     );
     return;
@@ -270,7 +272,7 @@ async function askReceiptOrPhone(ctx: any, amount: number, accountId: string) {
 
   setSession(from.id.toString(), { step: 'deposit_phone', amount, accountId });
   await ctx.reply(
-    '📱 Enter the phone number you paid with (the Telebirr number that sent the money).\nExample: 0912345678',
+    '📱 የከፈሉበትን ስልክ ቁጥር ያስገቡ (ገንዘቡን የላከው የቴሌብር ቁጥር)።\nለምሳሌ: 0912345678',
     { reply_markup: cancelKeyboard() }
   );
 }
@@ -284,12 +286,12 @@ async function submitManualDeposit(
   const telegramId = from.id.toString();
   const user = await prisma.user.findUnique({ where: { telegramId } });
   if (!user) {
-    await ctx.reply('Please send /start first to open your account.');
+    await ctx.reply('እባክዎ መጀመሪያ /start ይላኩ።');
     return;
   }
 
   if (!takeAttempt(telegramId)) {
-    await ctx.reply('Too many payment checks. Wait a few minutes and try again.');
+    await ctx.reply('ብዙ የክፍያ ማረጋገጫ ሙከራዎች ተደርገዋል። ከጥቂት ደቂቃ በኋላ እንደገና ይሞክሩ።');
     return;
   }
 
@@ -297,7 +299,7 @@ async function submitManualDeposit(
   const accounts = manualAccountsOf(settings).filter((item) => item.enabled);
   const account = accounts.find((item) => item.id === state.accountId);
   if (!account) {
-    await ctx.reply('This payment method is no longer available. Tap Deposit to start again.');
+    await ctx.reply('ይህ የክፍያ ዘዴ ከአሁን በኋላ አይገኝም። «ገንዘብ ማስገባት» ተጭነው እንደገና ይጀምሩ።');
     return;
   }
 
@@ -307,7 +309,7 @@ async function submitManualDeposit(
 
   if (!proofRef || !isValidReference(account.method, proofRef)) {
     await ctx.reply(
-      `Could not read this receipt. Paste the ${METHOD_LABELS[account.method]} link or number again.`,
+      `ይህን ደረሰብ ማንበብ አልተቻለም። የ${METHOD_LABELS[account.method]} ማገናኛውን ወይም ቁጥሩን እንደገና ይላኩ።`,
       { reply_markup: cancelKeyboard() }
     );
     return;
@@ -320,7 +322,7 @@ async function submitManualDeposit(
     select: { id: true }
   });
   if (usedRef) {
-    await ctx.reply('This transaction number was already used.');
+    await ctx.reply('ይህ የግብይት ቁጥር ቀድሞ ተጠቅሟል።');
     return;
   }
 
@@ -357,7 +359,7 @@ async function submitManualDeposit(
     depositId = created.id;
   } catch (error: any) {
     if (error?.code === 'P2002') {
-      await ctx.reply('This transaction number was already used.');
+      await ctx.reply('ይህ የግብይት ቁጥር ቀድሞ ተጠቅሟል።');
       return;
     }
     throw error;
@@ -365,13 +367,17 @@ async function submitManualDeposit(
 
   clearSession(telegramId);
 
-  await ctx.reply(`🧾 Payment received. Checking your receipt.\n\nWe will message you when the ${money(state.amount)} ETB deposit is confirmed.`);
+  await ctx.reply(
+    `🧾 ክፍያዎን ተቀብለናል። ደረሰቡን እያረጋገጥን ነው።\n\n` +
+      `የ${money(state.amount)} ብር ተቀማጭዎ ሲረጋገጥ እናሳውቅዎታል።`
+  );
 
   void runManualVerification(depositId).catch((error) =>
     console.error('[bot] background receipt check failed:', error?.message || error)
   );
 
-  if (config.adminTelegramIds.length > 0) {
+  const adminIds = adminTelegramIdsOf(settings);
+  if (adminIds.length > 0) {
     const notice = [
       '💳 New manual deposit',
       `Amount: ${state.amount.toFixed(2)} ETB`,
@@ -383,7 +389,7 @@ async function submitManualDeposit(
     ]
       .filter(Boolean)
       .join('\n');
-    for (const adminId of config.adminTelegramIds) {
+    for (const adminId of adminIds) {
       ctx.telegram.sendMessage(adminId, notice).catch(() => undefined);
     }
   }
@@ -399,10 +405,10 @@ async function startWithdraw(ctx: any) {
   const minGames = Number(settings?.minGamesPlayed ?? 5);
   setSession(from.id.toString(), { step: 'withdraw_phone' });
   await ctx.reply(
-    '💸 Withdraw\n\n' +
-      `Minimum withdrawal: ${min} ETB\n` +
-      `You must finish at least ${minGames} games before withdrawing.\n\n` +
-      'Enter the Telebirr phone number that will receive the money.\nExample: 0912345678',
+    '💸 ገንዘብ ማውጣት\n\n' +
+      `ዝቅተኛ የማውጣት መጠን: ${min} ብር\n` +
+      `ለማውጣት ቢያንስ ${minGames} ዙሮችን መጨርስ አለብዎት።\n\n` +
+      'ገንዘቡን የሚቀበለውን የቴሌብር ስልክ ቁጥር ያስገቡ።\nለምሳሌ: 0912345678',
     { reply_markup: cancelKeyboard() }
   );
 }
@@ -412,6 +418,23 @@ function parseAmount(text: string): number | null {
   if (!/^\d+(\.\d+)?$/.test(cleaned)) return null;
   const value = Number(cleaned);
   return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+}
+
+function withdrawalErrorAmharic(message: string): string {
+  const text = String(message || '');
+  if (/minimum withdrawal/i.test(text)) {
+    const match = text.match(/([\d.]+)\s*ETB/);
+    return `ዝቅተኛው የማውጣት መጠን ${match ? match[1] : ''} ብር ነው።`;
+  }
+  if (/finish at least/i.test(text)) {
+    const match = text.match(/(\d+)\s*games/i);
+    return `ለማውጣት ቢያንስ ${match ? match[1] : ''} ዙሮችን መጨርስ አለብዎት።`;
+  }
+  if (/locked by the bonus/i.test(text)) return 'አንዳንድ የማሸነፊያ ገንዘብ ገና ተቆልፏል። ተጨማሪ ጨዋታ ያድርጉ።';
+  if (/insufficient/i.test(text)) return 'በቂ የሚወጣ ገንዘብ የለም።';
+  if (/phone number/i.test(text)) return 'እባክዎ ትክክለኛ የቴሌብር ስልክ ቁጥር ያስገቡ።';
+  if (/greater than.*fee/i.test(text)) return 'መጠኑ ከክፍያው በላይ መሆን አለበት።';
+  return 'ማውጣት አልተቻለም። እባክዎ በኋላ ይሞክሩ።';
 }
 
 // ── Setup ────────────────────────────────────────────────────────────────────
@@ -424,7 +447,7 @@ function safe(handler: Handler): Handler {
       await handler(ctx);
     } catch (error) {
       console.error('[bot] handler failed:', error);
-      await ctx.reply('Something went wrong. Please try again.').catch(() => undefined);
+      await ctx.reply('የተሳሳተ ነገር ተከስቷል። እባክዎ እንደገና ይሞክሩ።').catch(() => undefined);
     }
   };
 }
@@ -432,30 +455,33 @@ function safe(handler: Handler): Handler {
 export const setupBot = (bot: Telegraf) => {
   bot.telegram
     .setMyCommands([
-      { command: 'start', description: 'Open Relax Bingo' },
-      { command: 'deposit', description: 'Add money' },
-      { command: 'withdraw', description: 'Cash out' },
-      { command: 'balance', description: 'Check your balance' },
-      { command: 'instructions', description: 'How to play' },
-      { command: 'support', description: 'Contact support' },
-      { command: 'invite', description: 'Invite friends' }
+      { command: 'start', description: 'Relax Bingoን ይክፈቱ' },
+      { command: 'deposit', description: 'ገንዘብ ማስገባት' },
+      { command: 'withdraw', description: 'ገንዘብ ማውጣት' },
+      { command: 'balance', description: 'ቀሪ ሂሳብዎን ይመልከቱ' },
+      { command: 'instructions', description: 'መመሪያ' },
+      { command: 'support', description: 'ድጋፍ ያግኙ' },
+      { command: 'invite', description: 'ጓደኛ ጋብዝ' }
     ])
     .catch(() => undefined);
 
   const start = safe(async (ctx) => {
-    const { existingUser } = await ensureUser(ctx);
+    const { user, existingUser } = await ensureUser(ctx);
     const url = appUrl();
-    if (!url) {
-      await ctx.reply('The game link is not configured yet. Please try again later.');
-      return;
-    }
-    const firstName = ctx.from?.first_name || 'Player';
+    const firstName = ctx.from?.first_name || 'ተጫዋች';
     const settings = await getSettings();
     const bonus = money(settings?.welcomeBonus ?? 10);
+    const askContact = !String(user?.phoneNumber || '').replace(/\D/g, '').match(/.{9,}/);
+    const contactLine = askContact
+      ? '\n\n📱 እባክዎ «የቴሌግራም መረጃዎን ያጋሩ» የሚለውን ቁልፍ ተጭነው ስልክ ቁጥርዎን ያስመዝግቡ።'
+      : '';
     const messageText = existingUser
-      ? `Welcome back to Relax Bingo, ${firstName}! 🎉\n\nUse the menu below to play, deposit, withdraw, or check your balance.`
-      : `Welcome to Relax Bingo, ${firstName}! 🎉\n\nYou received a ${bonus} ETB welcome bonus. Use the menu below to play, deposit, withdraw, or check your balance.`;
-    await ctx.reply(messageText, { reply_markup: mainMenuKeyboard() });
+      ? `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\nከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`
+      : `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\n${bonus} ብር የእንኳን ደህና መጡ ጉርሻ ተሰጥቶዎታል። ከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`;
+    await ctx.reply(messageText, { reply_markup: mainMenuKeyboard({ askContact }) });
+    if (!url) {
+      await ctx.reply('የጨዋታው ማገናኛ ገና አልተዘጋጀም። እባክዎ ቆይተው ይሞክሩ።');
+    }
   });
 
   bot.start(start);
@@ -466,14 +492,37 @@ export const setupBot = (bot: Telegraf) => {
   bot.command('support', safe(sendSupport));
   bot.command('invite', safe(sendInvite));
 
+  // Telegram contact share: the player pressed "Share Telegram info".
+  bot.on(
+    'contact',
+    safe(async (ctx) => {
+      const contact = (ctx.message as any)?.contact;
+      const telegramId = ctx.from!.id.toString();
+      clearSession(telegramId);
+      if (!contact?.phone_number) {
+        await ctx.reply('ስልክ ቁጥሩን ማግኘት አልተቻለም። እባክዎ እንደገና ይሞክሩ።');
+        return;
+      }
+      const phone = normalizePhone(contact.phone_number);
+      await ensureUser(ctx);
+      await prisma.user
+        .update({ where: { telegramId }, data: { phoneNumber: phone } })
+        .catch(() => undefined);
+      await ctx.reply(
+        `✅ የቴሌግራም መረጃዎ ተመዝግቧል።\nስልክ ቁጥር: ${phone}`,
+        { reply_markup: mainMenuKeyboard() }
+      );
+    })
+  );
+
   bot.hears(BTN_PLAY, safe(async (ctx) => {
     const url = appUrl();
     if (!url) {
-      await ctx.reply('The game link is not configured yet. Please try again later.');
+      await ctx.reply('የጨዋታው ማገናኛ ገና አልተዘጋጀም። እባክዎ ቆይተው ይሞክሩ።');
       return;
     }
-    await ctx.reply('Tap the button below to open Relax Bingo.', {
-      reply_markup: playInlineKeyboard() || { inline_keyboard: [[{ text: '🎮 Play Relax Bingo', url }]] }
+    await ctx.reply('Relax Bingoን ለመክፈት ከታች ያለውን ቁልፍ ይጫኑ።', {
+      reply_markup: playInlineKeyboard() || { inline_keyboard: [[{ text: '🎮 Relax Bingoን ይክፈቱ', url }]] }
     });
   }));
   bot.hears(BTN_DEPOSIT, safe(startDeposit));
@@ -488,13 +537,13 @@ export const setupBot = (bot: Telegraf) => {
     const telegramId = ctx.from.id.toString();
     const state = getSession(telegramId);
     if (!state || state.step !== 'deposit_account') {
-      await ctx.answerCbQuery('This request expired. Tap Deposit to start again.');
+      await ctx.answerCbQuery('ይህ ጥያቄ ጊዜው አልፏል። «ገንዘብ ማስገባት» ተጭነው እንደገና ይጀምሩ።');
       return;
     }
     const accounts = enabledAccountsOf(await getSettings());
     const account = accounts[Number((ctx.match as RegExpMatchArray)[1])];
     if (!account) {
-      await ctx.answerCbQuery('This payment method is not available.');
+      await ctx.answerCbQuery('ይህ የክፍያ ዘዴ አይገኝም።');
       return;
     }
     await ctx.answerCbQuery();
@@ -506,7 +555,7 @@ export const setupBot = (bot: Telegraf) => {
     const telegramId = ctx.from.id.toString();
     const state = getSession(telegramId);
     if (!state || state.step !== 'deposit_paid') {
-      await ctx.answerCbQuery('This payment request expired. Tap Deposit to start again.');
+      await ctx.answerCbQuery('ይህ ጥያቄ ጊዜው አልፏል። «ገንዘብ ማስገባት» ተጭነው እንደገና ይጀምሩ።');
       return;
     }
     await ctx.answerCbQuery();
@@ -516,14 +565,14 @@ export const setupBot = (bot: Telegraf) => {
 
   bot.action('flow:cancel', safe(async (ctx) => {
     clearSession(ctx.from.id.toString());
-    await ctx.answerCbQuery('Cancelled.');
+    await ctx.answerCbQuery('ተሰርዟል።');
     await ctx.editMessageReplyMarkup(undefined).catch(() => undefined);
-    await ctx.reply('Cancelled. Use the menu to start again.');
+    await ctx.reply('ተሰርዟል። እንደገና ለመጀመር ምናሌውን ይጠቀሙ።');
   }));
 
   bot.action('bal:refresh', safe(async (ctx) => {
     const user = await prisma.user.findUnique({ where: { telegramId: ctx.from.id.toString() } });
-    await ctx.answerCbQuery('Updated.');
+    await ctx.answerCbQuery('ተዘምኗል።');
     if (!user) return;
     await ctx
       .editMessageText(balanceText(user), { reply_markup: balanceKeyboard() })
@@ -535,7 +584,7 @@ export const setupBot = (bot: Telegraf) => {
     const telegramId = ctx.from.id.toString();
     const state = getSession(telegramId);
     if (!state) {
-      await ctx.reply('Use the menu below to play, deposit, withdraw, or check your balance.');
+      await ctx.reply('ከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።');
       return;
     }
 
@@ -547,7 +596,7 @@ export const setupBot = (bot: Telegraf) => {
       const max = Math.max(min, Number(settings?.depositMax ?? 10000));
       const amount = parseAmount(text);
       if (amount === null || amount < min || amount > max) {
-        await ctx.reply(`Enter an amount between ${money(min)} and ${money(max)} ETB, for example 50.`, {
+        await ctx.reply(`ከ${money(min)} እስከ ${money(max)} ብር መጠን ያስገቡ፤ ለምሳሌ 50።`, {
           reply_markup: cancelKeyboard()
         });
         return;
@@ -556,7 +605,7 @@ export const setupBot = (bot: Telegraf) => {
       const accounts = enabledAccountsOf(settings);
       if (accounts.length === 0) {
         clearSession(telegramId);
-        await ctx.reply('Deposits are paused right now. Please contact support.');
+        await ctx.reply('ተቀማጭ በአሁኑ ጊዜ ተዘግቷል። እባክዎ ድጋፍ ያግኙ።');
         return;
       }
       const single = accounts.length === 1 ? accounts[0] : null;
@@ -566,7 +615,7 @@ export const setupBot = (bot: Telegraf) => {
       }
 
       setSession(telegramId, { step: 'deposit_account', amount });
-      await ctx.reply('Choose a payment method:', {
+      await ctx.reply('የክፍያ ዘዴ ይምረጡ፦', {
         reply_markup: {
           inline_keyboard: [
             ...accounts.map((account, index) => [
@@ -575,7 +624,7 @@ export const setupBot = (bot: Telegraf) => {
                 callback_data: `dep:acc:${index}`
               }
             ]),
-            [{ text: '✖ Cancel', callback_data: 'flow:cancel' }]
+            [{ text: '✖ ሰርዝ', callback_data: 'flow:cancel' }]
           ]
         }
       });
@@ -583,9 +632,9 @@ export const setupBot = (bot: Telegraf) => {
     }
 
     if (state.step === 'deposit_phone') {
-      const digits = text.replace(/[^0-9]/g, '');
+      const digits = normalizePhone(text);
       if (digits.length < 9 || digits.length > 15) {
-        await ctx.reply('Enter a valid phone number, for example 0912345678.', {
+        await ctx.reply('ትክክለኛ ስልክ ቁጥር ያስገቡ፤ ለምሳሌ 0912345678።', {
           reply_markup: cancelKeyboard()
         });
         return;
@@ -597,7 +646,7 @@ export const setupBot = (bot: Telegraf) => {
         phone: digits
       });
       await ctx.reply(
-        '🧾 Send the receipt now.\n\nPaste the payment receipt link, the transaction number, or the full SMS from Telebirr or your bank.',
+        '🧾 አሁን ደረሰቡን ይላኩ።\n\nከቴሌብር ወይም ከባንክ የተቀበሉትን የክፍያ ማገናኛ፣ የግብይት ቁጥር ወይም ሙሉ መልእክት ይላጩ።',
         { reply_markup: cancelKeyboard() }
       );
       return;
@@ -609,9 +658,9 @@ export const setupBot = (bot: Telegraf) => {
     }
 
     if (state.step === 'withdraw_phone') {
-      const digits = text.replace(/[^0-9]/g, '');
+      const digits = normalizePhone(text);
       if (digits.length < 9 || digits.length > 15) {
-        await ctx.reply('Enter a valid Telebirr phone number, for example 0912345678.', {
+        await ctx.reply('ትክክለኛ የቴሌብር ስልክ ቁጥር ያስገቡ፤ ለምሳሌ 0912345678።', {
           reply_markup: cancelKeyboard()
         });
         return;
@@ -619,7 +668,7 @@ export const setupBot = (bot: Telegraf) => {
       const settings = await getSettings();
       const min = money(settings?.minWithdrawal ?? 50);
       setSession(telegramId, { step: 'withdraw_amount', phone: digits });
-      await ctx.reply(`Enter the amount you want to withdraw (minimum ${min} ETB).`, {
+      await ctx.reply(`የሚያወጡትን መጠን ያስገቡ (ዝቅተኛ ${min} ብር)።`, {
         reply_markup: cancelKeyboard()
       });
       return;
@@ -628,29 +677,33 @@ export const setupBot = (bot: Telegraf) => {
     if (state.step === 'withdraw_amount') {
       const amount = parseAmount(text);
       if (amount === null || amount <= 0) {
-        await ctx.reply('Enter a valid amount, for example 100.', { reply_markup: cancelKeyboard() });
+        await ctx.reply('ትክክለኛ መጠን ያስገቡ፤ ለምሳሌ 100።', { reply_markup: cancelKeyboard() });
         return;
       }
       try {
         const fullName = [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(' ');
-        const result = await requestWithdrawal(telegramId, {
-          amount,
-          phoneNumber: state.phone,
-          fullName
-        });
+        const result = await requestWithdrawal(
+          telegramId,
+          {
+            amount,
+            phoneNumber: state.phone,
+            fullName
+          },
+          { notifyUser: false }
+        );
         clearSession(telegramId);
         await ctx.reply(
-          '✅ Withdrawal request received.\n\n' +
-            `Amount: ${money(amount)} ETB\n` +
-            `Fee: ${money(result.fee)} ETB\n` +
-            `You receive: ${money(result.finalAmount)} ETB\n` +
-            `Phone: ${state.phone}\n` +
-            `Reference: ${result.payout.reference}\n\n` +
-            'An admin will review it and send the money to your Telebirr.'
+          '✅ የገንዘብ ማውጣት ጥያቄዎ ተቀብሏል።\n\n' +
+            `መጠን: ${money(amount)} ብር\n` +
+            `ክፍያ: ${money(result.fee)} ብር\n` +
+            `የሚቀበሉት: ${money(result.finalAmount)} ብር\n` +
+            `ስልክ: ${state.phone}\n` +
+            `ማጣቀሻ: ${result.payout.reference}\n\n` +
+            'አስተዳዳሪው ያረጋግጠው ከዚያም ገንዘቡን ወደ ቴሌብርዎ ይልካል።'
         );
       } catch (error) {
         if (error instanceof WithdrawalError) {
-          await ctx.reply(error.message, { reply_markup: cancelKeyboard() });
+          await ctx.reply(withdrawalErrorAmharic(error.message), { reply_markup: cancelKeyboard() });
           return;
         }
         throw error;
@@ -659,7 +712,7 @@ export const setupBot = (bot: Telegraf) => {
     }
 
     if (state.step === 'deposit_paid' || state.step === 'deposit_account') {
-      await ctx.reply('Use the buttons in the message above to continue, or tap Cancel.');
+      await ctx.reply('ከላይ ያሉትን ቁልፎች ተጭነው ይቀጥሉ፤ ወይም «ሰርዝ» ይጫኑ።');
       return;
     }
   }));

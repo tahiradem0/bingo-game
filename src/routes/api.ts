@@ -32,6 +32,8 @@ import {
 } from '../services/receiptVerifier';
 import { runManualVerification } from '../services/manualDeposit';
 import { requestWithdrawal, WithdrawalError } from '../services/withdrawals';
+import { attachReferral, ensureSignupReferralPaid } from '../services/referrals';
+import { adminTelegramIdsOf, supportLinkOf } from '../services/adminNotify';
 
 const router = express.Router();
 
@@ -141,6 +143,7 @@ const protectedRoutes = [
   '/user/sync',
   '/user/referral',
   '/user/streak',
+  '/user/contact',
   '/game/buy-card',
   '/game/cancel-cards',
   '/game/cancel-card',
@@ -189,6 +192,8 @@ function publicSettings(settings: any) {
     manualPaymentPhone: settings?.manualPaymentPhone ?? '',
     manualPaymentName: settings?.manualPaymentName ?? '',
     manualPaymentNote: settings?.manualPaymentNote ?? '',
+    // Contact agent / support link set by the admin panel.
+    supportUrl: supportLinkOf(settings),
     // Show the accounts only in manual mode. In a Chapa mode the player must
     // not see a bank number.
     manualPaymentAccounts:
@@ -462,29 +467,21 @@ router.post('/user/sync', async (req, res) => {
     }
 
     // A friend can only be attached before their first completed deposit.
+    // The referrer is paid the signup bonus at the same time.
     const rawRef =
       typeof body.referralCode === 'string'
         ? body.referralCode
         : typeof body.startParam === 'string'
           ? body.startParam
           : '';
-    const referralCode = rawRef.replace(/^ref[_-]?/i, '').trim();
-    if (referralCode && !user.referredById) {
-      const referrer = await prisma.user.findUnique({
-        where: { referralCode },
-        select: { id: true }
-      });
-      if (referrer && referrer.id !== user.id) {
-        const completedDeposits = await prisma.transaction.count({
-          where: { userId: user.id, type: 'DEPOSIT', status: 'COMPLETED' }
-        });
-        if (completedDeposits === 0) {
-          user = await prisma.user.update({
-            where: { id: user.id },
-            data: { referredById: referrer.id }
-          });
-        }
+    if (rawRef && !user.referredById) {
+      const attached = await attachReferral(user.id, rawRef, settings).catch(() => false);
+      if (attached) {
+        user = await prisma.user.findUnique({ where: { id: user.id } }).then((row) => row || user);
       }
+    }
+    if (user.referredById) {
+      await ensureSignupReferralPaid(user.id, settings).catch(() => undefined);
     }
 
     res.json(slimUser(user));
@@ -1388,7 +1385,8 @@ router.post('/wallet/deposit', async (req, res) => {
         );
       }
 
-      if (bot && config.adminTelegramIds.length > 0) {
+      const adminIds = adminTelegramIdsOf(settings);
+      if (bot && adminIds.length > 0) {
         const notice = [
           '💳 New manual deposit',
           `Amount: ${amount.toFixed(2)} ETB`,
@@ -1400,7 +1398,7 @@ router.post('/wallet/deposit', async (req, res) => {
         ]
           .filter(Boolean)
           .join('\n');
-        for (const adminId of config.adminTelegramIds) {
+        for (const adminId of adminIds) {
           bot.telegram.sendMessage(adminId, notice).catch(() => undefined);
         }
       }
@@ -1704,6 +1702,26 @@ router.get('/wallet/withdrawals', async (req, res) => {
       take: 20
     });
     res.json(withdrawals);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+// Save the phone number the player shared with the bot (Telegram contact).
+router.post('/user/contact', async (req, res) => {
+  try {
+    const telegramId = requireTelegramId(req);
+    const digits = String(req.body?.phoneNumber ?? '').replace(/[^0-9]/g, '');
+    if (digits.length < 9 || digits.length > 15) {
+      return res.status(400).json({ error: 'Please share a valid phone number.' });
+    }
+    const user = await prisma.user.findUnique({ where: { telegramId }, select: { id: true } });
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { phoneNumber: digits }
+    });
+    res.json({ success: true, phoneNumber: updated.phoneNumber, user: slimUser(updated) });
   } catch (error) {
     sendError(res, error);
   }

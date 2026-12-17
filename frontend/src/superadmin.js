@@ -94,6 +94,10 @@ const renderMode = (state) => {
   document.getElementById('input-manual-note').value = state.manualPaymentNote || '';
   const ageInput = document.getElementById('input-receipt-age');
   if (ageInput) ageInput.value = state.manualReceiptMaxAgeMinutes ?? 1440;
+  const idsInput = document.getElementById('input-admin-telegram-ids');
+  if (idsInput && document.activeElement !== idsInput) idsInput.value = state.adminTelegramIds || '';
+  const proxyInput = document.getElementById('input-telebirr-proxy');
+  if (proxyInput && document.activeElement !== proxyInput) proxyInput.value = state.telebirrProxyUrl || '';
 
   const enabledCount = accounts.filter((account) => account.enabled).length;
   const warning = document.getElementById('mode-warning');
@@ -374,6 +378,35 @@ const saveReceiptPolicy = async () => {
   }
 };
 
+const saveTelegramSettings = async () => {
+  const button = document.getElementById('btn-save-telegram');
+  const error = document.getElementById('telegram-error');
+  if (error) {
+    error.textContent = '';
+    error.style.display = 'none';
+  }
+  const adminTelegramIds = document.getElementById('input-admin-telegram-ids')?.value || '';
+  const telebirrProxyUrl = document.getElementById('input-telebirr-proxy')?.value || '';
+  button.disabled = true;
+  button.innerText = 'Saving...';
+  try {
+    const state = await request('/telegram-settings', {
+      method: 'POST',
+      body: JSON.stringify({ adminTelegramIds, telebirrProxyUrl })
+    });
+    renderMode(state);
+    showToast('Telegram settings saved.', 'success');
+  } catch (saveError) {
+    if (error) {
+      error.textContent = saveError.message;
+      error.style.display = 'block';
+    }
+  } finally {
+    button.disabled = false;
+    button.innerText = 'Save Telegram settings';
+  }
+};
+
 const attemptLogin = async () => {
   const password = document.getElementById('input-super-password').value;
   const error = document.getElementById('super-login-error');
@@ -400,6 +433,7 @@ const bind = () => {
   });
   document.getElementById('btn-save-mode')?.addEventListener('click', saveMode);
   document.getElementById('btn-save-policy')?.addEventListener('click', saveReceiptPolicy);
+  document.getElementById('btn-save-telegram')?.addEventListener('click', saveTelegramSettings);
   document.getElementById('btn-save-bingo-mode')?.addEventListener('click', saveBingoMode);
 
   const methodsList = document.getElementById('methods-list');

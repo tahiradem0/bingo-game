@@ -131,6 +131,8 @@ async function paymentState() {
     paymentModeChangedAt: settings?.paymentModeChangedAt ?? null,
     // Receipts older than this are rejected automatically. 0 = no age limit.
     manualReceiptMaxAgeMinutes: Number(settings?.manualReceiptMaxAgeMinutes ?? 1440),
+    adminTelegramIds: String(settings?.adminTelegramIds ?? ''),
+    telebirrProxyUrl: String(settings?.telebirrProxyUrl ?? ''),
     pendingVerifications,
     approvedToday,
     rejectedToday
@@ -279,6 +281,52 @@ router.post('/receipt-policy', async (req, res) => {
   } catch (error) {
     console.error('Super admin receipt policy error:', error);
     res.status(500).json({ error: 'Failed to save the receipt policy.' });
+  }
+});
+
+// Telegram notification IDs and the Telebirr receipt proxy are owned by the
+// super admin, like the payment mode.
+router.post('/telegram-settings', async (req, res) => {
+  try {
+    const rawIds = String(req.body?.adminTelegramIds ?? '').trim();
+    const ids = rawIds
+      .split(/[\s,]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    if (ids.some((id) => !/^\d{5,20}$/.test(id))) {
+      return res.status(400).json({
+        error: 'Admin Telegram IDs must be numeric Telegram user IDs, separated by commas.'
+      });
+    }
+
+    const proxyUrl = String(req.body?.telebirrProxyUrl ?? '').trim().slice(0, 500);
+    if (proxyUrl) {
+      let parsed: URL;
+      try {
+        parsed = new URL(proxyUrl);
+      } catch {
+        return res.status(400).json({ error: 'Telebirr proxy URL must be a full http(s) URL.' });
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return res.status(400).json({ error: 'Telebirr proxy URL must start with http:// or https://.' });
+      }
+    }
+
+    const updateData = {
+      adminTelegramIds: ids.length > 0 ? ids.join(',') : null,
+      telebirrProxyUrl: proxyUrl || null
+    };
+    await prisma.settings.upsert({
+      where: { id: 'singleton' },
+      update: updateData,
+      create: updateData
+    });
+
+    invalidateSettingsCache();
+    res.json({ success: true, ...(await paymentState()) });
+  } catch (error) {
+    console.error('Super admin telegram settings error:', error);
+    res.status(500).json({ error: 'Failed to save Telegram settings.' });
   }
 });
 

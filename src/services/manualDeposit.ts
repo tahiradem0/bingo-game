@@ -8,6 +8,7 @@ import { getSettings } from '../game/engine';
 import { manualAccountsOf, type ManualAccount } from '../paymentAccounts';
 import { bot, io } from '../server';
 import { creditReferralForDeposit } from './referrals';
+import { amharicReason } from './amharicMessages';
 import { checkReceipt, type ReceiptCheck } from './receiptVerifier';
 
 // The check runs by itself until the deposit is 24 hours old. Early retries
@@ -54,9 +55,7 @@ function money(value: number): string {
 }
 
 function friendlyReason(reason: string): string {
-  const text = String(reason || '').trim();
-  if (!text) return 'The payment could not be confirmed';
-  return /[.!?]$/.test(text) ? text : `${text}.`;
+  return amharicReason(reason);
 }
 
 async function notifyPlayer(
@@ -182,10 +181,10 @@ export async function creditManualDeposit(
   const updatedDeposit = { ...deposit, amount: creditedAmount };
   const message =
     creditedAmount > declaredAmount
-      ? `✅ Your deposit is confirmed.\n` +
-        `You entered ${money(declaredAmount)} ETB, but your receipt shows ${money(creditedAmount)} ETB.\n` +
-        `We added ${money(creditedAmount)} ETB to your balance. You can play now.`
-      : `✅ Your deposit of ${money(creditedAmount)} ETB is confirmed. You can play now.`;
+      ? `✅ ተቀማጭዎ ተረጋግጧል።\n` +
+        `ያስገቡት ${money(declaredAmount)} ብር ነው፤ ደረሰቡ ግን ${money(creditedAmount)} ብር ያሳያል።\n` +
+        `${money(creditedAmount)} ብር ወደ ሂሳብዎ ተጨምሯል። አሁን መጫወት ይችላሉ።`
+      : `✅ የ${money(creditedAmount)} ብር ተቀማጭዎ ተረጋግጧል። አሁን መጫወት ይችላሉ።`;
   await notifyPlayer(updatedDeposit, 'COMPLETED', message);
   return { credited: true, deposit: updatedDeposit };
 }
@@ -229,9 +228,9 @@ export async function rejectManualDeposit(
     await notifyPlayer(
       deposit,
       'FAILED',
-      `Deposit of ${money(deposit.amount)} ETB was not confirmed.\n` +
+      `⚠ የ${money(deposit.amount)} ብር ተቀማጭዎ አልተረጋገጠም።\n` +
         `${friendlyReason(options.reason)}\n` +
-        `No money was added to your balance.`,
+        `ወደ ሂሳብዎ ገንዘብ አልተጨመረም። እባክዎ ድጋፍ ያግኙ።`,
       options.reason
     );
   }
@@ -296,7 +295,8 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
     const maxAgeMinutes = Math.max(0, Number(settings?.manualReceiptMaxAgeMinutes ?? 1440));
     const check = await checkReceipt(account as ManualAccount, proofRef, Number(deposit.amount), {
       maxAgeMinutes,
-      payerPhone: metadata.payerPhone || null
+      payerPhone: metadata.payerPhone || null,
+      proxyUrl: String(settings?.telebirrProxyUrl || '').trim() || undefined
     });
 
     const baseMetadata = {
@@ -336,8 +336,8 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
       await notifyPlayer(
         deposit,
         'PENDING',
-        `We received your deposit of ${money(deposit.amount)} ETB and are checking it.\n` +
-          `Please wait. We will message you when it is confirmed.`,
+        `የ${money(deposit.amount)} ብር ተቀማጭዎን ተቀብለናል። እየተመረመረ ነው።\n` +
+          `እባክዎ ይጠብቁ። ሲረጋገጥ እናሳውቅዎታል።`,
         check.reason
       );
     }

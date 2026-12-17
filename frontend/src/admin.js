@@ -147,7 +147,8 @@ const collectSettings = () => {
     streakRewards: get('input-streak-rewards'),
     streakEnabled: checked('input-streak-enabled') ? 'true' : 'false',
     tickerEnabled: checked('input-ticker-enabled') ? 'true' : 'false',
-    liveCountEnabled: checked('input-live-enabled') ? 'true' : 'false'
+    liveCountEnabled: checked('input-live-enabled') ? 'true' : 'false',
+    contactAgentUsername: get('input-contact-agent') || ''
   };
 };
 
@@ -290,6 +291,9 @@ const bindControls = () => {
     document.getElementById(id)?.addEventListener('change', updateFeePreview);
   }
   document.getElementById('btn-save-economy')?.addEventListener('click', (event) =>
+    saveSettings(event.currentTarget)
+  );
+  document.getElementById('btn-save-contact')?.addEventListener('click', (event) =>
     saveSettings(event.currentTarget)
   );
 
@@ -779,6 +783,7 @@ const renderStats = (data) => {
   setValue('auto-broadcast-img', settings.autoAdvertImageUrl);
   setValue('auto-broadcast-vid', settings.autoAdvertVideoUrl);
   setValue('input-auto-time', settings.autoAdvertTime);
+  setValue('input-contact-agent', settings.contactAgentUsername || '');
   updateFeePreview();
 };
 

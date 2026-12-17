@@ -67,6 +67,12 @@ export function referenceFromUrl(method: ManualMethod, rawUrl: string): string |
     const path = decodeURIComponent(url.pathname);
 
     if (method === 'TELEBIRR') {
+      // Links from the SMS can carry the code in the query string, for example
+      // /receipt/view?transactionno=DLD9IIV6W9.
+      for (const key of ['transactionno', 'transactionNo', 'transaction_no', 'trx', 'id', 'ref']) {
+        const value = (url.searchParams.get(key) || '').replace(/\s+/g, '').toUpperCase();
+        if (REFERENCE_FORMATS.TELEBIRR.test(value)) return value;
+      }
       const marker = path.toLowerCase().indexOf('/receipt/');
       const id = (marker >= 0 ? path.slice(marker + '/receipt/'.length) : path.split('/').pop() || '')
         .replace(/\/+$/, '')

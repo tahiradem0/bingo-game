@@ -436,6 +436,14 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
       updateData[field] = raw === true || raw === 'true' || raw === 'on' || raw === '1' || raw === 1;
     }
 
+    if (req.body.contactAgentUsername !== undefined) {
+      const raw = String(req.body.contactAgentUsername ?? '').trim().replace(/^@/, '');
+      if (raw && !/^[A-Za-z0-9_]{3,32}$/.test(raw)) {
+        return res.status(400).json({ error: 'Contact agent username must be a Telegram username (letters, numbers, underscore).' });
+      }
+      updateData.contactAgentUsername = raw || null;
+    }
+
     if (req.body.withdrawalFeeMode !== undefined) {
       const mode = String(req.body.withdrawalFeeMode).toUpperCase();
       if (mode !== 'PERCENT' && mode !== 'FLAT') {
@@ -714,10 +722,10 @@ router.post('/payouts/:id/approve', async (req, res) => {
     if (bot && payout.user?.telegramId) {
       const netAmount = Number((payout.metadata as any)?.finalAmount ?? payout.amount);
       const text = [
-        '✅ Your withdrawal was paid.',
-        `Amount: ${netAmount.toFixed(2)} ETB`,
-        telebirrRef ? `Telebirr reference: ${telebirrRef}` : '',
-        'Thank you for playing Relax Bingo!'
+        '✅ የገንዘብ ማውጣት ጥያቄዎ ተከፍሏል።',
+        `መጠን: ${netAmount.toFixed(2)} ብር`,
+        telebirrRef ? `የቴሌብር ማጣቀሻ: ${telebirrRef}` : '',
+        'Relax Bingo ስለተጫወቱ እናመሰግናለን!'
       ]
         .filter(Boolean)
         .join('\n');
@@ -784,7 +792,7 @@ router.post('/payouts/:id/reject', async (req, res) => {
       bot.telegram
         .sendMessage(
           payout.user.telegramId,
-          `❌ Your withdrawal of ${Number(payout.amount || 0).toFixed(2)} ETB was rejected. The money is back in your wallet.`
+          `❌ የ${Number(payout.amount || 0).toFixed(2)} ብር የገንዘብ ማውጣት ጥያቄዎ ተቀባይነት አላገኘም። ገንዘቡ ወደ ሂሳብዎ ተመላሽ ሆኗል።`
         )
         .catch(() => undefined);
     }

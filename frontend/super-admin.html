@@ -258,6 +258,24 @@
         </section>
 
         <section class="glass" style="padding: 20px;">
+          <h3 style="margin-bottom: 6px; font-weight: 400; letter-spacing: 1px;">Telegram alerts &amp; Telebirr proxy</h3>
+          <p style="color: #888888; margin-bottom: 16px; font-size: 0.9rem;">
+            Admin Telegram IDs receive withdrawal and deposit notices. The Telebirr proxy is used only for Telebirr receipts, because Render cannot reach the Telebirr receipt host directly.
+          </p>
+          <label style="display: block; color: #ffffff;">Admin Telegram user IDs (comma separated)
+            <input type="text" id="input-admin-telegram-ids" placeholder="123456789, 987654321" autocomplete="off" />
+          </label>
+          <label style="display: block; margin-top: 12px; color: #ffffff;">Telebirr receipt proxy URL (optional)
+            <input type="text" id="input-telebirr-proxy" placeholder="https://relay.example.com/?url={url}" autocomplete="off" />
+          </label>
+          <p class="sa-hint" style="margin-top: 4px;">
+            A relay URL can use {url} for the encoded receipt link, for example https://relay.example.com/?url={url}. Plain https://relay.example.com also works (?url= is added). Leave empty to use RECEIPT_RELAY_URL.
+          </p>
+          <div id="telegram-error" class="sa-form-error" role="alert" style="display: none;"></div>
+          <button id="btn-save-telegram" class="btn" style="margin-top: 10px;">Save Telegram settings</button>
+        </section>
+
+        <section class="glass" style="padding: 20px;">
           <h3 style="margin: 0 0 8px; font-weight: 400; letter-spacing: 1px;">Manual deposit checks</h3>
           <p style="color: #888888; font-size: 0.85rem; margin: 0;">
             Manual deposits are now reviewed by admins in the Admin Panel → Manual deposit checks. This page only controls payment settings and the receipt age limit.

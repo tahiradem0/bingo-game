@@ -317,13 +317,37 @@ const boot = (showProgress) => {
   });
 };
 
-const inTelegram = Boolean(window.Telegram?.WebApp?.initData);
 const browserAllowed = import.meta.env.DEV || import.meta.env.VITE_ALLOW_BROWSER === 'true';
+
+// Telegram Web and Telegram Desktop can fill initData a moment after the page
+// loads. Check the platform flag too, so a Mini App opened from the bot menu
+// never shows the "open in Telegram" page inside Telegram.
+const detectTelegram = () => {
+  const wa = window.Telegram?.WebApp;
+  if (!wa) return false;
+  if (wa.initData) return true;
+  if (wa.initDataUnsafe?.user) return true;
+  const platform = String(wa.platform || '').toLowerCase();
+  if (platform && platform !== 'unknown') return true;
+  return Boolean(window.TelegramWebviewProxy || window.TelegramWebviewProxyProto);
+};
+
+const waitForTelegram = async (timeoutMs = 1500) => {
+  if (detectTelegram()) return true;
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (detectTelegram()) return true;
+  }
+  return false;
+};
+
+let isTelegramApp = false;
 
 // Auto-verify a pending Chapa deposit when the user comes back to the app.
 let verifyingPending = false;
 const verifyPendingDeposit = async () => {
-  if (!inTelegram || verifyingPending) return;
+  if (!isTelegramApp || verifyingPending) return;
   const txRef = localStorage.getItem('pending_deposit_tx');
   if (!txRef) return;
 
@@ -387,23 +411,26 @@ socket.on('deposit_updated', (data) => {
   if (activeTab === 'deposit' || activeTab === 'wallet') loadView(activeTab);
 });
 
-if (inTelegram) {
-  if (window.Telegram.WebApp) {
-    window.Telegram.WebApp.ready();
-    window.Telegram.WebApp.expand();
+(async () => {
+  isTelegramApp = await waitForTelegram();
+  if (isTelegramApp) {
+    if (window.Telegram?.WebApp) {
+      window.Telegram.WebApp.ready();
+      window.Telegram.WebApp.expand();
+    }
+    boot(false);
+    verifyPendingDeposit();
+  } else if (browserAllowed) {
+    if (btnLandingPlay) btnLandingPlay.addEventListener('click', () => boot(true));
+    else boot(false);
+  } else {
+    const botUrl = import.meta.env.VITE_TELEGRAM_BOT_URL || 'https://t.me/relaxbingo0_bot';
+    landingPage.innerHTML = `
+      <div class="landing-content" style="text-align:center; padding: 20px;">
+        <h2 style="margin-bottom: 12px;">Open Relax Bingo in Telegram</h2>
+        <p style="margin-bottom: 20px; color: #ddd;">This game is a Telegram Mini App. Open it from the Relax Bingo bot to play.</p>
+        ${botUrl ? `<a class="btn" href="${botUrl}" target="_blank" rel="noopener">Open Telegram Bot</a>` : ''}
+      </div>
+    `;
   }
-  boot(false);
-  verifyPendingDeposit();
-} else if (browserAllowed) {
-  if (btnLandingPlay) btnLandingPlay.addEventListener('click', () => boot(true));
-  else boot(false);
-} else {
-  const botUrl = import.meta.env.VITE_TELEGRAM_BOT_URL;
-  landingPage.innerHTML = `
-    <div class="landing-content" style="text-align:center; padding: 20px;">
-      <h2 style="margin-bottom: 12px;">Open Relax Bingo in Telegram</h2>
-      <p style="margin-bottom: 20px; color: #ddd;">This game is a Telegram Mini App. Open it from the Relax Bingo bot to play.</p>
-      ${botUrl ? `<a class="btn" href="${botUrl}" target="_blank" rel="noopener">Open Telegram Bot</a>` : ''}
-    </div>
-  `;
-}
+})();

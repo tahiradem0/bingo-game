@@ -49,6 +49,8 @@ export interface VerifyOptions {
   maxAgeMinutes?: number;
   // The number the player says they paid from. Checked when the receipt shows it.
   payerPhone?: string | null;
+  // Proxy / relay URL for Telebirr receipts (set in the super admin panel).
+  proxyUrl?: string | null;
   // Injectable clock for tests.
   now?: Date;
 }

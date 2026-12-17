@@ -39,34 +39,61 @@ function timeoutFor(timeoutMs?: number): number {
   return Number.isFinite(value) && value > 0 ? value : DEFAULT_TIMEOUT_MS;
 }
 
-export function relayUrlFor(target: string): string | null {
-  const template = String(process.env.RECEIPT_RELAY_URL || '').trim();
-  if (!template) return null;
+// Build a relay/proxy URL from a template. A template can be
+// "https://relay.example/?url={url}" or "https://relay.example" (target is
+// appended as ?url=...). Real forward proxies on ports other than 80/443 are
+// not supported by fetch, so targets on such ports skip the relay.
+function relayUrlFromTemplate(template: string, target: string, skipNonStandardPort = true): string | null {
+  const clean = String(template || '').trim();
+  if (!clean) return null;
 
   try {
     const parsed = new URL(target);
-    if (parsed.port && parsed.port !== '443' && parsed.port !== '80') return null;
+    if (skipNonStandardPort && parsed.port && parsed.port !== '443' && parsed.port !== '80') {
+      return null;
+    }
   } catch {
     return null;
   }
 
   const encoded = encodeURIComponent(target);
-  if (template.includes('{url}')) return template.replace('{url}', encoded);
-  return `${template}${template.includes('?') ? '&' : '?'}url=${encoded}`;
+  if (clean.includes('{url}')) return clean.replace(/\{url\}/g, encoded);
+  return `${clean}${clean.includes('?') ? '&' : '?'}url=${encoded}`;
 }
 
-function candidateUrls(url: string): string[] {
-  const relay = relayUrlFor(url);
-  return relay ? [relay, url] : [url];
+export function relayUrlFor(target: string, proxyTemplate?: string): string | null {
+  const template = String(proxyTemplate || process.env.RECEIPT_RELAY_URL || '').trim();
+  return relayUrlFromTemplate(template, target);
+}
+
+function candidateUrls(url: string, proxyUrl?: string): string[] {
+  let isTelebirrHost = false;
+  try {
+    isTelebirrHost = new URL(url).hostname === 'transactioninfo.ethiotelecom.et';
+  } catch {
+    isTelebirrHost = false;
+  }
+  const templates = [
+    String(proxyUrl || '').trim(),
+    isTelebirrHost ? String(process.env.TELEBIRR_PROXY_URL || '').trim() : '',
+    String(process.env.RECEIPT_RELAY_URL || '').trim()
+  ].filter(Boolean);
+  const list: string[] = [];
+  for (const template of templates) {
+    const relay = relayUrlFromTemplate(template, url);
+    if (relay && !list.includes(relay)) list.push(relay);
+  }
+  if (!list.includes(url)) list.push(url);
+  return list;
 }
 
 // A relay error (403 from the relay, 502 from the bank through the relay, ...)
 // falls back to the direct link. A real 200 or a definite 404 stops here.
 async function requestRaw(
   url: string,
-  options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number } = {}
+  options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number; proxyUrl?: string } = {}
 ): Promise<Response> {
-  const candidates = candidateUrls(url);
+  const candidates = candidateUrls(url, options.proxyUrl);
   const attempts = Math.max(1, Number(options.retries ?? DEFAULT_RETRIES) + 1);
   let lastError: unknown = null;
 
@@ -119,7 +146,7 @@ async function requestRaw(
 
 export async function fetchText(
   url: string,
-  options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number } = {}
+  options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number; proxyUrl?: string } = {}
 ): Promise<HttpTextResult> {
   const response = await requestRaw(url, options);
   const text = await response.text();
@@ -132,7 +159,7 @@ export async function fetchText(
 
 export async function fetchBuffer(
   url: string,
-  options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number } = {}
+  options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number; proxyUrl?: string } = {}
 ): Promise<HttpBufferResult> {
   const response = await requestRaw(url, options);
   const buffer = Buffer.from(await response.arrayBuffer());

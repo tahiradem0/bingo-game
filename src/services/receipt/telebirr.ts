@@ -122,22 +122,49 @@ export function parseTelebirrHtml(html: string): ProviderResult {
   };
 }
 
-export async function parseTelebirr(reference: string): Promise<ProviderResult> {
-  const url = `https://transactioninfo.ethiotelecom.et/receipt/${encodeURIComponent(reference)}`;
+export async function parseTelebirr(
+  reference: string,
+  options: { proxyUrl?: string } = {}
+): Promise<ProviderResult> {
+  const encoded = encodeURIComponent(reference);
+  // Two public layouts exist: the short /receipt/<code> path and the longer
+  // /receipt/view?transactionno=<code> link from the SMS. Try both when the
+  // first one does not return a readable receipt.
+  const urls = [
+    `https://transactioninfo.ethiotelecom.et/receipt/${encoded}`,
+    `https://transactioninfo.ethiotelecom.et/receipt/view?transactionno=${encoded}`
+  ];
 
-  let response: { status: number; text: string };
-  try {
-    response = await fetchText(url);
-  } catch {
-    return { kind: 'unreadable', reason: 'The Telebirr receipt page could not be reached' };
+  let firstInvalid: ProviderResult | null = null;
+  let lastUnreadable: ProviderResult | null = null;
+
+  for (const url of urls) {
+    let response: { status: number; text: string };
+    try {
+      response = await fetchText(url, { proxyUrl: options.proxyUrl });
+    } catch {
+      lastUnreadable = { kind: 'unreadable', reason: 'The Telebirr receipt page could not be reached' };
+      continue;
+    }
+
+    if (response.status === 404) {
+      firstInvalid = firstInvalid || { kind: 'invalid', reason: 'Telebirr did not find this transaction number' };
+      continue;
+    }
+    if (response.status !== 200) {
+      lastUnreadable = { kind: 'unreadable', reason: `The Telebirr receipt page returned ${response.status}` };
+      continue;
+    }
+
+    const parsed = parseTelebirrHtml(response.text);
+    if (parsed.kind === 'parsed') return parsed;
+    if (parsed.kind === 'invalid') {
+      firstInvalid = firstInvalid || parsed;
+      continue;
+    }
+    lastUnreadable = parsed;
   }
 
-  if (response.status === 404) {
-    return { kind: 'invalid', reason: 'Telebirr did not find this transaction number' };
-  }
-  if (response.status !== 200) {
-    return { kind: 'unreadable', reason: `The Telebirr receipt page returned ${response.status}` };
-  }
-
-  return parseTelebirrHtml(response.text);
+  if (firstInvalid) return firstInvalid;
+  return lastUnreadable || { kind: 'unreadable', reason: 'The Telebirr receipt page could not be reached' };
 }

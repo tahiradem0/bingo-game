@@ -146,6 +146,12 @@ model Settings {
   paymentModeChangedAt DateTime?
   // How old a manual payment receipt may be. 0 disables the age check.
   manualReceiptMaxAgeMinutes Int @default(1440)
+  // Admin Telegram IDs for withdrawal / deposit notices (comma separated).
+  adminTelegramIds    String?
+  // Telegram username shown for "Contact agent" / support (set by admin).
+  contactAgentUsername String?
+  // Optional proxy / relay URL used only for Telebirr receipt requests.
+  telebirrProxyUrl    String? @db.Text
 
   // Bonus rollover / wager protection
   wagerMultiplier     Float   @default(5.0)

@@ -80,6 +80,9 @@ const STATEMENTS = [
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofUrl" TEXT',
   'CREATE UNIQUE INDEX IF NOT EXISTS "Transaction_proofRef_key" ON "Transaction" ("proofRef")',
 
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "adminTelegramIds" TEXT',
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "contactAgentUsername" TEXT',
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "telebirrProxyUrl" TEXT',
   'ALTER TABLE "Settings" ALTER COLUMN "maxCardsPerGame" SET DEFAULT 5'
 ];
 

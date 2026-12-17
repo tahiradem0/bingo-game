@@ -22,6 +22,7 @@ const methodLogo = (method, extraClass = '') =>
 
 
 const SUPPORT_LINK = 'https://t.me/relaxbingo0_bot';
+let supportLinkCache = '';
 
 let manualTimer = null;
 let pendingTimer = null;
@@ -67,11 +68,28 @@ const watchPendingDeposit = (container, txRef) => {
   pendingTimer = setInterval(tick, 4000);
 };
 
-const openSupport = () => {
+// The contact agent username is set in the Admin Panel. Read it from the
+// server config so the link always opens the right Telegram account.
+const resolveSupportLink = async () => {
+  if (supportLinkCache) return supportLinkCache;
+  try {
+    const cfg = await getConfig();
+    if (cfg?.supportUrl) {
+      supportLinkCache = cfg.supportUrl;
+      return supportLinkCache;
+    }
+  } catch {
+    // Use the fallback bot link below.
+  }
+  return SUPPORT_LINK;
+};
+
+const openSupport = async () => {
+  const link = await resolveSupportLink();
   if (window.Telegram?.WebApp?.openTelegramLink) {
-    window.Telegram.WebApp.openTelegramLink(SUPPORT_LINK);
+    window.Telegram.WebApp.openTelegramLink(link);
   } else {
-    window.open(SUPPORT_LINK, '_blank');
+    window.open(link, '_blank');
   }
 };
 
@@ -332,6 +350,7 @@ const renderVerifyStep = (container, ctx, draft) => {
 
         <p class="verify-error" id="verify-error" role="alert" hidden></p>
 
+        <button id="btn-share-contact" class="btn txn-submit verify-contact" type="button">📱 የቴሌግራም መረጃዎን ያጋሩ</button>
         <button id="btn-submit-verify" class="btn txn-submit" type="button">Submit verification</button>
         <button id="btn-chat-agent" class="btn txn-submit verify-chat" type="button">Chat with agent</button>
       </div>
@@ -353,6 +372,39 @@ const renderVerifyStep = (container, ctx, draft) => {
     renderManualDeposit(container, ctx, 'pay', draft);
   });
   document.getElementById('btn-chat-agent')?.addEventListener('click', openSupport);
+
+  // Ask Telegram to share the player's phone number with the bot. The bot
+  // saves it, then we fill the field here.
+  const shareContactBtn = document.getElementById('btn-share-contact');
+  if (shareContactBtn) {
+    const wa = window.Telegram?.WebApp;
+    if (typeof wa?.requestContact !== 'function') {
+      shareContactBtn.hidden = true;
+    } else {
+      shareContactBtn.addEventListener('click', () => {
+        try {
+          wa.requestContact((granted) => {
+            if (granted) {
+              showToast('የቴሌግራም መረጃዎን እናገኛለን።', 'success');
+              setTimeout(async () => {
+                try {
+                  const user = await getUser();
+                  const phone = document.getElementById('verify-phone');
+                  if (phone && user?.phoneNumber) phone.value = user.phoneNumber;
+                } catch {
+                  // The bot still saves it for the next payment.
+                }
+              }, 2000);
+            } else {
+              showToast('ስልክ ቁጥርዎን ለማጋራት ፈቃድ ይስጡ።', 'info');
+            }
+          });
+        } catch {
+          showToast('የቴሌግራም መረጃ ማጋራት አልተቻለም።', 'error');
+        }
+      });
+    }
+  }
 
   document.getElementById('btn-submit-verify')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;

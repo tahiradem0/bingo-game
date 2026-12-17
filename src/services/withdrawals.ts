@@ -8,6 +8,7 @@ import { prisma } from '../db';
 import { config } from '../config';
 import { getSettings } from '../game/engine';
 import { bot } from '../server';
+import { adminTelegramIdsOf } from './adminNotify';
 
 export class WithdrawalError extends Error {
   status: number;
@@ -49,7 +50,8 @@ export interface WithdrawalResult {
 
 export async function requestWithdrawal(
   telegramId: string,
-  input: { amount: unknown; phoneNumber: unknown; fullName?: unknown }
+  input: { amount: unknown; phoneNumber: unknown; fullName?: unknown },
+  options: { notifyUser?: boolean } = {}
 ): Promise<WithdrawalResult> {
   const rawAmount = Number(input.amount);
   const amount = Math.round(rawAmount * 100) / 100;
@@ -173,11 +175,35 @@ export async function requestWithdrawal(
     };
   });
 
-  // Notify configured admin Telegram accounts (best effort, non-blocking).
-  if (config.adminTelegramIds.length > 0 && bot) {
-    const text = `💸 Withdrawal request\nUser: @${result.user.username || result.user.id}\nAmount: ${amount} ETB\nPhone: ${payoutPhoneRaw}\nNet: ${result.finalAmount} ETB\nRef: ${result.payout.reference}`;
+  // Notify the player in Telegram that the request was received (best effort).
+  if (bot && options.notifyUser !== false) {
+    const playerText =
+      '⏳ የገንዘብ ማውጣት ጥያቄዎ ተልኳል።\n\n' +
+      `መጠን: ${amount.toFixed(2)} ብር\n` +
+      `ክፍያ: ${result.fee.toFixed(2)} ብር\n` +
+      `የሚቀበሉት: ${result.finalAmount.toFixed(2)} ብር\n` +
+      `ስልክ: ${payoutPhoneRaw}\n` +
+      `ማጣቀሻ: ${result.payout.reference}\n\n` +
+      'አስተዳዳሪው ያረጋግጠው ከዚያም ገንዘቡን ይልካል።';
+    bot.telegram.sendMessage(telegramId, playerText).catch(() => undefined);
+  }
+
+  // Notify the admin Telegram accounts (from super admin settings, env fallback).
+  const adminIds = adminTelegramIdsOf(settings);
+  if (adminIds.length > 0 && bot) {
+    const playerName = result.user.username ? `@${result.user.username}` : result.user.id;
+    const text =
+      `💸 New withdrawal request\n` +
+      `Player: ${playerName} (${result.user.firstName || '-'} ${result.user.lastName || ''})\n` +
+      `Telegram ID: ${telegramId}\n` +
+      `Amount: ${amount.toFixed(2)} ETB\n` +
+      `Fee: ${result.fee.toFixed(2)} ETB\n` +
+      `Net to send: ${result.finalAmount.toFixed(2)} ETB\n` +
+      `Phone: ${payoutPhoneRaw}\n` +
+      `Account name: ${payoutName || '-'}\n` +
+      `Ref: ${result.payout.reference}`;
     Promise.all(
-      config.adminTelegramIds.map((adminId) => bot!.telegram.sendMessage(adminId, text).catch(() => undefined))
+      adminIds.map((adminId) => bot!.telegram.sendMessage(adminId, text).catch(() => undefined))
     ).catch(() => undefined);
   }
 

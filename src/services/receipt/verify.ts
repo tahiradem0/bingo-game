@@ -252,7 +252,9 @@ export async function checkReceipt(
 
   let result: ProviderResult;
   try {
-    if (expected.method === 'TELEBIRR') result = await parseTelebirr(ref);
+    if (expected.method === 'TELEBIRR') {
+      result = await parseTelebirr(ref, { proxyUrl: options.proxyUrl || undefined });
+    }
     else if (expected.method === 'CBE') result = await parseCbe(ref);
     else if (expected.method === 'BOA') result = await parseBoa(ref);
     else return { outcome: 'UNVERIFIABLE', reason: 'This payment method cannot be checked automatically' };

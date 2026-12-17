@@ -21,23 +21,48 @@ function text(value: unknown): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim();
 }
 
+function normalizeKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 function pick(source: Record<string, unknown>, ...keys: string[]): string {
+  const wanted = keys.map(normalizeKey);
   for (const key of keys) {
     const value = text(source[key]);
     if (value) return value;
+  }
+  // Real slips sometimes change the case or the punctuation of a key.
+  for (const [key, raw] of Object.entries(source)) {
+    if (wanted.includes(normalizeKey(key))) {
+      const value = text(raw);
+      if (value) return value;
+    }
   }
   return '';
 }
 
 // Exported so the parser can be tested against saved API responses.
 export function parseBoaBody(body: any): ProviderResult {
-  const list = Array.isArray(body?.body) ? body.body : Array.isArray(body?.data) ? body.data : [];
+  const list = Array.isArray(body?.body)
+    ? body.body
+    : Array.isArray(body?.data)
+      ? body.data
+      : body?.data && typeof body.data === 'object'
+        ? [body.data]
+        : body?.body && typeof body.body === 'object'
+          ? [body.body]
+          : [];
   const slip = list[0];
   if (!slip || typeof slip !== 'object') {
     return { kind: 'invalid', reason: 'Bank of Abyssinia did not find this transaction number' };
   }
 
-  const payerName = pick(slip, "Payer's Name", 'Payer Name', 'Payer');
+  const message = pick(slip, 'message', 'Message', 'error', 'Error', 'status');
+  if (/invalid reference|not found|no record/i.test(message)) {
+    return { kind: 'invalid', reason: 'Bank of Abyssinia did not find this transaction number' };
+  }
+
+  const payerName = pick(slip, "Payer's Name", 'Payer Name', 'Payer', 'PayerName', 'Sender Name');
   if (/invalid reference/i.test(payerName) || /invalid reference/i.test(text(slip?.message))) {
     return { kind: 'invalid', reason: 'Bank of Abyssinia did not find this transaction number' };
   }
@@ -47,13 +72,39 @@ export function parseBoaBody(body: any): ProviderResult {
     'Transferred Amount',
     'Transferred Amount(ETB)',
     'Amount',
-    'Transaction Amount'
+    'Transaction Amount',
+    'Credit Amount',
+    'Amount(ETB)'
   );
-  const account = pick(slip, "Receiver's Account", 'Receiver Account', 'ReceiverAccount', 'Credit Account');
-  const name = pick(slip, "Receiver's Name", 'Receiver Name', 'ReceiverName');
-  const dateText = pick(slip, 'Transaction Date', 'TransactionDate', 'Date');
-  const referenceText = pick(slip, 'Transaction ID', 'Transaction Id', 'Reference', 'Reference Number');
-  const statusText = pick(slip, 'Status', 'Transaction Status');
+  const account = pick(
+    slip,
+    "Receiver's Account",
+    'Receiver Account',
+    'ReceiverAccount',
+    'Receiver Account Number',
+    'Credit Account',
+    'Beneficiary Account'
+  );
+  const name = pick(
+    slip,
+    "Receiver's Name",
+    'Receiver Name',
+    'ReceiverName',
+    'Beneficiary Name',
+    'Beneficiary'
+  );
+  const dateText = pick(slip, 'Transaction Date', 'TransactionDate', 'Date', 'Payment Date');
+  const referenceText = pick(
+    slip,
+    'Transaction ID',
+    'Transaction Id',
+    'Reference',
+    'Reference Number',
+    'Transaction Reference',
+    'Transaction No',
+    'Slip Number'
+  );
+  const statusText = pick(slip, 'Status', 'Transaction Status', 'Payment Status');
 
   if (!amountText && !account && !name) {
     return { kind: 'invalid', reason: 'Bank of Abyssinia did not find this transaction number' };

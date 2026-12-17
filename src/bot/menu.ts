@@ -1,15 +1,17 @@
-// Telegram bot menu: button labels, keyboards and message texts.
+// Telegram bot menu: button labels, keyboards and message texts (Amharic).
 
 import type { InlineKeyboardMarkup, ReplyKeyboardMarkup } from 'telegraf/types';
 import { config } from '../config';
+import { supportLinkOf } from '../services/adminNotify';
 
-export const BTN_PLAY = '🎮 Play Game';
-export const BTN_DEPOSIT = '💰 Deposit';
-export const BTN_WITHDRAW = '💸 Withdraw';
-export const BTN_BALANCE = '💳 Balance';
-export const BTN_SUPPORT = '🛎 Support';
-export const BTN_INSTRUCTIONS = '📖 Instructions';
-export const BTN_INVITE = '🎁 Invite Friends';
+export const BTN_PLAY = '🎮 ተጫወት';
+export const BTN_DEPOSIT = '💰 ገንዘብ ማስገባት';
+export const BTN_WITHDRAW = '💸 ገንዘብ ማውጣት';
+export const BTN_BALANCE = '💳 ቀሪ ሂሳብ';
+export const BTN_SUPPORT = '🛎 ድጋፍ';
+export const BTN_INSTRUCTIONS = '📖 መመሪያ';
+export const BTN_INVITE = '🎁 ጓደኛ ጋብዝ';
+export const BTN_SHARE_CONTACT = '📱 የቴሌግራም መረጃዎን ያጋሩ';
 
 export function money(value: unknown): string {
   return Number(value || 0).toFixed(2);
@@ -19,8 +21,8 @@ export function appUrl(): string {
   return (config.miniAppUrl || config.frontendUrl || '').trim().replace(/\/$/, '');
 }
 
-export function supportUrl(): string {
-  return (process.env.SUPPORT_URL || 'https://t.me/relaxbingo0_bot').trim();
+export function supportUrl(settings?: any): string {
+  return supportLinkOf(settings);
 }
 
 export function isManualMode(settings: any): boolean {
@@ -28,7 +30,7 @@ export function isManualMode(settings: any): boolean {
 }
 
 // Inline "open the game" button for messages.
-export function playInlineKeyboard(text = '🎮 Play Relax Bingo'): InlineKeyboardMarkup | undefined {
+export function playInlineKeyboard(text = '🎮 Relax Bingoን ይክፈቱ'): InlineKeyboardMarkup | undefined {
   const url = appUrl();
   if (!url) return undefined;
   if (url.startsWith('https://')) {
@@ -37,29 +39,35 @@ export function playInlineKeyboard(text = '🎮 Play Relax Bingo'): InlineKeyboa
   return { inline_keyboard: [[{ text, url }]] };
 }
 
-// Persistent menu shown under the message box, like the reference bot.
-export function mainMenuKeyboard(): ReplyKeyboardMarkup {
+// Persistent menu shown under the message box. When the player has no saved
+// phone yet, the "share Telegram info" button asks Telegram for the contact.
+export function mainMenuKeyboard(options: { askContact?: boolean } = {}): ReplyKeyboardMarkup {
   const url = appUrl();
   const playButton =
     url && url.startsWith('https://')
       ? { text: BTN_PLAY, web_app: { url } }
       : { text: BTN_PLAY };
 
+  const rows: any[] = [
+    [playButton],
+    [{ text: BTN_DEPOSIT }, { text: BTN_WITHDRAW }],
+    [{ text: BTN_BALANCE }],
+    [{ text: BTN_SUPPORT }, { text: BTN_INSTRUCTIONS }],
+    [{ text: BTN_INVITE }]
+  ];
+  if (options.askContact) {
+    rows.unshift([{ text: BTN_SHARE_CONTACT, request_contact: true }]);
+  }
+
   return {
-    keyboard: [
-      [playButton],
-      [{ text: BTN_DEPOSIT }, { text: BTN_WITHDRAW }],
-      [{ text: BTN_BALANCE }],
-      [{ text: BTN_SUPPORT }, { text: BTN_INSTRUCTIONS }],
-      [{ text: BTN_INVITE }]
-    ],
+    keyboard: rows,
     resize_keyboard: true,
     is_persistent: true
   };
 }
 
 export function cancelKeyboard(): InlineKeyboardMarkup {
-  return { inline_keyboard: [[{ text: '✖ Cancel', callback_data: 'flow:cancel' }]] };
+  return { inline_keyboard: [[{ text: '✖ ሰርዝ', callback_data: 'flow:cancel' }]] };
 }
 
 export function balanceText(user: any): string {
@@ -68,17 +76,17 @@ export function balanceText(user: any): string {
   const winning = Number(user?.winningBalance || 0);
   const total = bonus + deposit + winning;
   return (
-    '💳 Your balance\n\n' +
-    `🎁 Bonus: ${money(bonus)} ETB\n` +
-    `💰 Deposit: ${money(deposit)} ETB\n` +
-    `🏆 Winning: ${money(winning)} ETB\n\n` +
-    `💵 Total: ${money(total)} ETB\n` +
-    `🎮 Games played: ${Number(user?.gamesPlayed || 0)}`
+    '💳 የእርስዎ ቀሪ ሂሳብ\n\n' +
+    `🎁 ጉርሻ: ${money(bonus)} ብር\n` +
+    `💰 ተቀማጭ: ${money(deposit)} ብር\n` +
+    `🏆 ያሸነፉት: ${money(winning)} ብር\n\n` +
+    `💵 ጠቅላላ: ${money(total)} ብር\n` +
+    `🎮 የተጫወቱት ዙር: ${Number(user?.gamesPlayed || 0)}`
   );
 }
 
 export function balanceKeyboard(): InlineKeyboardMarkup {
-  return { inline_keyboard: [[{ text: '🔄 Refresh', callback_data: 'bal:refresh' }]] };
+  return { inline_keyboard: [[{ text: '🔄 አድስ', callback_data: 'bal:refresh' }]] };
 }
 
 export function instructionsText(settings: any): string {
@@ -90,32 +98,33 @@ export function instructionsText(settings: any): string {
   const welcome = money(settings?.welcomeBonus ?? 10);
 
   return (
-    '📖 Instructions\n\n' +
-    '🎮 How to play\n' +
-    `1. Tap Play Game to open Relax Bingo.\n` +
-    `2. Choose a card. Each card costs ${cardPrice} ETB.\n` +
-    '3. Wait for the round to start and mark your numbers.\n' +
-    '4. The game marks numbers for you. Tap BINGO when you complete a line.\n\n' +
-    '💰 How to deposit\n' +
-    `1. Tap Deposit and enter the amount (${minDeposit} - ${maxDeposit} ETB).\n` +
-    '2. Choose Telebirr or your bank and send the exact amount to the account shown.\n' +
-    '3. Send the receipt link, transaction number, or the full SMS to this bot.\n' +
-    '4. We check the receipt and message you when it is confirmed.\n\n' +
-    '💸 How to withdraw\n' +
-    '1. Tap Withdraw and send the Telebirr phone number.\n' +
-    '2. Enter the amount.\n' +
-    `3. You can withdraw from ${minWithdrawal} ETB after ${minGames} finished games.\n` +
-    '4. An admin reviews the request and sends the money to your Telebirr.\n\n' +
-    `🎁 New players get a ${welcome} ETB welcome bonus.`
+    '📖 መመሪያ\n\n' +
+    '🎮 እንዴት መጫወት ይቻላል\n' +
+    '1. «ተጫወት» የሚለውን ቁልፍ ተጭነው Relax Bingoን ይክፈቱ።\n' +
+    `2. ካርድ ይምረጡ። አንድ ካርድ ${cardPrice} ብር ያስከፍላል።\n` +
+    '3. ዙሩ እስኪጀመር ይጠብቁ፤ ቁጥሮች ሲጠሩ በካርድዎ ላይ ምልክት ይደረግበታል።\n' +
+    '4. መስመር ሲሞላ «BINGO» ብለው ያረጋግጡ።\n\n' +
+    '💰 እንዴት ገንዘብ ማስገባት ይቻላል\n' +
+    `1. «ገንዘብ ማስገባት» ተጭነው መጠኑን ያስገቡ (${minDeposit} - ${maxDeposit} ብር)።\n` +
+    '2. ቴሌብር ወይም ባንክ ይምረጡ፤ የሚታየውን ቁጥር ትክክለኛውን መጠን ይክፈሉ።\n' +
+    '3. የክፍያ ደረሰብ ማገናኛውን፣ የግብይት ቁጥሩን ወይም ሙሉ መልእክቱን ወደዚህ ቦት ይላኩ።\n' +
+    '4. ደረሰቡን እንመረምራለን፤ ሲረጋገጥ እናሳውቅዎታል።\n\n' +
+    '💸 እንዴት ገንዘብ ማውጣት ይቻላል\n' +
+    '1. «ገንዘብ ማውጣት» ተጭነው የቴሌብር ስልክ ቁጥርዎን ይላኩ።\n' +
+    '2. የሚያወጡትን መጠን ያስገቡ።\n' +
+    `3. ከ${minGames} ዙሮች በኋላ ከ${minWithdrawal} ብር ጀምሮ ማውጣት ይችላሉ።\n` +
+    '4. አስተዳዳሪው ጥያቄውን ያረጋግጥና ገንዘቡን ወደ ቴሌብርዎ ይልካል።\n\n' +
+    `🎁 አዲስ ተጫዋቾች ${welcome} ብር የእንኳን ደህና መጡ ጉርሻ ያገኛሉ።\n` +
+    '🤝 ጓደኛ ጋብዘውም ጉርሻ ያግኙ።'
   );
 }
 
 export function supportText(settings: any): string {
   const note = String(settings?.manualPaymentNote || '').trim();
   return (
-    '🛎 Support\n\n' +
-    'Need help with a deposit, withdrawal, or your balance?\n' +
-    'Tap the button below and send your message. Tell us your transaction number so we can find it fast.' +
+    '🛎 ድጋፍ\n\n' +
+    'ስለ ተቀማጭ፣ ወጪ ወይም ሂሳብዎ እርዳታ ይፈልጋሉ?\n' +
+    'ከታች ያለውን ቁልፍ ተጭነው መልእክትዎን ይላኩ። የግብይት ቁጥርዎንም ይንገሩን።' +
     (note ? `\n\n📌 ${note}` : '')
   );
 }

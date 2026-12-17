@@ -302,13 +302,6 @@ const updatePlayUI = (container, game) => {
 
     ui += `
       <div class="waiting-panel">
-        <div class="waiting-pill">
-          <span class="waiting-pill-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>
-          </span>
-          <span>Next Game In</span>
-        </div>
-
         ${countdownUI}
 
         ${
@@ -324,10 +317,6 @@ const updatePlayUI = (container, game) => {
         <div class="shelf-head">
           <span>Your cards</span>
           <span class="shelf-count">${myCards.length} / ${maxCards}</span>
-        </div>
-
-        <div class="card-limit">
-          ${myCards.length > 0 ? `You picked <b>${myCards.length}</b> of <b>${maxCards}</b> cards` : `You can select up to <b>${maxCards}</b> cards`}
         </div>
     `;
 
@@ -357,8 +346,6 @@ const updatePlayUI = (container, game) => {
           <span><i class="legend-dot taken"></i>Taken</span>
         </div>
       </div>
-
-      <div class="buy-hint">Tap a free number to buy · tap your card again to release it · <b>${runtimeConfig.cardPrice ?? 10} ETB</b> per card</div>
     `;
 
     if (atLimit) {
@@ -453,6 +440,59 @@ const updatePlayUI = (container, game) => {
   autoCallBingo();
 };
 
+// Update the card shelf in place. A purchase, a release, or another player
+// taking a card must never rebuild the page: rebuilding made the whole grid
+// disappear for a moment. Only the affected cell classes and the card count
+// change.
+const syncShelfUI = (container, game) => {
+  if (!container || !game || game.status !== 'WAITING') return;
+  const maxCards = runtimeConfig.maxCardsPerGame || game?.settings?.maxCardsPerGame || 5;
+  const myCardNumbers = new Set(myCards.map((card) => card.cardNumber));
+  const atLimit = myCards.length >= maxCards;
+
+  container.querySelectorAll('.select-card-cell').forEach((cell) => {
+    const num = Number(cell.dataset.num);
+    const mine = myCardNumbers.has(num);
+    const taken = takenCardsList.has(num) && !mine;
+    const pending = pendingBuys.has(num) || pendingCancels.has(num);
+    cell.classList.toggle('selected', mine);
+    cell.classList.toggle('taken', taken);
+    cell.classList.toggle('available', !mine && !taken && !atLimit);
+    cell.classList.toggle('locked', !mine && !taken && atLimit);
+    cell.classList.toggle('pending', pending);
+  });
+
+  const countEl = container.querySelector('.shelf-count');
+  if (countEl) countEl.textContent = `${myCards.length} / ${maxCards}`;
+
+  let stack = container.querySelector('.my-cards-stack');
+  if (myCards.length === 0) {
+    if (stack) stack.remove();
+    return;
+  }
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.className = 'my-cards-stack';
+    const panel = container.querySelector('.waiting-panel');
+    if (panel) panel.insertAdjacentElement('afterend', stack);
+  }
+  const sig = myCards.map((card) => card.cardNumber).join(',');
+  if (stack.dataset.sig !== sig) {
+    stack.dataset.sig = sig;
+    stack.innerHTML = myCards
+      .map((card) => `<div class="card-container">${renderBingoCard(card.gridData, drawnNumbers)}</div>`)
+      .join('');
+  }
+};
+
+const refreshShelf = () => {
+  if (!playContainer || !cachedGame || cachedGame.status !== 'WAITING') return;
+  cachedGame.cards = myCards;
+  cachedGame.takenCardNumbers = Array.from(takenCardsList);
+  syncShelfUI(playContainer, cachedGame);
+  updateStat('wallet', totalBalanceOf(cachedGame));
+};
+
 const checkBingoOnCard = (grid) => {
   const drawn = new Set(drawnNumbers);
   drawn.add(0);
@@ -516,7 +556,7 @@ const buyCardNow = async (num) => {
     return;
   }
   pendingBuys.add(num);
-  if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+  refreshShelf();
 
   try {
     const result = await buyCard(num);
@@ -537,11 +577,7 @@ const buyCardNow = async (num) => {
     }
   } finally {
     pendingBuys.delete(num);
-    if (playContainer && cachedGame) {
-      cachedGame.cards = myCards;
-      cachedGame.takenCardNumbers = Array.from(takenCardsList);
-      updatePlayUI(playContainer, cachedGame);
-    }
+    refreshShelf();
   }
 };
 
@@ -550,7 +586,7 @@ const buyCardNow = async (num) => {
 const cancelCardNow = async (num) => {
   if (pendingCancels.has(num) || pendingBuys.has(num)) return;
   pendingCancels.add(num);
-  if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+  refreshShelf();
 
   try {
     const result = await cancelCard(num);
@@ -564,11 +600,7 @@ const cancelCardNow = async (num) => {
     showToast(error?.response?.data?.error || 'Could not release this card.', 'error');
   } finally {
     pendingCancels.delete(num);
-    if (playContainer && cachedGame) {
-      cachedGame.cards = myCards;
-      cachedGame.takenCardNumbers = Array.from(takenCardsList);
-      updatePlayUI(playContainer, cachedGame);
-    }
+    refreshShelf();
   }
 };
 const bindStaticEvents = (container) => {
@@ -800,8 +832,7 @@ socket.on('card_purchased', (data) => {
   // Keep every number on the shelf; it turns "taken" (or stays pending for
   // the buyer whose own request is still in flight).
   if (playContainer && cachedGame && cachedGame.status === 'WAITING') {
-    cachedGame.takenCardNumbers = Array.from(takenCardsList);
-    updatePlayUI(playContainer, cachedGame);
+    refreshShelf();
   }
 });
 
@@ -828,7 +859,7 @@ socket.on('card_released', async (data) => {
 
   if (cachedGame) cachedGame.takenCardNumbers = Array.from(takenCardsList);
   if (playContainer && cachedGame && cachedGame.status === 'WAITING') {
-    updatePlayUI(playContainer, cachedGame);
+    refreshShelf();
   }
 });
 
