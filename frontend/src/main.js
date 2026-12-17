@@ -95,6 +95,7 @@ const init = async () => {
     document.body.appendChild(nav);
 
     // Initial render of the active tab
+    syncBodyMode();
     loadView(activeTab);
 
     // Notify Telegram WebApp is ready
@@ -125,6 +126,13 @@ const init = async () => {
 // Tab order used by the left/right swipe on touch screens.
 const TAB_ORDER = ['play', 'history', 'wallet', 'profile'];
 
+// The wallet, deposit and withdraw screens use the dark formal theme.
+const syncBodyMode = () => {
+  const walletMode = activeTab === 'wallet' || activeTab === 'deposit' || activeTab === 'withdraw';
+  document.body.classList.toggle('wallet-mode', walletMode);
+  document.body.classList.toggle('txn-mode', walletMode);
+};
+
 const switchTab = (tabId, direction = 0) => {
   // Tapping the Game tab again leaves the room and opens the wager lobby.
   if (tabId === activeTab) {
@@ -149,6 +157,7 @@ const switchTab = (tabId, direction = 0) => {
   const navTab = activeTab === 'deposit' || activeTab === 'withdraw' ? 'wallet' : activeTab;
   document.querySelector(`.nav-item[data-tab="${navTab}"]`)?.classList.add('active');
 
+  syncBodyMode();
   loadView(activeTab);
 };
 

@@ -123,9 +123,16 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
 
         <div class="txn-card">
           <label class="txn-field">
-            <span>Amount (ETB)</span>
+            <span>Amount (ETB) <em class="txn-range">(${formatMoney(depMin)} - ${formatMoney(depMax)} ETB)</em></span>
             <input type="number" id="dep-amount" placeholder="${depMin}" min="${depMin}" max="${depMax}" value="${depMin}" inputmode="numeric">
           </label>
+
+          <div class="pay-quick" id="dep-quick">
+            ${[100, 300, 500, 1000, 3000, 5000]
+              .filter((value) => value >= depMin && value <= depMax)
+              .map((value) => `<button type="button" data-amount="${value}">${value}</button>`)
+              .join('')}
+          </div>
 
           <p class="pay-section-title">Select payment method</p>
 
@@ -169,6 +176,21 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
     `;
 
     if (pendingTx) watchPendingDeposit(container, pendingTx);
+
+    const depAmountInput = document.getElementById('dep-amount');
+    const markQuick = () => {
+      document.querySelectorAll('#dep-quick button').forEach((item) => {
+        item.classList.toggle('active', Number(item.dataset.amount) === Number(depAmountInput?.value));
+      });
+    };
+    markQuick();
+    depAmountInput?.addEventListener('input', markQuick);
+    document.getElementById('dep-quick')?.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-amount]');
+      if (!button || !depAmountInput) return;
+      depAmountInput.value = button.dataset.amount;
+      markQuick();
+    });
 
     document.getElementById('pay-methods')?.addEventListener('click', (event) => {
       const button = event.target.closest('.pay-method');
@@ -645,6 +667,13 @@ export const renderWithdraw = async (container) => {
           <input type="number" id="wd-amount" placeholder="${formatMoney(min)}" min="${min}" inputmode="numeric">
         </label>
 
+        <div class="pay-quick" id="wd-quick">
+          ${[100, 300, 500, 1000, 3000, 5000]
+            .filter((value) => value >= min && (!user || value <= available))
+            .map((value) => `<button type="button" data-amount="${value}">${value}</button>`)
+            .join('')}
+        </div>
+
         <label class="txn-field">
           <span>Telebirr phone</span>
           <input type="tel" id="wd-phone" placeholder="+251 911 234 567" inputmode="tel" value="${escapeHtml(savedPhone)}">
@@ -685,7 +714,22 @@ export const renderWithdraw = async (container) => {
     summary.textContent = `You will receive ${formatMoney(net)} ETB after the ${formatMoney(fee)} ETB fee.`;
   };
 
-  amountInput?.addEventListener('input', updateSummary);
+  const markWithdrawQuick = () => {
+    document.querySelectorAll('#wd-quick button').forEach((item) => {
+      item.classList.toggle('active', Number(item.dataset.amount) === Number(amountInput?.value));
+    });
+  };
+  amountInput?.addEventListener('input', () => {
+    updateSummary();
+    markWithdrawQuick();
+  });
+  document.getElementById('wd-quick')?.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-amount]');
+    if (!button || !amountInput) return;
+    amountInput.value = button.dataset.amount;
+    updateSummary();
+    markWithdrawQuick();
+  });
 
   document.getElementById('btn-withdraw')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
