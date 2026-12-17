@@ -18,6 +18,75 @@ import { showToast } from './utils.js';
 let controlsBound = false;
 let liveTimer = null;
 let refreshing = false;
+let roomDraft = null;
+let roomsInitialized = false;
+
+const DEFAULT_ROOMS = [
+  { id: 'room-10', name: '10 Br Room', price: 10 },
+  { id: 'room-20', name: '20 Br Room', price: 20 },
+  { id: 'room-30', name: '30 Br Room', price: 30 }
+];
+
+const drawRoomsEditor = () => {
+  const editor = document.getElementById('rooms-editor');
+  if (!editor || !Array.isArray(roomDraft)) return;
+  if (roomDraft.length === 0) {
+    editor.innerHTML = '<div class="admin-hint">No rooms yet. Press Add room.</div>';
+    return;
+  }
+  editor.innerHTML = roomDraft
+    .map(
+      (room, index) => `
+      <div class="room-edit-row" data-index="${index}">
+        <span class="room-edit-index">#${index + 1}</span>
+        <input type="text" data-room-field="name" data-index="${index}" value="${escapeHtml(room.name || '')}" placeholder="Room name (e.g. 10 Br Room)" maxlength="32" />
+        <input type="number" data-room-field="price" data-index="${index}" value="${Number(room.price) || ''}" min="1" step="1" placeholder="Card price (ETB)" />
+        <button type="button" class="btn btn-small btn-room-remove" data-index="${index}">Remove</button>
+      </div>`
+    )
+    .join('');
+};
+
+const initRoomsEditor = (rooms) => {
+  if (roomsInitialized) return;
+  roomDraft = Array.isArray(rooms) && rooms.length ? rooms.map((room) => ({ ...room })) : DEFAULT_ROOMS.map((room) => ({ ...room }));
+  roomsInitialized = true;
+  drawRoomsEditor();
+};
+
+const saveRooms = async (button) => {
+  if (!Array.isArray(roomDraft) || roomDraft.length === 0) {
+    return showToast('Add at least one room.', 'error');
+  }
+  const rooms = roomDraft.map((room, index) => ({
+    id: room.id || `room-${index + 1}-${Date.now().toString(36)}`,
+    name: String(room.name || '').trim() || `${Number(room.price)} Br Room`,
+    price: Number(room.price)
+  }));
+  if (rooms.some((room) => !Number.isFinite(room.price) || room.price <= 0)) {
+    return showToast('Each room needs a card price greater than 0.', 'error');
+  }
+  const oldLabel = button?.innerText;
+  if (button) {
+    button.disabled = true;
+    button.innerText = 'Saving...';
+  }
+  try {
+    const response = await api.post('/admin/settings', { rooms });
+    roomDraft = Array.isArray(response.data?.rooms)
+      ? response.data.rooms.map((room) => ({ ...room }))
+      : rooms;
+    drawRoomsEditor();
+    showToast('Rooms saved.', 'success');
+  } catch (error) {
+    showToast(errorMessage(error, 'Failed to save rooms'), 'error');
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerText = oldLabel || 'Save Rooms';
+    }
+  }
+};
 
 // Live dashboard: pull fresh numbers every few seconds, but never while the
 // page is hidden or while a previous refresh is still running.
@@ -277,6 +346,29 @@ const bindControls = () => {
   document.getElementById('btn-save-settings')?.addEventListener('click', (event) =>
     saveSettings(event.currentTarget)
   );
+
+  document.getElementById('btn-save-rooms')?.addEventListener('click', (event) => saveRooms(event.currentTarget));
+  document.getElementById('btn-add-room')?.addEventListener('click', () => {
+    if (!Array.isArray(roomDraft)) roomDraft = DEFAULT_ROOMS.map((room) => ({ ...room }));
+    if (roomDraft.length >= 12) return showToast('You can have up to 12 rooms.', 'error');
+    const nextPrice = (roomDraft.length + 1) * 10;
+    roomDraft.push({ id: `room-${Date.now().toString(36)}`, name: `${nextPrice} Br Room`, price: nextPrice });
+    drawRoomsEditor();
+  });
+  document.getElementById('rooms-editor')?.addEventListener('input', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.roomField) return;
+    const index = Number(input.dataset.index);
+    if (!roomDraft || !roomDraft[index]) return;
+    roomDraft[index][input.dataset.roomField] = input.dataset.roomField === 'price' ? Number(input.value) : input.value;
+  });
+  document.getElementById('rooms-editor')?.addEventListener('click', (event) => {
+    const button = event.target.closest('.btn-room-remove');
+    if (!button || !Array.isArray(roomDraft)) return;
+    const index = Number(button.dataset.index);
+    roomDraft.splice(index, 1);
+    drawRoomsEditor();
+  });
   document.getElementById('btn-save-fee')?.addEventListener('click', (event) =>
     saveSettings(event.currentTarget)
   );
@@ -784,6 +876,7 @@ const renderStats = (data) => {
   setValue('auto-broadcast-vid', settings.autoAdvertVideoUrl);
   setValue('input-auto-time', settings.autoAdvertTime);
   setValue('input-contact-agent', settings.contactAgentUsername || '');
+  initRoomsEditor(settings.rooms);
   updateFeePreview();
 };
 

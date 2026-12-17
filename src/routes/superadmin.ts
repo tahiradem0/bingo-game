@@ -411,13 +411,16 @@ router.post('/bingo-settings', async (req, res) => {
     });
 
     invalidateSettingsCache();
-    const waitingGame = await prisma.game.findFirst({
+    const waitingGames = await prisma.game.findMany({
       where: { status: 'WAITING' },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true }
+      select: { id: true, roomId: true }
     });
-    if (waitingGame) {
-      io.emit('game_mode_updated', { gameId: waitingGame.id, bingoMode: mode });
+    for (const waitingGame of waitingGames) {
+      io.emit('game_mode_updated', {
+        gameId: waitingGame.id,
+        roomId: waitingGame.roomId,
+        bingoMode: mode
+      });
     }
     res.json({ success: true, ...(await bingoState()) });
   } catch (error) {

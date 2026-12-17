@@ -1,4 +1,5 @@
 import {
+  getRooms,
   getCurrentGame,
   getTakenCards,
   buyCard,
@@ -17,6 +18,9 @@ import { renderStatsBar, updateStat } from './StatsBar.js';
 import { playSound, renderSoundToggle, attachSoundToggleEvent } from './SoundManager.js';
 
 let currentGameId = null;
+let activeRoomId = null;
+let currentRoom = null;
+let balanceHidden = localStorage.getItem('relax_balance_hidden') === 'true';
 let cachedGame = null;
 let myCards = [];
 let drawnNumbers = new Set();
@@ -156,8 +160,130 @@ const renderStreakCard = () => {
 const totalBalanceOf = (game) =>
   (game?.user?.depositBalance || 0) + (game?.user?.winningBalance || 0) + (game?.user?.welcomeBonus || 0);
 
+// Leave the current room and show the wager lobby again.
+export const resetPlayToLobby = () => {
+  activeRoomId = null;
+  currentGameId = null;
+  stopLocalTimer();
+};
+
+export const isInGameRoom = () => Boolean(activeRoomId);
+
+const EYE_ON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><path d="m3 3 18 18"/></svg>`;
+
+const balanceMarkup = (total) =>
+  balanceHidden ? '••••••' : `${money(total)} <small>ETB</small>`;
+
+// First page: wager lobby with one button per stake room.
+const renderLobby = async (container) => {
+  const token = ++renderToken;
+  stopLocalTimer();
+  if (isFirstLoad) {
+    container.innerHTML = `
+      <div class="play-loading">
+        <div class="play-loading-ring" aria-hidden="true"></div>
+        <p class="play-loading-text">Loading...</p>
+      </div>
+    `;
+    isFirstLoad = false;
+  }
+
+  try {
+    const [roomsData, user] = await Promise.all([
+      getRooms(),
+      getUser().catch(() => null)
+    ]);
+    if (token !== renderToken) return;
+
+    const rooms = Array.isArray(roomsData?.rooms) ? roomsData.rooms : [];
+    const total = totalBalanceOf({ user });
+
+    container.innerHTML = `
+      <div class="lobby-page">
+        <div class="lobby-hero">
+          <span class="lobby-orb lobby-orb-a" aria-hidden="true"></span>
+          <span class="lobby-orb lobby-orb-b" aria-hidden="true"></span>
+          <h1>Welcome<br>to<br><span>Relax Bingo</span></h1>
+        </div>
+
+        <div class="lobby-balance">
+          <span class="lobby-balance-wallet" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18"/></svg>
+          </span>
+          <span class="lobby-balance-value" id="lobby-balance-value">${balanceMarkup(total)}</span>
+          <button class="lobby-eye" id="btn-toggle-balance" type="button" aria-label="Show or hide balance">
+            ${balanceHidden ? EYE_OFF : EYE_ON}
+          </button>
+        </div>
+
+        <div class="lobby-stakes">
+          <h2>Choose Your Stake</h2>
+          <div class="stake-list">
+            ${
+              rooms.length === 0
+                ? '<p class="lobby-empty">No rooms are open yet.</p>'
+                : rooms
+                    .map(
+                      (room, index) => `
+                <button class="stake-row stake-${index % 3}" type="button" data-room="${escapeHtml(room.id)}">
+                  <span class="stake-play">Play</span>
+                  <span class="stake-text">${escapeHtml(room.name)}</span>
+                  <span class="stake-price">${Number(room.price)} Br</span>
+                </button>`
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+
+        <p class="lobby-foot">Relax Bingo</p>
+      </div>
+    `;
+
+    container.querySelectorAll('.stake-row').forEach((button) => {
+      button.addEventListener('click', () => {
+        const roomId = button.getAttribute('data-room');
+        if (!roomId) return;
+        activeRoomId = roomId;
+        currentRoom = rooms.find((room) => room.id === roomId) || null;
+        container.innerHTML = `
+          <div class="play-loading">
+            <div class="play-loading-ring" aria-hidden="true"></div>
+            <p class="play-loading-text">Loading room...</p>
+          </div>
+        `;
+        renderPlay(container);
+      });
+    });
+
+    document.getElementById('btn-toggle-balance')?.addEventListener('click', () => {
+      balanceHidden = !balanceHidden;
+      localStorage.setItem('relax_balance_hidden', String(balanceHidden));
+      const value = document.getElementById('lobby-balance-value');
+      const button = document.getElementById('btn-toggle-balance');
+      if (value) value.innerHTML = balanceMarkup(total);
+      if (button) button.innerHTML = balanceHidden ? EYE_OFF : EYE_ON;
+    });
+  } catch (error) {
+    if (token !== renderToken) return;
+    container.innerHTML = `
+      <div class="glass wallet-card" style="text-align:center;">
+        <h2>Could not load the rooms</h2>
+        <p style="margin: 10px 0 18px;">${escapeHtml(error?.response?.data?.error || error.message || 'Please try again.')}</p>
+        <button id="btn-retry-lobby" class="btn">Retry</button>
+      </div>
+    `;
+    document.getElementById('btn-retry-lobby')?.addEventListener('click', () => renderPlay(container));
+  }
+};
+
 export const renderPlay = async (container) => {
   playContainer = container;
+  if (!activeRoomId) {
+    await renderLobby(container);
+    return;
+  }
   const token = ++renderToken;
 
   if (isFirstLoad) {
@@ -172,7 +298,7 @@ export const renderPlay = async (container) => {
 
   try {
     const [game, winners, streak] = await Promise.all([
-      getCurrentGame(),
+      getCurrentGame(activeRoomId),
       getWinners().catch(() => []),
       getStreak().catch(() => null)
     ]);
@@ -181,6 +307,10 @@ export const renderPlay = async (container) => {
     // /game/current already returns the public settings, so skip the extra
     // /config request (and its CORS round trip) on load.
     runtimeConfig = game.settings || (await getConfig());
+    const rooms = Array.isArray(game.rooms) ? game.rooms : [];
+    const resolvedRoom = rooms.find((room) => room.id === (game.roomId || activeRoomId));
+    if (resolvedRoom) currentRoom = resolvedRoom;
+    if (currentRoom) runtimeConfig = { ...runtimeConfig, cardPrice: currentRoom.price };
     cachedGame = game;
     cachedWinners = Array.isArray(winners) ? winners : [];
     cachedStreak = streak;
@@ -188,6 +318,11 @@ export const renderPlay = async (container) => {
     if (game.status === 'NONE') {
       stopLocalTimer();
       container.innerHTML = `
+        <div class="room-bar">
+          <button id="btn-back-lobby" class="room-back" type="button" aria-label="Back to rooms">‹</button>
+          <div class="room-title">${escapeHtml(currentRoom?.name || 'Game room')}</div>
+          <span class="room-price">${currentRoom ? `${Number(currentRoom.price)} Br` : ''}</span>
+        </div>
         ${renderStatsBar(game, totalBalanceOf(game))}
         ${renderWinnersTicker()}
         <div class="glass wallet-card">
@@ -212,7 +347,7 @@ export const renderPlay = async (container) => {
       // An empty array is valid (no cards taken) and must not trigger a request.
       if (!Array.isArray(game.takenCardNumbers)) {
         try {
-          const taken = await getTakenCards();
+          const taken = await getTakenCards(activeRoomId);
           takenCardsList = new Set(taken);
         } catch {
           // Non-fatal: the server still validates the purchase.
@@ -250,7 +385,14 @@ const updatePlayUI = (container, game) => {
   const minPlayers = Math.max(1, Number(runtimeConfig.minPlayersToStart || 2));
   const roomPlayers = Number(game?.playerCount || 0);
 
-  let ui = renderStatsBar(game, totalBalance);
+  let ui = `
+    <div class="room-bar">
+      <button id="btn-back-lobby" class="room-back" type="button" aria-label="Back to rooms">‹</button>
+      <div class="room-title">${escapeHtml(currentRoom?.name || 'Game room')}</div>
+      <span class="room-price">${currentRoom ? `${Number(currentRoom.price)} Br` : ''}</span>
+    </div>
+  `;
+  ui += renderStatsBar(game, totalBalance);
   ui += renderWinnersTicker();
 
   ui += `
@@ -549,7 +691,7 @@ const buyCardNow = async (num) => {
   refreshShelf();
 
   try {
-    const result = await buyCard(num);
+    const result = await buyCard(num, activeRoomId);
     playSound('purchase');
 
     if (result.card) myCards.push(result.card);
@@ -579,7 +721,7 @@ const cancelCardNow = async (num) => {
   refreshShelf();
 
   try {
-    const result = await cancelCard(num);
+    const result = await cancelCard(num, activeRoomId);
     myCards = myCards.filter((card) => card.cardNumber !== num);
     takenCardsList.delete(num);
     if (result.user && cachedGame) cachedGame.user = result.user;
@@ -672,7 +814,10 @@ const bindStaticEvents = (container) => {
     const id = target.closest('button')?.id;
     if (!id) return;
 
-    if (id === 'btn-disqualified') {
+    if (id === 'btn-back-lobby') {
+      resetPlayToLobby();
+      renderPlay(container);
+    } else if (id === 'btn-disqualified') {
       myCards = [];
       if (cachedGame) cachedGame.cards = [];
       showToast('Skipping the rest of this game...', 'info');
@@ -950,6 +1095,9 @@ socket.on('game_ended', async (data) => {
 });
 
 socket.on('new_game_waiting', (data) => {
+  // Lobby is open, or the round is for another stake room: ignore it.
+  if (!activeRoomId) return;
+  if (data?.roomId && data.roomId !== activeRoomId) return;
   stopLocalTimer();
   currentGameId = data?.gameId || null;
   myCards = [];

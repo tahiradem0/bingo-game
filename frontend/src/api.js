@@ -169,28 +169,33 @@ export const getConfig = async (force = false) => {
   return data;
 };
 
-export const getCurrentGame = async () => {
-  const { data } = await api.get('/game/current');
+export const getRooms = async () => {
+  const { data } = await api.get('/game/rooms');
   return data;
 };
 
-export const getTakenCards = async () => {
-  const { data } = await api.get('/game/current/cards');
+export const getCurrentGame = async (roomId) => {
+  const { data } = await api.get('/game/current', { params: roomId ? { roomId } : {} });
   return data;
 };
 
-export const buyCard = async (cardNumber) => {
-  const { data } = await api.post('/game/buy-card', { cardNumber });
+export const getTakenCards = async (roomId) => {
+  const { data } = await api.get('/game/current/cards', { params: roomId ? { roomId } : {} });
   return data;
 };
 
-export const cancelCards = async () => {
-  const { data } = await api.post('/game/cancel-cards');
+export const buyCard = async (cardNumber, roomId) => {
+  const { data } = await api.post('/game/buy-card', { cardNumber, roomId });
   return data;
 };
 
-export const cancelCard = async (cardNumber) => {
-  const { data } = await api.post('/game/cancel-card', { cardNumber });
+export const cancelCards = async (roomId) => {
+  const { data } = await api.post('/game/cancel-cards', { roomId });
+  return data;
+};
+
+export const cancelCard = async (cardNumber, roomId) => {
+  const { data } = await api.post('/game/cancel-card', { cardNumber, roomId });
   return data;
 };
 

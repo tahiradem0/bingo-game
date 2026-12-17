@@ -83,7 +83,12 @@ const STATEMENTS = [
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "adminTelegramIds" TEXT',
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "contactAgentUsername" TEXT',
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "telebirrProxyUrl" TEXT',
-  'ALTER TABLE "Settings" ALTER COLUMN "maxCardsPerGame" SET DEFAULT 5'
+  'ALTER TABLE "Settings" ALTER COLUMN "maxCardsPerGame" SET DEFAULT 5',
+  // Stake rooms and per-game room / card price.
+  'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "rooms" JSONB',
+  'ALTER TABLE "Game" ADD COLUMN IF NOT EXISTS "roomId" TEXT',
+  'ALTER TABLE "Game" ADD COLUMN IF NOT EXISTS "cardPrice" DOUBLE PRECISION NOT NULL DEFAULT 10.0',
+  'CREATE INDEX IF NOT EXISTS "Game_roomId_status_idx" ON "Game" ("roomId", "status")'
 ];
 
 export async function ensureSchema(): Promise<void> {

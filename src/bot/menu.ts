@@ -4,6 +4,7 @@ import type { InlineKeyboardMarkup, ReplyKeyboardMarkup } from 'telegraf/types';
 import { config } from '../config';
 import { signSession } from '../session';
 import { supportLinkOf } from '../services/adminNotify';
+import { roomsOf } from '../rooms';
 
 export const BTN_PLAY = '🎮 ተጫወት';
 export const BTN_DEPOSIT = '💰 ገንዘብ ማስገባት';
@@ -115,7 +116,9 @@ export function balanceKeyboard(): InlineKeyboardMarkup {
 }
 
 export function instructionsText(settings: any): string {
-  const cardPrice = money(settings?.cardPrice ?? 10);
+  const roomList = roomsOf(settings)
+    .map((room) => `${room.name} (${money(room.price)} ብር)`)
+    .join(', ');
   const minDeposit = money(settings?.depositMin ?? 10);
   const maxDeposit = money(settings?.depositMax ?? 10000);
   const minWithdrawal = money(settings?.minWithdrawal ?? 50);
@@ -126,7 +129,7 @@ export function instructionsText(settings: any): string {
     '📖 መመሪያ\n\n' +
     '🎮 እንዴት መጫወት ይቻላል\n' +
     '1. «ተጫወት» የሚለውን ቁልፍ ተጭነው Relax Bingoን ይክፈቱ።\n' +
-    `2. ካርድ ይምረጡ። አንድ ካርድ ${cardPrice} ብር ያስከፍላል።\n` +
+    `2. የጨዋታ ክፍል ይምረጡ፤ ክፍሎቹ፦ ${roomList}። ከዚያ ካርድ ይምረጡ።\n` +
     '3. ዙሩ እስኪጀመር ይጠብቁ፤ ቁጥሮች ሲጠሩ በካርድዎ ላይ ምልክት ይደረግበታል።\n' +
     '4. መስመር ሲሞላ «BINGO» ብለው ያረጋግጡ።\n\n' +
     '💰 እንዴት ገንዘብ ማስገባት ይቻላል\n' +

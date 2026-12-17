@@ -4,6 +4,7 @@ import { io } from '../server';
 import { checkBingo, splitNetPrize } from '../gameEngine';
 import { refundWaitingGame } from './refund';
 import { promoKeyboard, DEFAULT_PROMO_BUTTON } from '../bot/promo';
+import { roomsOf, type GameRoom } from '../rooms';
 
 const serverId = crypto.randomUUID();
 const isProduction = process.env.NODE_ENV === 'production';
@@ -18,7 +19,8 @@ const GRACE_MS = 1000;
 const NEW_GAME_DELAY_MS = 1500;
 
 let isEngineRunning = false;
-let lastEmittedStartTime: string | null = null;
+// Last start time sent to clients, per room. Avoids re-sending the same sync.
+const lastEmittedSyncKeys = new Map<string, string>();
 
 type Winner = { userId: string; cardId: string; username: string };
 type GraceState = { endTime: number; winners: Winner[] };
@@ -66,19 +68,19 @@ export function invalidateCardCache(gameId?: string) {
   else cardCache.clear();
 }
 
-export const gameState = {
-  activeGameId: null as string | null,
-  waitingGameId: null as string | null,
-  waitingStartTime: null as Date | null,
-  lastDrawTime: 0,
-  isSpawningNewGame: false
-};
+// Each stake room has at most one active round and one waiting round.
+type WaitingRound = { gameId: string; startTime: Date | null; bingoMode: 'AUTO' | 'MANUAL' };
+type ActiveRound = { gameId: string; roomId: string; lastDrawTime: number };
+const activeGames = new Map<string, ActiveRound>(); // keyed by gameId
+const waitingRounds = new Map<string, WaitingRound>(); // keyed by roomId
+const spawningRooms = new Set<string>();
+let lastCacheSyncAt = 0;
 
 export const getEngineDebugState = () => ({
   serverId,
   isEngineRunning,
-  gameState,
-  lastEmittedStartTime,
+  activeGames: Array.from(activeGames.values()),
+  waitingRounds: Array.from(waitingRounds.entries()),
   gracePeriods: Array.from(gracePeriods.entries()),
   trackedDraws: Array.from(drawnSets.entries()).map(([gameId, set]) => [gameId, set.size])
 });
@@ -106,12 +108,15 @@ export function stopEngine() {
 }
 
 export function sendSyncToSocket(socket: any) {
-  if (gameState.activeGameId) {
-    socket.emit('game_started', { gameId: gameState.activeGameId });
-  } else if (gameState.waitingGameId && gameState.waitingStartTime) {
+  for (const round of activeGames.values()) {
+    socket.emit('game_started', { gameId: round.gameId, roomId: round.roomId });
+  }
+  for (const [roomId, round] of waitingRounds.entries()) {
+    if (!round.startTime) continue;
     socket.emit('game_sync', {
-      gameId: gameState.waitingGameId,
-      startTime: gameState.waitingStartTime.toISOString(),
+      gameId: round.gameId,
+      roomId,
+      startTime: round.startTime.toISOString(),
       serverTime: Date.now()
     });
   }
@@ -150,36 +155,64 @@ export function invalidateSettingsCache() {
   lastSettingsFetch = 0;
 }
 
-async function syncCacheFromDB() {
-  const [active, waiting] = await Promise.all([
-    prisma.game.findFirst({
+async function syncCacheFromDB(force = false) {
+  if (!force && Date.now() - lastCacheSyncAt < 1000) return;
+  lastCacheSyncAt = Date.now();
+  const settings = await getSettings();
+  const rooms = roomsOf(settings);
+  const firstRoom = rooms[0];
+
+  activeGames.clear();
+  waitingRounds.clear();
+
+  // Rounds created before rooms existed have no roomId. Put them in the first
+  // room so players already waiting in them are not stranded.
+  if (firstRoom) {
+    await prisma.game
+      .updateMany({
+        where: { roomId: null, status: { in: ['WAITING', 'ACTIVE'] } },
+        data: { roomId: firstRoom.id, cardPrice: Number(settings?.cardPrice ?? firstRoom.price) }
+      })
+      .catch(() => undefined);
+  }
+
+  const [actives, waitings] = await Promise.all([
+    prisma.game.findMany({
       where: { status: 'ACTIVE' },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, bingoMode: true, bingoClaimDeadline: true }
+      select: { id: true, roomId: true, bingoMode: true, bingoClaimDeadline: true }
     }),
-    prisma.game.findFirst({
+    prisma.game.findMany({
       where: { status: 'WAITING' },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, startTime: true, bingoMode: true }
+      select: { id: true, roomId: true, startTime: true, bingoMode: true }
     })
   ]);
 
-  gameState.activeGameId = active?.id || null;
-  gameState.waitingGameId = waiting?.id || null;
-  gameState.waitingStartTime = waiting?.startTime || null;
-  if (active) {
+  for (const active of actives) {
+    const roomId = active.roomId || firstRoom?.id || 'room-10';
+    activeGames.set(active.id, { gameId: active.id, roomId, lastDrawTime: Date.now() - 10000 });
     gameBingoModes.set(active.id, active.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
     if (active.bingoClaimDeadline) {
       gracePeriods.set(active.id, { endTime: active.bingoClaimDeadline.getTime(), winners: [] });
     }
   }
-  if (waiting) gameBingoModes.set(waiting.id, waiting.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
+  for (const waiting of waitings) {
+    const roomId = waiting.roomId || firstRoom?.id || 'room-10';
+    if (waitingRounds.has(roomId)) continue; // newest round wins
+    waitingRounds.set(roomId, {
+      gameId: waiting.id,
+      startTime: waiting.startTime,
+      bingoMode: waiting.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO'
+    });
+    gameBingoModes.set(waiting.id, waiting.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
+  }
 }
 
 export function invalidateGameCache() {
-  gameState.activeGameId = null;
-  gameState.waitingGameId = null;
-  gameState.waitingStartTime = null;
+  activeGames.clear();
+  waitingRounds.clear();
+  lastEmittedSyncKeys.clear();
 }
 
 /**
@@ -194,10 +227,10 @@ export async function registerBingoCall(
   username: string,
   claimDeadline?: number
 ): Promise<{ success: boolean; reason?: string }> {
-  if (gameState.activeGameId !== gameId) {
-    await syncCacheFromDB();
+  if (!activeGames.has(gameId)) {
+    await syncCacheFromDB(true);
   }
-  if (gameState.activeGameId !== gameId) {
+  if (!activeGames.has(gameId)) {
     return { success: false, reason: 'This round is not active anymore.' };
   }
 
@@ -303,16 +336,26 @@ async function processGameFinish(gameId: string) {
 
   const grace = gracePeriods.get(gameId);
   let winners = grace?.winners ? [...grace.winners] : [];
-  const wasActive = gameState.activeGameId === gameId;
-  if (wasActive) gameState.activeGameId = null;
+  const activeRound = activeGames.get(gameId);
+  activeGames.delete(gameId);
+  const wasActive = Boolean(activeRound);
+  let roomId: string | null = activeRound?.roomId || null;
   let shouldSpawnNextGame = true;
 
   try {
     const finishedGame = await prisma.game.findUnique({
       where: { id: gameId },
-      select: { id: true, drawnNumbers: true, prizePool: true, bingoMode: true }
+      select: {
+        id: true,
+        drawnNumbers: true,
+        prizePool: true,
+        bingoMode: true,
+        roomId: true,
+        cardPrice: true
+      }
     });
     if (!finishedGame) return;
+    if (finishedGame.roomId) roomId = finishedGame.roomId;
     const drawnNumbers = finishedGame.drawnNumbers || [];
     if (finishedGame.bingoMode === 'MANUAL') {
       const claims = await prisma.$transaction(async (tx) => {
@@ -368,6 +411,7 @@ async function processGameFinish(gameId: string) {
       cleanupGame(gameId);
       io.emit('game_ended', {
         gameId,
+        roomId,
         message: 'No BINGO this round. Try the next one!',
         winners: [],
         prize: 0,
@@ -376,7 +420,7 @@ async function processGameFinish(gameId: string) {
       });
     } else {
       const settings = await getSettings();
-      const cardPrice = Number(settings?.cardPrice ?? 10);
+      const cardPrice = Number(finishedGame.cardPrice || settings?.cardPrice || 10);
       const wagerMultiplier = Math.max(0, Number(settings?.wagerMultiplier ?? 5));
       const capEnabled = Boolean(settings?.bonusWinCapEnabled);
       const winCap = Math.max(0, Number(settings?.bonusWinCap ?? 0));
@@ -493,6 +537,7 @@ async function processGameFinish(gameId: string) {
 
       io.emit('game_ended', {
         gameId,
+        roomId,
         winners: winners.map((winner) => winner.username),
         winnerIds: winners.map((winner) => winner.userId),
         prize: splitPrize,
@@ -519,7 +564,7 @@ async function processGameFinish(gameId: string) {
       });
       if (current?.status === 'ACTIVE' && grace) {
         gracePeriods.set(gameId, grace);
-        if (wasActive) gameState.activeGameId = gameId;
+        if (wasActive && activeRound) activeGames.set(gameId, activeRound);
         // Keep the current round alive; do not spawn a parallel waiting game.
         shouldSpawnNextGame = false;
       } else {
@@ -529,59 +574,82 @@ async function processGameFinish(gameId: string) {
       // Leave state as-is; the loop will resync from the database.
     }
   } finally {
-    gameState.isSpawningNewGame = true;
+    const finishRoomId = roomId;
     setTimeout(() => {
-      const next = shouldSpawnNextGame ? spawnNewWaitingGame() : Promise.resolve();
+      const next =
+        shouldSpawnNextGame && finishRoomId && !spawningRooms.has(finishRoomId)
+          ? (async () => {
+              spawningRooms.add(finishRoomId);
+              try {
+                await spawnNewWaitingGame(finishRoomId);
+              } finally {
+                spawningRooms.delete(finishRoomId);
+              }
+            })()
+          : Promise.resolve();
       next
         .catch((error) => console.error('Failed to spawn waiting game:', error))
         .finally(() => {
-          gameState.isSpawningNewGame = false;
           endingGames.delete(gameId);
         });
     }, NEW_GAME_DELAY_MS);
   }
 }
 
-async function spawnNewWaitingGame() {
+async function spawnNewWaitingGame(roomId: string) {
+  const settings = await getSettings();
+  const rooms = roomsOf(settings);
+  const room = rooms.find((item) => item.id === roomId);
+  // The room was removed by the admin; do not open new rounds for it.
+  if (!room) return;
+
   // Idempotent: if a waiting game already exists (e.g. after a restart or a
   // double-finish race), adopt it instead of creating a duplicate round.
   const existing = await prisma.game.findFirst({
-    where: { status: 'WAITING' },
+    where: { status: 'WAITING', roomId },
     orderBy: { createdAt: 'desc' },
     select: { id: true, startTime: true, bingoMode: true }
   });
   if (existing) {
-    gameState.waitingGameId = existing.id;
-    gameState.waitingStartTime = existing.startTime;
+    waitingRounds.set(roomId, {
+      gameId: existing.id,
+      startTime: existing.startTime,
+      bingoMode: existing.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO'
+    });
     gameBingoModes.set(existing.id, existing.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
     return;
   }
 
-  const settings = await getSettings();
   const intervalSecs = settings?.gameIntervalSec ?? 120;
   const targetStart = new Date(Date.now() + intervalSecs * 1000);
+  const bingoMode = settings?.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
 
   const newGame = await prisma.game.create({
     data: {
       status: 'WAITING',
-      bingoMode: settings?.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO',
+      roomId,
+      cardPrice: room.price,
+      bingoMode,
       prizePool: 0,
       drawnNumbers: [],
       startTime: targetStart
     }
   });
-  gameBingoModes.set(newGame.id, newGame.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
-  gameState.waitingGameId = newGame.id;
-  gameState.waitingStartTime = targetStart;
-  lastEmittedStartTime = targetStart.toISOString();
+  const mode = newGame.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
+  gameBingoModes.set(newGame.id, mode);
+  waitingRounds.set(roomId, { gameId: newGame.id, startTime: targetStart, bingoMode: mode });
+  lastEmittedSyncKeys.set(roomId, `${newGame.id}:${targetStart.toISOString()}`);
 
   io.emit('new_game_waiting', {
     gameId: newGame.id,
+    roomId,
     bingoMode: newGame.bingoMode,
     startTime: targetStart.toISOString(),
     serverTime: Date.now()
   });
-  console.log(`New WAITING game ${newGame.id} created, starts at ${targetStart.toISOString()}`);
+  console.log(
+    `New WAITING game ${newGame.id} for room ${roomId} created, starts at ${targetStart.toISOString()}`
+  );
 }
 
 let lastEngineErrorLog = 0;
@@ -638,169 +706,206 @@ async function engineLoop() {
       return;
     }
 
-    if (!gameState.activeGameId && !gameState.waitingGameId) {
+    if (activeGames.size === 0 && waitingRounds.size === 0) {
       await syncCacheFromDB();
     }
 
-    if (gameState.activeGameId) {
-      const activeGameId = gameState.activeGameId;
-      const grace = gracePeriods.get(activeGameId);
+    const settings = await getSettings();
+    const rooms = roomsOf(settings);
+    const roomIds = new Set(rooms.map((room) => room.id));
 
-      if (!grace && gameBingoModes.get(activeGameId) === 'MANUAL') {
-        const now = Date.now();
-        const lastCheck = lastManualClaimChecks.get(activeGameId) ?? 0;
-        if (now - lastCheck >= 250) {
-          lastManualClaimChecks.set(activeGameId, now);
-          const current = await prisma.game.findUnique({
-            where: { id: activeGameId },
-            select: { bingoClaimDeadline: true }
-          });
-          if (current?.bingoClaimDeadline) {
-            gracePeriods.set(activeGameId, {
-              endTime: current.bingoClaimDeadline.getTime(),
-              winners: []
-            });
-          }
-        }
+    // Forget rounds that belong to a room the admin removed.
+    for (const [roomId, round] of waitingRounds) {
+      if (!roomIds.has(roomId)) {
+        waitingRounds.delete(roomId);
+        gameBingoModes.delete(round.gameId);
+        lastEmittedSyncKeys.delete(roomId);
       }
-
-      const activeGrace = gracePeriods.get(activeGameId);
-      if (activeGrace) {
-        if (Date.now() >= activeGrace.endTime) {
-          await processGameFinish(activeGameId);
-        }
-        return;
-      }
-
-      const activeSettings = await getSettings();
-      const drawIntervalMs = (activeSettings?.drawIntervalSec ?? 2) * 1000;
-
-      if (Date.now() - gameState.lastDrawTime >= drawIntervalMs) {
-        gameState.lastDrawTime = Date.now();
-        await drawNumber(activeGameId);
-      }
-      return;
+    }
+    for (const [gameId, round] of activeGames) {
+      if (!roomIds.has(round.roomId)) activeGames.delete(gameId);
     }
 
-    if (!gameState.waitingGameId) {
-      if (!gameState.isSpawningNewGame) {
-        await spawnNewWaitingGame();
-      }
-      return;
-    }
-
-    const waitingSettings = await getSettings();
-    const intervalSecs = waitingSettings?.gameIntervalSec ?? 120;
-
-    if (!gameState.waitingStartTime) {
-      const targetStart = new Date(Date.now() + intervalSecs * 1000);
-      await prisma.game.update({
-        where: { id: gameState.waitingGameId },
-        data: { startTime: targetStart }
-      });
-      gameState.waitingStartTime = targetStart;
-      lastEmittedStartTime = targetStart.toISOString();
-      io.emit('game_sync', {
-        gameId: gameState.waitingGameId,
-        startTime: targetStart.toISOString(),
-        serverTime: Date.now()
-      });
-    }
-
-    const startTimeIso = gameState.waitingStartTime!.toISOString();
-    if (lastEmittedStartTime !== startTimeIso) {
-      lastEmittedStartTime = startTimeIso;
-      io.emit('game_sync', {
-        gameId: gameState.waitingGameId,
-        startTime: startTimeIso,
-        serverTime: Date.now()
-      });
-    }
-
-    const remainingMs = gameState.waitingStartTime!.getTime() - Date.now();
-
-    if (remainingMs <= 0) {
-      const [cardCount, joiners] = await Promise.all([
-        prisma.card.count({ where: { gameId: gameState.waitingGameId } }),
-        prisma.card.findMany({
-          where: { gameId: gameState.waitingGameId },
-          select: { userId: true },
-          distinct: ['userId']
-        })
-      ]);
-      const minPlayers = Math.max(1, Number(waitingSettings?.minPlayersToStart ?? 2));
-
-      // A round only starts with real competition. When it cannot start, every
-      // card is refunded automatically: no player pays for a round that never
-      // ran, and nobody has to press a cancel button.
-      if (cardCount === 0 || joiners.length < minPlayers) {
-        const waitingId = gameState.waitingGameId;
-        if (cardCount > 0 && waitingId) {
-          try {
-            const refund = await refundWaitingGame(waitingId);
-            if (refund.users > 0) {
-              invalidateSettingsCache();
-              io.emit('cards_refunded', {
-                gameId: waitingId,
-                refund: refund.total,
-                players: joiners.length,
-                minPlayers
-              });
-              io.emit('prize_pool_updated', { gameId: waitingId, prizePool: 0 });
-              io.emit('player_count_updated', { gameId: waitingId, playerCount: 0 });
-            }
-          } catch (error) {
-            console.error('Auto refund failed:', error);
-          }
-        }
-
-        const targetStart = new Date(Date.now() + intervalSecs * 1000);
-        await prisma.game.update({
-          where: { id: gameState.waitingGameId },
-          data: { startTime: targetStart }
-        });
-        gameState.waitingStartTime = targetStart;
-        lastEmittedStartTime = targetStart.toISOString();
-        io.emit('game_sync', {
-          gameId: gameState.waitingGameId,
-          startTime: targetStart.toISOString(),
-          serverTime: Date.now(),
-          playersNeeded: Math.max(0, minPlayers - joiners.length)
-        });
-        return;
-      }
-
-      const activatedGame = await prisma.game.update({
-        where: { id: gameState.waitingGameId },
-        data: { status: 'ACTIVE' },
-        select: { bingoMode: true }
-      });
-      gameBingoModes.set(
-        gameState.waitingGameId,
-        activatedGame.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO'
-      );
-      // Load the round cards once, so the draw loop needs no card query.
-      await loadCardCache(gameState.waitingGameId).catch((error) =>
-        console.error('Failed to cache round cards:', error)
-      );
-      gameState.activeGameId = gameState.waitingGameId;
-      gameState.waitingGameId = null;
-      gameState.waitingStartTime = null;
-      lastEmittedStartTime = null;
-      gameState.lastDrawTime = Date.now() - 10000;
-      io.emit('game_started', {
-        gameId: gameState.activeGameId,
-        bingoMode: activatedGame.bingoMode
-      });
+    for (const room of rooms) {
+      await runRoomTick(room, settings);
     }
   } catch (error) {
     // Avoid flooding logs when the database is briefly unavailable (e.g. a
-    // serverless Postgres waking up); the loop retries every 500 ms.
+    // serverless Postgres waking up); the loop retries every 100 ms.
     const now = Date.now();
     if (now - lastEngineErrorLog > 30000) {
       lastEngineErrorLog = now;
       console.error('Engine loop error:', error);
     }
+  }
+}
+
+async function runRoomTick(room: GameRoom, settings: any) {
+  let activeRound: ActiveRound | undefined;
+  for (const round of activeGames.values()) {
+    if (round.roomId === room.id) {
+      activeRound = round;
+      break;
+    }
+  }
+
+  if (activeRound) {
+    const activeGameId = activeRound.gameId;
+    const grace = gracePeriods.get(activeGameId);
+
+    if (!grace && gameBingoModes.get(activeGameId) === 'MANUAL') {
+      const now = Date.now();
+      const lastCheck = lastManualClaimChecks.get(activeGameId) ?? 0;
+      if (now - lastCheck >= 250) {
+        lastManualClaimChecks.set(activeGameId, now);
+        const current = await prisma.game.findUnique({
+          where: { id: activeGameId },
+          select: { bingoClaimDeadline: true }
+        });
+        if (current?.bingoClaimDeadline) {
+          gracePeriods.set(activeGameId, {
+            endTime: current.bingoClaimDeadline.getTime(),
+            winners: []
+          });
+        }
+      }
+    }
+
+    const activeGrace = gracePeriods.get(activeGameId);
+    if (activeGrace) {
+      if (Date.now() >= activeGrace.endTime) {
+        await processGameFinish(activeGameId);
+      }
+      return;
+    }
+
+    const drawIntervalMs = (settings?.drawIntervalSec ?? 2) * 1000;
+    if (Date.now() - activeRound.lastDrawTime >= drawIntervalMs) {
+      activeRound.lastDrawTime = Date.now();
+      await drawNumber(activeGameId);
+    }
+    return;
+  }
+
+  let waiting = waitingRounds.get(room.id);
+  if (!waiting) {
+    if (spawningRooms.has(room.id)) return;
+    spawningRooms.add(room.id);
+    try {
+      await spawnNewWaitingGame(room.id);
+    } finally {
+      spawningRooms.delete(room.id);
+    }
+    return;
+  }
+
+  const intervalSecs = settings?.gameIntervalSec ?? 120;
+
+  if (!waiting.startTime) {
+    const targetStart = new Date(Date.now() + intervalSecs * 1000);
+    await prisma.game.update({
+      where: { id: waiting.gameId },
+      data: { startTime: targetStart }
+    });
+    waiting.startTime = targetStart;
+    lastEmittedSyncKeys.set(room.id, `${waiting.gameId}:${targetStart.toISOString()}`);
+    io.emit('game_sync', {
+      gameId: waiting.gameId,
+      roomId: room.id,
+      startTime: targetStart.toISOString(),
+      serverTime: Date.now()
+    });
+  }
+
+  const startTimeIso = waiting.startTime!.toISOString();
+  const syncKey = `${waiting.gameId}:${startTimeIso}`;
+  if (lastEmittedSyncKeys.get(room.id) !== syncKey) {
+    lastEmittedSyncKeys.set(room.id, syncKey);
+    io.emit('game_sync', {
+      gameId: waiting.gameId,
+      roomId: room.id,
+      startTime: startTimeIso,
+      serverTime: Date.now()
+    });
+  }
+
+  const remainingMs = waiting.startTime!.getTime() - Date.now();
+
+  if (remainingMs <= 0) {
+    const waitingId = waiting.gameId;
+    const [cardCount, joiners] = await Promise.all([
+      prisma.card.count({ where: { gameId: waitingId } }),
+      prisma.card.findMany({
+        where: { gameId: waitingId },
+        select: { userId: true },
+        distinct: ['userId']
+      })
+    ]);
+    const minPlayers = Math.max(1, Number(settings?.minPlayersToStart ?? 2));
+
+    // A round only starts with real competition. When it cannot start, every
+    // card is refunded automatically: no player pays for a round that never
+    // ran, and nobody has to press a cancel button.
+    if (cardCount === 0 || joiners.length < minPlayers) {
+      if (cardCount > 0) {
+        try {
+          const refund = await refundWaitingGame(waitingId);
+          if (refund.users > 0) {
+            invalidateSettingsCache();
+            io.emit('cards_refunded', {
+              gameId: waitingId,
+              roomId: room.id,
+              refund: refund.total,
+              players: joiners.length,
+              minPlayers
+            });
+            io.emit('prize_pool_updated', { gameId: waitingId, roomId: room.id, prizePool: 0 });
+            io.emit('player_count_updated', { gameId: waitingId, roomId: room.id, playerCount: 0 });
+          }
+        } catch (error) {
+          console.error('Auto refund failed:', error);
+        }
+      }
+
+      const targetStart = new Date(Date.now() + intervalSecs * 1000);
+      await prisma.game.update({
+        where: { id: waitingId },
+        data: { startTime: targetStart }
+      });
+      waiting.startTime = targetStart;
+      lastEmittedSyncKeys.set(room.id, `${waitingId}:${targetStart.toISOString()}`);
+      io.emit('game_sync', {
+        gameId: waitingId,
+        roomId: room.id,
+        startTime: targetStart.toISOString(),
+        serverTime: Date.now(),
+        playersNeeded: Math.max(0, minPlayers - joiners.length)
+      });
+      return;
+    }
+
+    const activatedGame = await prisma.game.update({
+      where: { id: waitingId },
+      data: { status: 'ACTIVE' },
+      select: { bingoMode: true }
+    });
+    gameBingoModes.set(waitingId, activatedGame.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO');
+    // Load the round cards once, so the draw loop needs no card query.
+    await loadCardCache(waitingId).catch((error) =>
+      console.error('Failed to cache round cards:', error)
+    );
+    waitingRounds.delete(room.id);
+    lastEmittedSyncKeys.delete(room.id);
+    activeGames.set(waitingId, {
+      gameId: waitingId,
+      roomId: room.id,
+      lastDrawTime: Date.now() - 10000
+    });
+    io.emit('game_started', {
+      gameId: waitingId,
+      roomId: room.id,
+      bingoMode: activatedGame.bingoMode
+    });
   }
 }
 
@@ -894,7 +999,7 @@ async function drawNumber(gameId: string) {
       select: { drawnNumbers: true, status: true }
     });
     if (!game || game.status !== 'ACTIVE') {
-      gameState.activeGameId = null;
+      activeGames.delete(gameId);
       drawnSets.delete(gameId);
       return;
     }
@@ -951,7 +1056,7 @@ async function drawNumber(gameId: string) {
     }
   } catch (error: any) {
     if (error.code === 'P2025') {
-      gameState.activeGameId = null;
+      activeGames.delete(gameId);
     } else {
       throw error;
     }
@@ -959,7 +1064,7 @@ async function drawNumber(gameId: string) {
 }
 
 export async function createNewGame() {
-  gameState.waitingGameId = null;
-  gameState.activeGameId = null;
-  gameState.waitingStartTime = null;
+  activeGames.clear();
+  waitingRounds.clear();
+  lastEmittedSyncKeys.clear();
 }

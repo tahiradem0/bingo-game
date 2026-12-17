@@ -623,3 +623,11 @@ select {
 #app > nav .btn {
   white-space: nowrap;
 }
+
+/* Game rooms editor */
+.rooms-editor { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.room-edit-row { display: flex; align-items: center; gap: 8px; }
+.room-edit-index { flex: 0 0 26px; color: #888; font-weight: 700; font-size: 0.8rem; }
+.room-edit-row input[type="text"] { flex: 1 1 160px; min-width: 0; padding: 9px 10px; background: #111; color: #fff; border: 1px solid #333; border-radius: 6px; font-family: inherit; }
+.room-edit-row input[type="number"] { flex: 0 0 110px; padding: 9px 10px; background: #111; color: #fff; border: 1px solid #333; border-radius: 6px; font-family: inherit; }
+.room-edit-row .btn-room-remove { flex: 0 0 auto; background: #442020; color: #ffb3ad; border: 1px solid #663333; }

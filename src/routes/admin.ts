@@ -7,6 +7,7 @@ import { config } from '../config';
 import { invalidateSettingsCache } from '../game/engine';
 import { promoKeyboard } from '../bot/promo';
 import { splitNetPrize } from '../gameEngine';
+import { normalizeRooms } from '../rooms';
 import {
   creditManualDeposit,
   rejectManualDeposit,
@@ -508,6 +509,30 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
 
     const currentSettings = await prisma.settings.findUnique({ where: { id: 'singleton' } });
 
+    if (req.body.rooms !== undefined) {
+      let rawRooms = req.body.rooms;
+      if (typeof rawRooms === 'string') {
+        try {
+          rawRooms = JSON.parse(rawRooms);
+        } catch {
+          return res.status(400).json({ error: 'Rooms must be a valid list.' });
+        }
+      }
+      if (!Array.isArray(rawRooms) || rawRooms.length === 0) {
+        return res.status(400).json({ error: 'Add at least one room.' });
+      }
+      if (rawRooms.length > 12) {
+        return res.status(400).json({ error: 'You can have up to 12 rooms.' });
+      }
+      for (const item of rawRooms) {
+        const price = Number(item?.price);
+        if (!Number.isFinite(price) || price <= 0) {
+          return res.status(400).json({ error: 'Each room needs a card price greater than 0.' });
+        }
+      }
+      updateData.rooms = normalizeRooms(rawRooms, Number(currentSettings?.cardPrice ?? 10));
+    }
+
     // A flat fee per card must leave some money in the prize pot.
     const effectiveCardPrice = Number(updateData.cardPrice ?? currentSettings?.cardPrice ?? 10);
     const effectiveFlat = Number(updateData.platformFeeFlat ?? currentSettings?.platformFeeFlat ?? 0);
@@ -616,19 +641,25 @@ router.post('/settings', upload.single('file'), async (req: any, res) => {
 
 router.post('/force-start', async (_req, res) => {
   try {
-    const waitingGame = await prisma.game.findFirst({ where: { status: 'WAITING' } });
-    if (!waitingGame) return res.status(400).json({ error: 'No waiting game to start.' });
+    const waitingGames = await prisma.game.findMany({
+      where: { status: 'WAITING' },
+      select: { id: true, roomId: true }
+    });
+    if (waitingGames.length === 0) return res.status(400).json({ error: 'No waiting game to start.' });
 
     const targetStart = new Date(Date.now() + 2000);
-    await prisma.game.update({
-      where: { id: waitingGame.id },
+    await prisma.game.updateMany({
+      where: { status: 'WAITING' },
       data: { startTime: targetStart }
     });
-    io.emit('game_sync', {
-      gameId: waitingGame.id,
-      startTime: targetStart.toISOString(),
-      serverTime: Date.now()
-    });
+    for (const waitingGame of waitingGames) {
+      io.emit('game_sync', {
+        gameId: waitingGame.id,
+        roomId: waitingGame.roomId,
+        startTime: targetStart.toISOString(),
+        serverTime: Date.now()
+      });
+    }
 
     res.json({ success: true, message: 'Game start forced in 2 seconds.' });
   } catch (error) {

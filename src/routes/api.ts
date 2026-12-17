@@ -34,6 +34,7 @@ import { runManualVerification } from '../services/manualDeposit';
 import { requestWithdrawal, WithdrawalError } from '../services/withdrawals';
 import { attachReferral } from '../services/referrals';
 import { adminTelegramIdsOf, supportLinkOf } from '../services/adminNotify';
+import { roomsOf } from '../rooms';
 
 const router = express.Router();
 
@@ -155,10 +156,18 @@ const protectedRoutes = [
 ];
 router.use(protectedRoutes, verifyTelegramWebAppData);
 
+function resolveRoom(settings: any, roomId: unknown) {
+  const rooms = roomsOf(settings);
+  const wanted = typeof roomId === 'string' ? roomId : '';
+  const room = rooms.find((item) => item.id === wanted) || rooms[0]!;
+  return { rooms, room };
+}
+
 function publicSettings(settings: any) {
   return {
     bingoMode: settings?.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO',
     cardPrice: settings?.cardPrice ?? 10,
+    rooms: roomsOf(settings),
     maxCardsPerGame: settings?.maxCardsPerGame ?? 5,
     gameIntervalSec: settings?.gameIntervalSec ?? 120,
     drawIntervalSec: settings?.drawIntervalSec ?? 2,
@@ -488,22 +497,68 @@ router.post('/user/sync', async (req, res) => {
   }
 });
 
+// Stake rooms with their current round. Used by the wager lobby.
+router.get('/game/rooms', async (_req, res) => {
+  try {
+    const settings = await getSettings();
+    const rooms = roomsOf(settings);
+    const games = await prisma.game.findMany({
+      where: {
+        status: { in: ['WAITING', 'ACTIVE'] },
+        roomId: { in: rooms.map((room) => room.id) }
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        roomId: true,
+        status: true,
+        playerCount: true,
+        prizePool: true,
+        startTime: true
+      }
+    });
+    const byRoom = new Map<string, (typeof games)[number]>();
+    for (const game of games) {
+      if (game.roomId && !byRoom.has(game.roomId)) byRoom.set(game.roomId, game);
+    }
+    res.json({
+      rooms: rooms.map((room) => {
+        const game = byRoom.get(room.id);
+        return {
+          id: room.id,
+          name: room.name,
+          price: room.price,
+          status: game?.status || 'NONE',
+          gameId: game?.id || null,
+          playerCount: game?.playerCount || 0,
+          prizePool: game?.prizePool || 0,
+          startTime: game?.startTime || null
+        };
+      }),
+      serverTime: Date.now()
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 // Public game state; signed-in users additionally receive their own cards.
 router.get('/game/current', optionalTelegramAuth, async (req, res) => {
   try {
     const requester = getRequester(req);
-    const [game, settings] = await Promise.all([
-      prisma.game.findFirst({
-        where: { status: { in: ['WAITING', 'ACTIVE'] } },
-        orderBy: { createdAt: 'desc' }
-      }),
-      getSettings()
-    ]);
+    const settings = await getSettings();
+    const { rooms, room } = resolveRoom(settings, req.query.roomId);
+    const game = await prisma.game.findFirst({
+      where: { status: { in: ['WAITING', 'ACTIVE'] }, roomId: room.id },
+      orderBy: { createdAt: 'desc' }
+    });
 
     if (!game) {
       return res.json({
         status: 'NONE',
         message: 'No active game. A new round will start shortly.',
+        roomId: room.id,
+        rooms,
         user: null,
         cards: [],
         takenCardNumbers: [],
@@ -532,6 +587,8 @@ router.get('/game/current', optionalTelegramAuth, async (req, res) => {
 
     res.json({
       ...game,
+      roomId: game.roomId || room.id,
+      rooms,
       cards,
       user: slimUser(user),
       takenCardNumbers,
@@ -544,10 +601,12 @@ router.get('/game/current', optionalTelegramAuth, async (req, res) => {
   }
 });
 
-router.get('/game/current/cards', optionalTelegramAuth, async (_req, res) => {
+router.get('/game/current/cards', optionalTelegramAuth, async (req, res) => {
   try {
+    const settings = await getSettings();
+    const { room } = resolveRoom(settings, req.query.roomId);
     const game = await prisma.game.findFirst({
-      where: { status: 'WAITING' },
+      where: { status: 'WAITING', roomId: room.id },
       orderBy: { createdAt: 'desc' },
       select: { id: true }
     });
@@ -578,7 +637,8 @@ router.post('/game/buy-card', async (req, res) => {
     }
 
     const settings = await getSettings();
-    const cardPrice = Number(settings?.cardPrice ?? 10);
+    const { rooms, room } = resolveRoom(settings, req.body?.roomId);
+    const cardPrice = Number(room.price);
     const maxCards = settings?.maxCardsPerGame ?? 5;
     // The house fee is taken from every card at the moment it is bought, not
     // at the end of the round. FLAT = ETB for each card. PERCENT = a share of
@@ -594,10 +654,10 @@ router.post('/game/buy-card', async (req, res) => {
 
     const result = await withDbRetry(() => runLocked(async (tx) => {
       const game = await tx.game.findFirst({
-        where: { status: 'WAITING' },
+        where: { status: 'WAITING', roomId: room.id },
         orderBy: { createdAt: 'desc' }
       });
-      if (!game) throw new ApiError(400, 'No game is currently open for buying cards.');
+      if (!game) throw new ApiError(400, 'No game is currently open for buying cards in this room.');
       if (game.startTime && game.startTime.getTime() <= Date.now()) {
         throw new ApiError(400, 'Too late to buy: this round has already started.');
       }
@@ -723,13 +783,21 @@ router.post('/game/buy-card', async (req, res) => {
       return { card, user: updatedUser, game: updatedGame, isNewPlayer: existingUserCards === 0 };
     }));
 
-    io.emit('card_purchased', { gameId: result.game.id, cardNumber });
-    io.emit('prize_pool_updated', { gameId: result.game.id, prizePool: result.game.prizePool });
+    io.emit('card_purchased', { gameId: result.game.id, roomId: room.id, cardNumber });
+    io.emit('prize_pool_updated', {
+      gameId: result.game.id,
+      roomId: room.id,
+      prizePool: result.game.prizePool
+    });
     if (result.isNewPlayer) {
-      io.emit('player_count_updated', { gameId: result.game.id, playerCount: result.game.playerCount });
+      io.emit('player_count_updated', {
+        gameId: result.game.id,
+        roomId: room.id,
+        playerCount: result.game.playerCount
+      });
     }
 
-    res.json({ card: result.card, user: slimUser(result.user) });
+    res.json({ card: result.card, user: slimUser(result.user), roomId: room.id, rooms });
   } catch (error: any) {
     if (error?.code === 'P2002') {
       return res.status(409).json({ error: 'Card already taken. Please choose another one.', code: 'CARD_TAKEN' });
@@ -743,10 +811,12 @@ router.post('/game/buy-card', async (req, res) => {
 router.post('/game/cancel-cards', async (req, res) => {
   try {
     const telegramId = requireTelegramId(req);
+    const settings = await getSettings();
+    const { room } = resolveRoom(settings, req.body?.roomId);
 
     const result = await runSerializable(async (tx) => {
       const game = await tx.game.findFirst({
-        where: { status: 'WAITING' },
+        where: { status: 'WAITING', roomId: room.id },
         orderBy: { createdAt: 'desc' }
       });
       if (!game) throw new ApiError(400, 'There is no waiting round to cancel.');
@@ -854,9 +924,12 @@ router.post('/game/cancel-card', async (req, res) => {
       return res.status(400).json({ error: 'Card number must be between 1 and 400.' });
     }
 
+    const settings = await getSettings();
+    const { room } = resolveRoom(settings, req.body?.roomId);
+
     const result = await withDbRetry(() => runLocked(async (tx) => {
       const game = await tx.game.findFirst({
-        where: { status: 'WAITING' },
+        where: { status: 'WAITING', roomId: room.id },
         orderBy: { createdAt: 'desc' }
       });
       if (!game) throw new ApiError(409, 'There is no waiting round to change.');
@@ -952,10 +1025,17 @@ router.post('/game/bingo', async (req, res) => {
     if (!user) return res.status(404).json({ error: 'User not found.' });
 
     const game = await prisma.game.findFirst({
-      where: { status: 'ACTIVE' },
+      where: { status: 'ACTIVE', cards: { some: { userId: user.id } } },
       orderBy: { createdAt: 'desc' }
     });
     if (!game) {
+      const anyActive = await prisma.game.findFirst({
+        where: { status: 'ACTIVE' },
+        select: { id: true }
+      });
+      if (anyActive) {
+        return res.status(400).json({ error: 'You do not have a card for this game.' });
+      }
       // The server checks every card on every draw. A phone that was slow or
       // offline can call BINGO after the round is already settled: tell the
       // player the win was paid instead of showing a "too late" error.
@@ -1061,7 +1141,7 @@ router.post('/game/bingo', async (req, res) => {
       }
 
       const penaltySettings = await getSettings();
-      const penaltyAmount = Math.max(0, penaltySettings?.cardPrice ?? 10);
+      const penaltyAmount = Math.max(0, Number((game as any).cardPrice || penaltySettings?.cardPrice || 10));
       const reference = makeReference(`PENALTY-${game.id.substring(0, 8)}-${user.id.substring(0, 4)}`);
 
       await runSerializable(async (tx) => {

@@ -1,11 +1,14 @@
 import './style.css';
 import './ui.css';
+import './theme.css';
 import { syncUser, verifyDeposit, errorMessage, getApiBaseUrl, hasUrlAuth } from './api.js';
 import { socket, refreshSocketAuth } from './socket.js';
 import { showToast, escapeHtml } from './utils.js';
 import { renderNavigation } from './components/Navigation.js';
-import { renderPlay } from './components/Play.js';
+import { renderPlay, resetPlayToLobby } from './components/Play.js';
 import { renderWallet } from './components/Wallet.js';
+import { renderHistory } from './components/History.js';
+import { renderProfile } from './components/Profile.js';
 import { renderDeposit, renderWithdraw } from './components/Transactions.js';
 
 const app = document.getElementById('app');
@@ -32,10 +35,11 @@ window.addEventListener('online', () => setConnectionState(socket.connected));
 // Create view containers
 const views = {
   play: document.createElement('div'),
-  deposit: document.createElement('div'),
+  history: document.createElement('div'),
   wallet: document.createElement('div'),
-  withdraw: document.createElement('div'),
-  rules: document.createElement('div')
+  profile: document.createElement('div'),
+  deposit: document.createElement('div'),
+  withdraw: document.createElement('div')
 };
 
 // Initialize App
@@ -86,80 +90,6 @@ const init = async () => {
       app.appendChild(el);
     }
 
-    // Initialize Rules View
-    views.rules.innerHTML = `
-      <div class="rules-page">
-        <h2 class="rules-title">የጨዋታ ህጎች</h2>
-
-        <div class="rule-card rule-how">
-          <h3>🎯 እንዴት እንደሚጫወቱ</h3>
-          <ol>
-            <li>የካርድ ዋጋ ይክፈዱ።</li>
-            <li>ቁጥሮች ሲጠሩ በካርድዎ ላይ ምልክት ያድርጉ።</li>
-            <li>መስመር ሲሞላ <b>BINGO</b> በራሱ ይጠራል። ምንም መጫን አያስፈልግም።</li>
-          </ol>
-        </div>
-
-        <div class="rule-card rule-ok">
-          <h3>✅ ትክክለኛ ቢንጎ (BINGO)</h3>
-          <p>ከሚከተሉት አንዱ ሲሟላ ቢንጎ ማለት ይችላሉ፦</p>
-          <ul>
-            <li>አግድም መስመር ሙሉ ሆኖ (5 ቁጥሮች)</li>
-            <li>ቁመት መስመር ሙሉ ሆኖ (5 ቁጥሮች)</li>
-            <li>ሰያፍ መስመር ሙሉ ሆኖ (5 ቁጥሮች)</li>
-            <li>አራቱም ማዕዘኖች ምልክት ሲደረግባቸው</li>
-          </ul>
-        </div>
-
-        <div class="rule-card rule-no">
-          <h3>⚠️ የተሳሳተ ቢንጎ ቅጣት</h3>
-          <p>መስመር ሳይሞላ ቢንጎ ብለው ካሉ፦</p>
-          <ul>
-            <li>ከጨዋታው ወዲያውኑ ይወገዳሉ።</li>
-            <li>የካርዱ ክፍያ ይጠፋል።</li>
-            <li>የቢንጎ ቁልፍ ለዚህ ዙር ይዘጋል።</li>
-          </ul>
-        </div>
-
-        <div class="rule-card rule-tip">
-          <h3>💡 ቅጣትን ለማስወገድ ምክሮች</h3>
-          <ul>
-            <li>ቢንጎ ከመጫንዎ በፊት ካርድዎን በደንብ ይመልከቱ።</li>
-            <li>በመስመሩ ላይ በትክክል 5 ቁጥሮች መሆናቸውን ያረጋግጡ።</li>
-            <li>በማዕዘን ለማሸነፍ አራቱም ማዕዘኖች ምልክት መደረጋቸውን ያረጋግጡ።</li>
-            <li>ግጧሪ የለም። በሰከናውነት ያረጋግጡ።</li>
-          </ul>
-        </div>
-
-        <div class="rule-card rule-bonus">
-          <h3>🎁 ጉርሻ እና ማሸነፊያ</h3>
-          <ul>
-            <li>የእንኳን ደህና መጡ ጉርሻ ለመጫወት ብቻ ነው።</li>
-            <li>ከጉርሻ የተገኘ ማሸነፊያ ከ5 እጥፍ ጨዋታ በኋላ ይከፈታል።</li>
-            <li>የማሸነፊያ መጠኑ በዋሌት ውስጥ ይታያል።</li>
-          </ul>
-        </div>
-
-        <div class="rule-card rule-referral">
-          <h3>👥 ጓደኛ ይጋብዙ እና የዕለት ተዕለት ስትሪክ</h3>
-          <ul>
-            <li>ጓደኛዎ ሲመዘገብና ቢያንስ የሚፈለገውን መጠን ሲያስገባ ጉርሻ ያገኛሉ።</li>
-            <li>በየቀኑ በመግባት የስትሪክ ጉርሻዎን በእጅዎ ይውሰዱ።</li>
-            <li>7 ቀናትን ሲሞሉ ትልቁ ጉርሻ ይጠብቅዎታል።</li>
-          </ul>
-        </div>
-
-        <div class="rule-card rule-money">
-          <h3>💳 ተቀማጭ እና ወጪ</h3>
-          <ul>
-            <li>ዝቅተኛው ተቀማጭ እና የቀን ገደብ በመተግባሪያው ላይ ይታያል።</li>
-            <li>ወጪ ከተጠየቀ በኋላ በአስተዳዳሪ ይፈተሻል።</li>
-            <li>የTelebirr ማጣቀሻ ቁጥር ከተከፈለ በኋላ በዋሌትዎ ይታያል።</li>
-          </ul>
-        </div>
-      </div>
-    `;
-
     // Render Navigation
     const nav = renderNavigation(activeTab, switchTab);
     document.body.appendChild(nav);
@@ -193,14 +123,19 @@ const init = async () => {
 };
 
 // Tab order used by the left/right swipe on touch screens.
-const TAB_ORDER = ['play', 'deposit', 'wallet', 'withdraw', 'rules'];
+const TAB_ORDER = ['play', 'history', 'wallet', 'profile'];
 
 const switchTab = (tabId, direction = 0) => {
-  if (tabId === activeTab) return;
+  // Tapping the Game tab again leaves the room and opens the wager lobby.
+  if (tabId === activeTab) {
+    if (tabId === 'play') resetPlayToLobby();
+    loadView(tabId);
+    return;
+  }
   
   // Hide current
   views[activeTab].classList.remove('active');
-  document.querySelector(`.nav-item[data-tab="${activeTab}"]`).classList.remove('active');
+  document.querySelectorAll('.nav-item').forEach((item) => item.classList.remove('active'));
   
   // Show new
   activeTab = tabId;
@@ -211,7 +146,8 @@ const switchTab = (tabId, direction = 0) => {
     void activeView.offsetWidth;
     activeView.classList.add(direction > 0 ? 'slide-in-left' : 'slide-in-right');
   }
-  document.querySelector(`.nav-item[data-tab="${activeTab}"]`).classList.add('active');
+  const navTab = activeTab === 'deposit' || activeTab === 'withdraw' ? 'wallet' : activeTab;
+  document.querySelector(`.nav-item[data-tab="${navTab}"]`)?.classList.add('active');
 
   loadView(activeTab);
 };
@@ -259,16 +195,18 @@ app.addEventListener(
 );
 
 const loadView = (tabId) => {
-  // Money pages use a plain black theme: serious, high-contrast, easy to read.
-  document.body.classList.toggle('txn-mode', tabId === 'deposit' || tabId === 'withdraw');
-  // The Play tab sits on a pool-table background drawn in CSS.
-  document.body.classList.toggle('play-mode', tabId === 'play');
   switch(tabId) {
     case 'play':
       renderPlay(views.play);
       break;
+    case 'history':
+      renderHistory(views.history);
+      break;
     case 'wallet':
       renderWallet(views.wallet);
+      break;
+    case 'profile':
+      renderProfile(views.profile);
       break;
     case 'deposit':
       renderDeposit(views.deposit);

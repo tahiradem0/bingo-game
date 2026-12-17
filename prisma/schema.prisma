@@ -44,6 +44,9 @@ model Game {
   startTime        DateTime?
   endTime          DateTime?
   prizePool        Float      @default(0.0)
+  // Stake room this round belongs to, and the card price used for it.
+  roomId           String?
+  cardPrice        Float      @default(10.0)
   drawnNumbers     Int[]      @default([])
   winnerIds        String[]   @default([])
   // The exact ETB prize each winner got, in the same order as winnerIds.
@@ -177,6 +180,9 @@ model Settings {
   withdrawalFeePct    Float   @default(2.0)
   withdrawalFeeMin    Float   @default(10.0)
   withdrawalFeeMax    Float   @default(100.0)
+
+  // Stake rooms: [{ id, name, price }]
+  rooms               Json?
 }
 
 enum GameStatus {
