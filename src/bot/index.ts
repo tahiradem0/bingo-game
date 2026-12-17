@@ -224,8 +224,8 @@ async function startDeposit(ctx: any) {
   setSession(from.id.toString(), { step: 'deposit_amount' });
   await ctx.reply(
     `💰 ገንዘብ ማስገባት\n\n` +
-      `ማስገባት የሚፈልጉትን መጠን ያስገቡ (${money(min)} - ${money(max)} ብር)።\n` +
-      'መጠኑን እንደ ቁጥር ይላኩ፤ ለምሳሌ 50።',
+    `ማስገባት የሚፈልጉትን መጠን ያስገቡ (${money(min)} - ${money(max)} ብር)።\n` +
+    'መጠኑን እንደ ቁጥር ይላኩ፤ ለምሳሌ 50።',
     { reply_markup: cancelKeyboard() }
   );
 }
@@ -367,7 +367,7 @@ async function submitManualDeposit(
 
   await ctx.reply(
     `🧾 ክፍያዎን ተቀብለናል። ደረሰቡን እያረጋገጥን ነው።\n\n` +
-      `የ${money(state.amount)} ብር ተቀማጭዎ ሲረጋገጥ እናሳውቅዎታል።`
+    `የ${money(state.amount)} ብር ተቀማጭዎ ሲረጋገጥ እናሳውቅዎታል።`
   );
 
   void runManualVerification(depositId).catch((error) =>
@@ -404,9 +404,9 @@ async function startWithdraw(ctx: any) {
   setSession(from.id.toString(), { step: 'withdraw_phone' });
   await ctx.reply(
     '💸 ገንዘብ ማውጣት\n\n' +
-      `ዝቅተኛ የማውጣት መጠን: ${min} ብር\n` +
-      `ለማውጣት ቢያንስ ${minGames} ዙሮችን መጨርስ አለብዎት።\n\n` +
-      'ገንዘቡን የሚቀበለውን የቴሌብር ስልክ ቁጥር ያስገቡ።\nለምሳሌ: 0912345678',
+    `ዝቅተኛ የማውጣት መጠን: ${min} ብር\n` +
+    `ለማውጣት ቢያንስ ${minGames} ዙሮችን መጨርስ አለብዎት።\n\n` +
+    'ገንዘቡን የሚቀበለውን የቴሌብር ስልክ ቁጥር ያስገቡ።\nለምሳሌ: 0912345678',
     { reply_markup: cancelKeyboard() }
   );
 }
@@ -474,8 +474,8 @@ export const setupBot = (bot: Telegraf) => {
       ? '\n\n📱 እባክዎ «የቴሌግራም መረጃዎን ያጋሩ» የሚለውን ቁልፍ ተጭነው ስልክ ቁጥርዎን ያስመዝግቡ።'
       : '';
     const messageText = existingUser
-      ? `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\nከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`
-      : `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\n${bonus} ብር የእንኳን ደህና መጡ ጉርሻ ተሰጥቶዎታል። ከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`;
+      ? `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\nከታች ያለውን Menu ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`
+      : `እንኳን ደህና መጡ Relax Bingo፣ ${firstName}! 🎉\n\n${bonus} ብር የእንኳን ደህና መጡ ጉርሻ ተሰጥቶዎታል። ከታች ያለውን Menu ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።${contactLine}`;
     await ctx.reply(messageText, { reply_markup: mainMenuKeyboard({ askContact, telegramId: ctx.from?.id }) });
     if (!url) {
       await ctx.reply('የጨዋታው ማገናኛ ገና አልተዘጋጀም። እባክዎ ቆይተው ይሞክሩ።');
@@ -565,7 +565,7 @@ export const setupBot = (bot: Telegraf) => {
     clearSession(ctx.from.id.toString());
     await ctx.answerCbQuery('ተሰርዟል።');
     await ctx.editMessageReplyMarkup(undefined).catch(() => undefined);
-    await ctx.reply('ተሰርዟል። እንደገና ለመጀመር ምናሌውን ይጠቀሙ።');
+    await ctx.reply('ተሰርዟል። እንደገና ለመጀመር Menu ይጠቀሙ።');
   }));
 
   bot.action('bal:refresh', safe(async (ctx) => {
@@ -582,7 +582,7 @@ export const setupBot = (bot: Telegraf) => {
     const telegramId = ctx.from.id.toString();
     const state = getSession(telegramId);
     if (!state) {
-      await ctx.reply('ከታች ያለውን ምናሌ ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።');
+      await ctx.reply('ከታች ያለውን Menu ተጠቅመው ይጫወቱ፣ ገንዘብ ያስገቡ፣ ያውጡ ወይም ሂሳብዎን ይመልከቱ።');
       return;
     }
 
@@ -692,12 +692,12 @@ export const setupBot = (bot: Telegraf) => {
         clearSession(telegramId);
         await ctx.reply(
           '✅ የገንዘብ ማውጣት ጥያቄዎ ተቀብሏል።\n\n' +
-            `መጠን: ${money(amount)} ብር\n` +
-            `ክፍያ: ${money(result.fee)} ብር\n` +
-            `የሚቀበሉት: ${money(result.finalAmount)} ብር\n` +
-            `ስልክ: ${state.phone}\n` +
-            `ማጣቀሻ: ${result.payout.reference}\n\n` +
-            'አስተዳዳሪው ያረጋግጠው ከዚያም ገንዘቡን ወደ ቴሌብርዎ ይልካል።'
+          `መጠን: ${money(amount)} ብር\n` +
+          `ክፍያ: ${money(result.fee)} ብር\n` +
+          `የሚቀበሉት: ${money(result.finalAmount)} ብር\n` +
+          `ስልክ: ${state.phone}\n` +
+          `ማጣቀሻ: ${result.payout.reference}\n\n` +
+          'አስተዳዳሪው ያረጋግጠው ከዚያም ገንዘቡን ወደ ቴሌብርዎ ይልካል።'
         );
       } catch (error) {
         if (error instanceof WithdrawalError) {
