@@ -344,7 +344,7 @@ const renderVerifyStep = (container, ctx, draft) => {
         <button id="btn-verify-back" class="pay-back" type="button" aria-label="Back">←</button>
         <h1 class="txn-title">Verify payment</h1>
       </div>
-      <p class="txn-sub">Paste the payment message. We check it and update your balance.</p>
+      <p class="txn-sub">Paste the payment message or upload a receipt screenshot. We check it and update your balance.</p>
 
       <div class="txn-card">
         <div class="verify-summary">
@@ -365,10 +365,39 @@ const renderVerifyStep = (container, ctx, draft) => {
   )}">
         </label>
 
-        <label class="txn-field">
-          <span>Transaction ID / payment message</span>
-          <textarea id="verify-ref" rows="4" placeholder="Paste the SMS you received, or type the transaction number." autocomplete="off"></textarea>
-        </label>
+        <div class="verify-tabs" role="tablist" aria-label="Receipt proof type">
+          <button type="button" class="verify-tab active" data-verify-tab="sms" role="tab" aria-selected="true">SMS / Receipt</button>
+          <button type="button" class="verify-tab" data-verify-tab="screenshot" role="tab" aria-selected="false">Screenshot</button>
+        </div>
+
+        <div class="verify-panel" data-verify-panel="sms">
+          <label class="txn-field">
+            <span>Transaction ID / payment message</span>
+            <textarea id="verify-ref" rows="4" placeholder="Paste the SMS you received, or type the transaction number." autocomplete="off"></textarea>
+          </label>
+        </div>
+
+        <div class="verify-panel" data-verify-panel="screenshot" hidden>
+          <label class="shot-drop" id="shot-drop">
+            <span class="shot-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            </span>
+            <b>Tap to upload screenshot</b>
+            <small>JPG, PNG (max 10MB)</small>
+            <input type="file" id="verify-image" accept="image/jpeg,image/png,image/webp" hidden>
+          </label>
+          <div class="shot-preview" id="shot-preview" hidden>
+            <img id="shot-preview-img" alt="Receipt screenshot preview">
+            <button type="button" id="shot-remove">Remove</button>
+          </div>
+          <p class="shot-hint">ስክሪንሾት እንዴት ማግኘት ይቻላል?</p>
+          <p class="shot-note">CBE፣ Telebirr ወይም BOA መተግበሪያ ውስጥ ያለውን የክፍያ ደረሰኝ ስክሪንሾት ያንሱ። መልዕክት ካልመጣም ይህን ዘዴ ይጠቀሙ።</p>
+          <div class="shot-examples">
+            <span class="shot-example"><i>✓</i> CBE</span>
+            <span class="shot-example"><i>✓</i> Telebirr</span>
+            <span class="shot-example"><i>✓</i> BOA</span>
+          </div>
+        </div>
 
         <p class="verify-error" id="verify-error" role="alert" hidden></p>
 
@@ -389,6 +418,57 @@ const renderVerifyStep = (container, ctx, draft) => {
     const box = document.getElementById('verify-error');
     if (box) box.hidden = true;
   };
+
+  let proofTab = 'sms';
+  let selectedImage = null;
+  let previewUrl = null;
+
+  const panels = container.querySelectorAll('[data-verify-panel]');
+  container.querySelectorAll('[data-verify-tab]').forEach((button) => {
+    button.addEventListener('click', () => {
+      proofTab = button.getAttribute('data-verify-tab') || 'sms';
+      container.querySelectorAll('[data-verify-tab]').forEach((tab) => {
+        const active = tab === button;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.getAttribute('data-verify-panel') !== proofTab;
+      });
+      clearError();
+    });
+  });
+
+  const imageInput = document.getElementById('verify-image');
+  const drop = document.getElementById('shot-drop');
+  const preview = document.getElementById('shot-preview');
+  const previewImg = document.getElementById('shot-preview-img');
+
+  drop?.addEventListener('click', () => imageInput?.click());
+  imageInput?.addEventListener('change', () => {
+    const file = imageInput.files?.[0];
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      return showError('Use a JPG, PNG, or WebP screenshot.');
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      return showError('The screenshot is larger than 10MB.');
+    }
+    clearError();
+    selectedImage = file;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(file);
+    if (previewImg) previewImg.src = previewUrl;
+    if (preview) preview.hidden = false;
+  });
+
+  document.getElementById('shot-remove')?.addEventListener('click', () => {
+    selectedImage = null;
+    if (imageInput) imageInput.value = '';
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+    if (preview) preview.hidden = true;
+  });
 
   document.getElementById('btn-verify-back')?.addEventListener('click', () => {
     renderManualDeposit(container, ctx, 'pay', draft);
@@ -437,8 +517,11 @@ const renderVerifyStep = (container, ctx, draft) => {
     if (phoneNumber.replace(/\D/g, '').length < 9) {
       return showError('Enter the phone number that made the payment.');
     }
-    if (proofText.length < 6) {
+    if (proofTab === 'sms' && proofText.length < 6) {
       return showError('Paste the payment message or type the transaction number.');
+    }
+    if (proofTab === 'screenshot' && !selectedImage) {
+      return showError('Choose a receipt screenshot to continue.');
     }
 
     localStorage.setItem('txn_phone', phoneNumber);
@@ -449,7 +532,8 @@ const renderVerifyStep = (container, ctx, draft) => {
       const result = await deposit(amount, phoneNumber, {
         proofText,
         payMethod: account.id,
-        payNumber: account.number
+        payNumber: account.number,
+        ...(proofTab === 'screenshot' && selectedImage ? { image: selectedImage } : {})
       });
       if (result.txRef) localStorage.setItem('pending_deposit_tx', result.txRef);
       if (result.autoVerified && result.txRef) localStorage.removeItem('pending_deposit_tx');

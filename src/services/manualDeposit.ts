@@ -33,6 +33,9 @@ type DepositRow = {
   type: string;
   paymentMethod: string | null;
   proofRef: string | null;
+  proofImageBytes?: Uint8Array | Buffer | null;
+  proofImageType?: string | null;
+  proofImageName?: string | null;
   reference: string;
   metadata: unknown;
   user?: DepositUser | null;
@@ -108,6 +111,9 @@ async function loadDeposit(depositId: string): Promise<DepositRow | null> {
       type: true,
       paymentMethod: true,
       proofRef: true,
+      proofImageBytes: true,
+      proofImageType: true,
+      proofImageName: true,
       reference: true,
       metadata: true,
       user: {
@@ -271,11 +277,12 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
       null;
 
     const proofRef = String(deposit.proofRef || metadata.originalProofRef || '').trim();
+    const ocrImage = deposit.proofImageBytes ? Buffer.from(deposit.proofImageBytes) : undefined;
     const attempts = Number(metadata.verifyAttempts || 0) + 1;
 
-    if (!account || !proofRef) {
-      const reason = !proofRef
-        ? 'The transaction number is missing'
+    if (!account || (!proofRef && !ocrImage)) {
+      const reason = !proofRef && !ocrImage
+        ? 'The receipt details are missing'
         : 'The payment account for this deposit is no longer configured';
       await prisma.transaction.update({
         where: { id: deposit.id },
@@ -296,7 +303,9 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
     const check = await checkReceipt(account as ManualAccount, proofRef, Number(deposit.amount), {
       maxAgeMinutes,
       payerPhone: metadata.payerPhone || null,
-      proxyUrl: String(settings?.telebirrProxyUrl || '').trim() || undefined
+      proxyUrl: String(settings?.telebirrProxyUrl || '').trim() || undefined,
+      image: ocrImage,
+      imageType: deposit.proofImageType || undefined
     });
 
     const baseMetadata = {
@@ -305,6 +314,8 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
       autoReason: check.reason,
       autoCheckedAt: new Date().toISOString(),
       verifyAttempts: attempts,
+      receiptSource: check.source || 'bank',
+      ocrText: check.source === 'screenshot' ? String(check.receipt?.fields?.text || '').slice(0, 1500) : null,
       parsedReceipt: receiptSummary(check)
     };
 

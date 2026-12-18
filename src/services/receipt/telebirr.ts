@@ -24,6 +24,15 @@ export function parseTelebirrHtml(html: string): ProviderResult {
   const $ = cheerio.load(html);
   const bodyText = $('body').text().replace(/\s+/g, ' ').trim();
 
+  // The public receipt portal sometimes redirects anonymous requests to its
+  // IntakeHub login. That is not a "bad receipt", so it must stay unverifiable.
+  if (/IntakeHub|login\?redirect/i.test(bodyText) && !/Invoice No/i.test(bodyText)) {
+    return {
+      kind: 'unreadable',
+      reason: 'The Telebirr public page asks for a login right now, so an admin will check the receipt'
+    };
+  }
+
   if (/this request is not correct/i.test(bodyText)) {
     return { kind: 'invalid', reason: 'Telebirr did not find this transaction number' };
   }

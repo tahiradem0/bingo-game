@@ -78,6 +78,9 @@ const STATEMENTS = [
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "paymentMethod" TEXT',
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofRef" TEXT',
   'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofUrl" TEXT',
+  'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofImageBytes" BYTEA',
+  'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofImageType" TEXT',
+  'ALTER TABLE "Transaction" ADD COLUMN IF NOT EXISTS "proofImageName" TEXT',
   'CREATE UNIQUE INDEX IF NOT EXISTS "Transaction_proofRef_key" ON "Transaction" ("proofRef")',
 
   'ALTER TABLE "Settings" ADD COLUMN IF NOT EXISTS "adminTelegramIds" TEXT',

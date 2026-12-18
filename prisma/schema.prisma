@@ -99,6 +99,11 @@ model Transaction {
   // Manual payment reference (Telebirr transaction number). Unique per payment.
   proofRef    String?           @unique
   proofUrl    String?           @db.Text
+  // Optional receipt screenshot. Stored in the database so it survives a
+  // redeploy; used when the bank page cannot be read or no SMS was sent.
+  proofImageBytes Bytes?
+  proofImageType  String?
+  proofImageName  String?
   metadata    Json?
   user        User              @relation(fields: [userId], references: [id])
 

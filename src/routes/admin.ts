@@ -932,7 +932,17 @@ router.get('/verifications', async (req, res) => {
       },
       orderBy: { createdAt: 'desc' },
       take: 200,
-      include: {
+      select: {
+        id: true,
+        amount: true,
+        status: true,
+        createdAt: true,
+        reference: true,
+        proofRef: true,
+        proofUrl: true,
+        proofImageName: true,
+        proofImageType: true,
+        metadata: true,
         user: {
           select: {
             id: true,
@@ -950,6 +960,33 @@ router.get('/verifications', async (req, res) => {
   } catch (error) {
     console.error('Verification list error:', error);
     res.status(500).json({ error: 'Failed to load manual deposits.' });
+  }
+});
+
+// The screenshot is served separately so the queue stays light.
+router.get('/verifications/:id/proof', async (req, res) => {
+  try {
+    const deposit = await prisma.transaction.findUnique({
+      where: { id: req.params.id },
+      select: {
+        type: true,
+        paymentMethod: true,
+        proofImageBytes: true,
+        proofImageType: true
+      }
+    });
+    if (!deposit || deposit.type !== 'DEPOSIT' || deposit.paymentMethod !== 'MANUAL') {
+      return res.status(404).json({ error: 'Receipt screenshot not found.' });
+    }
+    if (!deposit.proofImageBytes) {
+      return res.status(404).json({ error: 'This deposit has no screenshot.' });
+    }
+    res.set('Content-Type', deposit.proofImageType || 'image/png');
+    res.set('Cache-Control', 'private, no-store');
+    res.send(Buffer.from(deposit.proofImageBytes));
+  } catch (error) {
+    console.error('Verification proof error:', error);
+    res.status(500).json({ error: 'Failed to load the screenshot.' });
   }
 });
 

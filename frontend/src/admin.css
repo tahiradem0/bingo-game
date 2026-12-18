@@ -428,6 +428,20 @@ input:focus, textarea:focus {
   border-left-color: #ff6b6b;
 }
 
+.verify-ocr {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0b0b0b;
+  color: #b8c6d8;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 110px;
+  overflow: auto;
+}
+
 .verify-actions {
   display: flex;
   gap: 8px;

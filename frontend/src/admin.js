@@ -438,8 +438,13 @@ const renderVerifications = (deposits) => {
       const receiptLink = deposit.proofUrl
         ? `<a href="${escapeHtml(deposit.proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7ab8ff;">Open receipt link</a>`
         : '<span style="color:#666;">No receipt link</span>';
+      const proofLink = deposit.proofImageName
+        ? `<a href="${getApiBaseUrl()}/admin/verifications/${encodeURIComponent(deposit.id)}/proof" target="_blank" rel="noopener noreferrer" style="color:#7ee68c;">Open screenshot</a>`
+        : '';
       const autoCheck = metadata.autoCheck
-        ? `<div class="verify-meta"><span>Automatic check: <b>${escapeHtml(metadata.autoCheck)}</b></span>${
+        ? `<div class="verify-meta"><span>Automatic check: <b>${escapeHtml(metadata.autoCheck)}${
+            metadata.receiptSource === 'screenshot' ? ' (from screenshot)' : ''
+          }</b></span>${
             metadata.autoReason ? `<span>${escapeHtml(metadata.autoReason)}</span>` : ''
           }</div>`
         : '';
@@ -450,6 +455,11 @@ const renderVerifications = (deposits) => {
              <span>Account: <b>${escapeHtml(parsed.account || '-')}</b></span>
              <span>Status: <b>${escapeHtml(parsed.status || '-')}</b></span>
              <span>Date: <b>${escapeHtml(parsed.date ? new Date(parsed.date).toLocaleString() : '-')}</b></span>
+           </div>`
+        : '';
+      const ocrLine = metadata.ocrText
+        ? `<div class="verify-reason">Read from screenshot:
+             <pre class="verify-ocr">${escapeHtml(String(metadata.ocrText).slice(0, 600))}</pre>
            </div>`
         : '';
       const reasonBox =
@@ -490,10 +500,11 @@ const renderVerifications = (deposits) => {
           <div class="verify-meta">
             <span>Transaction: <b>${escapeHtml(deposit.proofRef || metadata.originalProofRef || '-')}</b></span>
             <span>Submitted: <b>${escapeHtml(when)}</b></span>
-            <span>${receiptLink}</span>
+            <span>${receiptLink}${proofLink ? ` · ${proofLink}` : ''}</span>
           </div>
           ${autoCheck}
           ${parsedLine}
+          ${ocrLine}
           ${reasonBox}
           ${actions}
         </div>

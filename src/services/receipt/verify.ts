@@ -10,6 +10,7 @@ import type { ManualAccount } from '../../paymentAccounts';
 import { parseBoa } from './boa';
 import { parseCbe } from './cbe';
 import { ageInMinutes } from './date';
+import { recognizeReceiptImage, parseOcrText } from './ocr';
 import { parseTelebirr } from './telebirr';
 import type { ParsedReceipt, ProviderResult, ReceiptCheck, VerifyOptions } from './types';
 
@@ -239,6 +240,44 @@ export function evaluateReceipt(
   return baseCheck(receipt);
 }
 
+async function checkScreenshot(
+  expected: ManualAccount,
+  image: Buffer,
+  reference: string,
+  amount: number,
+  options: VerifyOptions
+): Promise<ReceiptCheck> {
+  try {
+    const text = await recognizeReceiptImage(image);
+    const ocrReceipt = parseOcrText(text, expected.method, reference);
+    if (ocrReceipt) {
+      const check = evaluateReceipt(
+        expected,
+        amount,
+        ocrReceipt,
+        ocrReceipt.reference || reference,
+        options
+      );
+      return {
+        ...check,
+        source: 'screenshot',
+        reason: check.outcome === 'VERIFIED' ? 'Verified from the receipt screenshot' : check.reason
+      };
+    }
+    return {
+      outcome: 'UNVERIFIABLE',
+      reason: 'We attached your receipt screenshot, but an admin needs to read it',
+      source: 'screenshot'
+    };
+  } catch {
+    return {
+      outcome: 'UNVERIFIABLE',
+      reason: 'We could not read the receipt screenshot, so an admin will check it',
+      source: 'screenshot'
+    };
+  }
+}
+
 export async function checkReceipt(
   expected: ManualAccount,
   reference: string,
@@ -246,34 +285,60 @@ export async function checkReceipt(
   options: VerifyOptions = {}
 ): Promise<ReceiptCheck> {
   const ref = String(reference ?? '').trim();
-  if (!ref) {
+  const image = options.image;
+
+  if (!ref && !image) {
     return { outcome: 'FAILED', reason: 'The transaction number is missing' };
   }
 
-  let result: ProviderResult;
-  try {
-    if (expected.method === 'TELEBIRR') {
-      result = await parseTelebirr(ref, { proxyUrl: options.proxyUrl || undefined });
-    }
-    else if (expected.method === 'CBE') result = await parseCbe(ref);
-    else if (expected.method === 'BOA') result = await parseBoa(ref);
-    else return { outcome: 'UNVERIFIABLE', reason: 'This payment method cannot be checked automatically' };
-  } catch (error: any) {
-    const aborted = error?.name === 'AbortError' || error?.name === 'TimeoutError';
-    return {
-      outcome: 'UNVERIFIABLE',
-      reason: aborted
-        ? 'The bank check took too long, so an admin will check it'
-        : 'The bank check is not available right now, so an admin will check it'
-    };
+  // Telebirr's public page is frequently login-gated. Read a supplied
+  // screenshot first so a good receipt is not held up by a slow bank page.
+  let screenshotCheck: ReceiptCheck | null = null;
+  if (image && expected.method === 'TELEBIRR') {
+    screenshotCheck = await checkScreenshot(expected, image, ref, amount, options);
+    if (screenshotCheck.outcome === 'VERIFIED') return screenshotCheck;
   }
 
-  if (result.kind === 'invalid') {
-    return { outcome: 'FAILED', reason: result.reason };
+  let result: ProviderResult | null = null;
+
+  if (ref) {
+    try {
+      if (expected.method === 'TELEBIRR') {
+        result = await parseTelebirr(ref, { proxyUrl: options.proxyUrl || undefined });
+      } else if (expected.method === 'CBE') {
+        result = await parseCbe(ref);
+      } else if (expected.method === 'BOA') {
+        result = await parseBoa(ref);
+      } else {
+        return { outcome: 'UNVERIFIABLE', reason: 'This payment method cannot be checked automatically' };
+      }
+    } catch (error: any) {
+      const aborted = error?.name === 'AbortError' || error?.name === 'TimeoutError';
+      result = {
+        kind: 'unreadable',
+        reason: aborted
+          ? 'The bank check took too long, so an admin will check it'
+          : 'The bank check is not available right now, so an admin will check it'
+      };
+    }
+
+    // The provider expressly said "no such receipt". Do not let an OCR reading
+    // of a screenshot override that; it is a definite rejection.
+    if (result.kind === 'invalid') {
+      return { outcome: 'FAILED', reason: result.reason, source: 'bank' };
+    }
+  }
+
+  if ((!result || result.kind === 'unreadable') && image) {
+    return screenshotCheck ?? (await checkScreenshot(expected, image, ref, amount, options));
+  }
+
+  if (!result) {
+    return { outcome: 'UNVERIFIABLE', reason: 'No receipt details were provided' };
   }
   if (result.kind === 'unreadable') {
-    return { outcome: 'UNVERIFIABLE', reason: result.reason };
+    return { outcome: 'UNVERIFIABLE', reason: result.reason, source: 'bank' };
   }
 
-  return evaluateReceipt(expected, amount, result.receipt, ref, options);
+  return { ...evaluateReceipt(expected, amount, result.receipt, ref, options), source: 'bank' };
 }

@@ -42,6 +42,8 @@ export interface ReceiptCheck {
   status?: string;
   reference?: string;
   receipt?: ParsedReceipt;
+  // Where the decision came from. Screenshot checks are recorded for admins.
+  source?: 'bank' | 'screenshot';
 }
 
 export interface VerifyOptions {
@@ -51,6 +53,10 @@ export interface VerifyOptions {
   payerPhone?: string | null;
   // Proxy / relay URL for Telebirr receipts (set in the super admin panel).
   proxyUrl?: string | null;
+  // Optional receipt screenshot when no SMS was sent or the bank page cannot
+  // be read. OCR falls back to an admin review when it cannot read the image.
+  image?: Buffer;
+  imageType?: string;
   // Injectable clock for tests.
   now?: Date;
 }

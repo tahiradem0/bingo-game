@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import express from 'express';
+import multer from 'multer';
 import { Prisma } from '@prisma/client';
 import axios from 'axios';
 import { prisma } from '../db';
@@ -37,6 +38,23 @@ import { adminTelegramIdsOf, supportLinkOf } from '../services/adminNotify';
 import { roomsOf } from '../rooms';
 
 const router = express.Router();
+
+// Receipt screenshots are kept in memory only for the length of the request,
+// then stored with the transaction so they survive a redeploy.
+const receiptUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 }
+});
+
+const uploadProof = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  receiptUpload.single('proofImage')(req, res, (error: any) => {
+    if (error?.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).json({ error: 'The screenshot is too large. Maximum size is 10MB.' });
+    }
+    if (error) return res.status(400).json({ error: 'The screenshot could not be read.' });
+    next();
+  });
+};
 
 class ApiError extends Error {
   status: number;
@@ -1284,7 +1302,7 @@ router.post('/game/bingo', async (req, res) => {
   }
 });
 
-router.post('/wallet/deposit', async (req, res) => {
+router.post('/wallet/deposit', uploadProof, async (req, res) => {
   let transactionId: string | null = null;
   try {
     const telegramId = requireTelegramId(req);
@@ -1391,12 +1409,24 @@ router.post('/wallet/deposit', async (req, res) => {
         ? `v2-${rawProofRef.slice(3)}`
         : rawProofRef.toUpperCase();
 
-      if (!proofRef || !isValidReference(account.method, proofRef)) {
+      const imageFile = (req as any).file as Express.Multer.File | undefined;
+      const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+      if (imageFile && !allowedImageTypes.has(imageFile.mimetype)) {
+        return res.status(400).json({ error: 'Use a JPG, PNG, or WebP screenshot.' });
+      }
+      if (imageFile && imageFile.size > 10 * 1024 * 1024) {
+        return res.status(400).json({ error: 'The screenshot is too large. Maximum size is 10MB.' });
+      }
+
+      // A screenshot alone is valid when the payment app sent no SMS. The OCR
+      // check falls back to an admin review when the image cannot be read.
+      if (!imageFile && (!proofRef || !isValidReference(account.method, proofRef))) {
         return res.status(400).json({
-          error: `Could not read this receipt. Paste the ${METHOD_LABELS[account.method]} link or number again.`,
+          error: `Could not read this receipt. Paste the ${METHOD_LABELS[account.method]} link or number, or upload a screenshot.`,
           code: 'INVALID_REFERENCE'
         });
       }
+      const finalRef = proofRef && isValidReference(account.method, proofRef) ? proofRef : null;
 
       const providedUrl = typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : '';
       const proofUrlRaw = providedUrl || extractReceiptUrl(proofTextRaw) || '';
@@ -1404,15 +1434,17 @@ router.post('/wallet/deposit', async (req, res) => {
         return res.status(400).json({ error: 'The receipt link must start with http:// or https://.' });
       }
 
-      const usedRef = await prisma.transaction.findFirst({
-        where: { proofRef, status: { in: ['PENDING', 'COMPLETED'] } },
-        select: { id: true }
-      });
-      if (usedRef) {
-        return res.status(409).json({
-          error: 'This transaction number was already used.',
-          code: 'REFERENCE_USED'
+      if (finalRef) {
+        const usedRef = await prisma.transaction.findFirst({
+          where: { proofRef: finalRef, status: { in: ['PENDING', 'COMPLETED'] } },
+          select: { id: true }
         });
+        if (usedRef) {
+          return res.status(409).json({
+            error: 'This transaction number was already used.',
+            code: 'REFERENCE_USED'
+          });
+        }
       }
 
       // The deposit is stored as pending first. The public receipt check runs
@@ -1425,6 +1457,9 @@ router.post('/wallet/deposit', async (req, res) => {
         accountName: account.name,
         payerPhone: depositPhone,
         proofText: proofTextRaw || null,
+        proofSource: imageFile && !finalRef ? 'screenshot' : 'sms',
+        hasProofImage: Boolean(imageFile),
+        proofImageName: imageFile?.originalname || null,
         autoCheck: 'PENDING',
         autoReason: 'Waiting for the automatic receipt check',
         verifyAttempts: 0
@@ -1440,8 +1475,11 @@ router.post('/wallet/deposit', async (req, res) => {
             status: 'PENDING',
             reference: txRef,
             paymentMethod: 'MANUAL',
-            proofRef,
+            proofRef: finalRef,
             proofUrl: proofUrlRaw || null,
+            proofImageBytes: imageFile?.buffer ? Uint8Array.from(imageFile.buffer) : null,
+            proofImageType: imageFile?.mimetype ?? null,
+            proofImageName: imageFile?.originalname ?? null,
             metadata
           },
           select: { id: true }
@@ -1470,7 +1508,8 @@ router.post('/wallet/deposit', async (req, res) => {
           `Amount: ${amount.toFixed(2)} ETB`,
           `Account: ${account.method} ${account.number}`,
           `Payer number: ${depositPhone}`,
-          `Transaction: ${proofRef}`,
+          `Transaction: ${finalRef || 'from screenshot'}`,
+          imageFile ? 'Screenshot: attached' : '',
           proofUrlRaw ? `Receipt: ${proofUrlRaw}` : '',
           `Player: ${user.username ? '@' + user.username : user.firstName || user.id}`
         ]

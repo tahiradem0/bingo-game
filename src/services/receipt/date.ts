@@ -30,6 +30,26 @@ function parseClock(raw: string): { hour: number; minute: number; second: number
   return { hour, minute, second };
 }
 
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12
+};
+
+// "01-Jan-26 10:00 AM" is common in mobile bank screenshots.
+function parseNamedMonth(text: string): Date | null {
+  const match = text.match(
+    /(\d{1,2})[\s/.-]+([A-Za-z]{3,9})[\s/.-]+(\d{2,4})(?:[, T]+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?))?/i
+  );
+  if (!match?.[2]) return null;
+  const monthWord = match[2];
+  const month = MONTHS[monthWord.slice(0, 4).toLowerCase()] ?? MONTHS[monthWord.slice(0, 3).toLowerCase()];
+  if (!month) return null;
+  let year = Number(match[3]);
+  if (year < 100) year += 2000;
+  const clock = parseClock(match[4] || '');
+  return ethiopiaDate(year, month, Number(match[1]), clock.hour, clock.minute, clock.second);
+}
+
 // "13-12-2026 15:51:59", "13/12/2026 03:51 PM"
 export function parseDatedText(raw: unknown, order: DateOrder = 'auto'): Date | null {
   const text = String(raw ?? '').replace(/\s+/g, ' ').trim();
@@ -40,6 +60,9 @@ export function parseDatedText(raw: unknown, order: DateOrder = 'auto'): Date | 
     const date = new Date(text);
     return Number.isNaN(date.getTime()) ? null : date;
   }
+
+  const named = parseNamedMonth(text);
+  if (named) return named;
 
   // "2026-12-13 15:51:59" or "2026-12-13T15:51:59" (no zone: Ethiopia time).
   const iso = text.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T ]?(\d{1,2}:\d{2}(?::\d{2})?)?/);

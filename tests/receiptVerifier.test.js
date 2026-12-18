@@ -11,6 +11,8 @@ const { parseBoaBody } = require('../dist/services/receipt/boa');
 const { parseCbeJsonBody, parseCbePdfText } = require('../dist/services/receipt/cbe');
 const { evaluateReceipt, numberMatches, nameMatches } = require('../dist/services/receipt/verify');
 const { extractReference } = require('../dist/services/receipt/reference');
+const { parseOcrText } = require('../dist/services/receipt/ocr');
+const { parseDatedText } = require('../dist/services/receipt/date');
 const { relayUrlFor, receiptCandidateUrls } = require('../dist/services/receipt/http');
 
 const TELEBIRR_ACCOUNT = {
@@ -443,4 +445,60 @@ test('reference extraction accepts links and SMS text for every method', () => {
     extractReference('TELEBIRR', 'Payment done. Transaction number DLD9IIV6W9. Thank you.'),
     'DLD9IIV6W9'
   );
+});
+
+test('OCR reads a Telebirr screenshot and the same strict rules apply', () => {
+  const text = `
+    Transaction receipt
+    Completed
+    +300.00 ETB
+    Invoice No. DLD9IIV6W9
+    Payment date 13-12-2026 15:51:59
+    Credited Party name Tahir Adem
+    Credited party account no 2519****7960
+    Payer telebirr no 2519****2568
+  `;
+  const receipt = parseOcrText(text, 'TELEBIRR', 'DLD9IIV6W9');
+  assert.ok(receipt, 'expected OCR fields to be extracted');
+  assert.equal(receipt.reference, 'DLD9IIV6W9');
+  assert.equal(receipt.amount, 300);
+  assert.equal(receipt.status, 'Completed');
+  assert.equal(receipt.account, '2519****7960');
+  assert.equal(receipt.name, 'Tahir Adem');
+  assert.equal(receipt.payerPhone, '2519****2568');
+  assert.equal(receipt.paidAt.toISOString(), '2026-12-13T12:51:59.000Z');
+
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 300, receipt, 'DLD9IIV6W9', {
+    payerPhone: '0912342568',
+    maxAgeMinutes: 1440,
+    now: new Date('2026-12-13T13:00:00Z')
+  });
+  assert.equal(check.outcome, 'VERIFIED');
+});
+
+test('OCR reads CBE mobile screenshot dates and receiver details', () => {
+  const text = `
+    Transaction Detail
+    Completed
+    +300.00 ETB
+    Date & Time 01-Jan-26 10:00 AM
+    Transaction ID FTDEMO0000001
+    Receiver Tahir Adem
+    Receiver Account 1******205
+  `;
+  const receipt = parseOcrText(text, 'CBE', 'v2-DEMO00000000000001');
+  assert.ok(receipt);
+  assert.equal(receipt.amount, 300);
+  assert.equal(receipt.account, '1******205');
+  assert.equal(receipt.name, 'Tahir Adem');
+  assert.equal(receipt.paidAt.toISOString(), '2026-01-01T07:00:00.000Z');
+});
+
+test('OCR returns nothing when an image has no readable receipt fields', () => {
+  assert.equal(parseOcrText('  \n ', 'TELEBIRR', ''), null);
+});
+
+test('parseDatedText accepts month names and two-digit years', () => {
+  const date = parseDatedText('01-Jan-26 10:00 AM');
+  assert.equal(date && date.toISOString(), '2026-01-01T07:00:00.000Z');
 });
