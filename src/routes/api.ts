@@ -2022,14 +2022,6 @@ router.get('/game/winners', async (_req, res) => {
   }
 });
 
-// Hide most of a winner's name for privacy: first 2 letters + last letter.
-function maskWinnerName(name: unknown): string {
-  const clean = String(name ?? '').trim();
-  if (!clean) return 'A player';
-  if (clean.length <= 3) return `${clean.charAt(0)}•••`;
-  return `${clean.slice(0, 2)}•••${clean.slice(-1)}`;
-}
-
 // Last 10 winners, shown on the History page.
 router.get('/game/recent-winners', async (_req, res) => {
   try {
@@ -2067,8 +2059,8 @@ router.get('/game/recent-winners', async (_req, res) => {
         const user = userById.get(id);
         return {
           id: `${game.id}-${index}`,
-          // Show a masked first name here, never the Telegram username.
-          name: maskWinnerName(user?.firstName),
+          // Show only the first name here, never the Telegram username.
+          name: user?.firstName || 'A player',
           prize: Math.round((payouts[index] ?? 0) * 100) / 100,
           cardPrice: Number(game.cardPrice || 0),
           endedAt: game.endTime
