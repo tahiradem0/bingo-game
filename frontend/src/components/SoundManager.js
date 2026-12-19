@@ -150,6 +150,42 @@ if (typeof document !== 'undefined') {
   document.addEventListener('click', onFirstGesture, { once: true });
 }
 
+// The TTS clips have silence at the start and at the end. Play only the spoken
+// part so the number starts right after the letter, with no pause between them.
+const SILENCE_THRESHOLD = 0.012;
+const HEAD_PAD_SEC = 0.015;
+const TAIL_PAD_SEC = 0.03;
+const trimmedRanges = new WeakMap();
+const trimmedRange = (buffer) => {
+  const cached = trimmedRanges.get(buffer);
+  if (cached) return cached;
+
+  const channels = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+  const length = buffer.length;
+  const isLoud = (index) => {
+    for (let c = 0; c < channels.length; c++) {
+      if (Math.abs(channels[c][index]) > SILENCE_THRESHOLD) return true;
+    }
+    return false;
+  };
+
+  let first = 0;
+  while (first < length && !isLoud(first)) first++;
+  let last = length - 1;
+  while (last > first && !isLoud(last)) last--;
+
+  let range = { start: 0, duration: buffer.duration };
+  if (first < last) {
+    const rate = buffer.sampleRate;
+    const start = Math.max(0, first / rate - HEAD_PAD_SEC);
+    const end = Math.min(buffer.duration, (last + 1) / rate + TAIL_PAD_SEC);
+    range = { start, duration: Math.max(0.05, end - start) };
+  }
+  trimmedRanges.set(buffer, range);
+  return range;
+};
+
 // Play the call for a drawn number: the column letter first, then the Amharic
 // pronunciation of the number (for example "B" then "ten"). A new call
 // interrupts the previous one so the last ball is always the one the player hears.
@@ -165,18 +201,22 @@ export const playNumberCall = (number) => {
   const urls = [letterClipUrl(letter), numberClipUrl(number)];
   const buffers = urls.map((url) => clipBuffers.get(url));
 
-  // Normal path: both clips are loaded. Schedule them back to back on the audio clock.
+  // Normal path: both clips are loaded. Schedule them back to back on the audio
+  // clock and skip the silence inside each clip, so the number follows the
+  // letter almost at once.
   if (buffers.every(Boolean)) {
-    let when = audioCtx.currentTime;
+    const JOIN_GAP_SEC = 0.015;
+    let when = audioCtx.currentTime + 0.01;
     urls.forEach((url, index) => {
       const buffer = buffers[index];
+      const range = trimmedRange(buffer);
       const source = audioCtx.createBufferSource();
       source.buffer = buffer;
       source.connect(audioCtx.destination);
       source.onended = () => activeSources.delete(source);
       activeSources.add(source);
-      source.start(when);
-      when += buffer.duration;
+      source.start(when, range.start, range.duration);
+      when += range.duration + JOIN_GAP_SEC;
     });
     return;
   }

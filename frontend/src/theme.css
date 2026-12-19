@@ -1305,6 +1305,23 @@ label {
   border: 1px solid #d8b4fe;
 }
 
+/* Manual play: a called number the player can still tap to mark. */
+.bingo-cell.callable {
+  cursor: pointer;
+  border-color: rgba(216, 180, 254, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(216, 180, 254, 0.5);
+  animation: cell-ready 1.1s ease-in-out infinite;
+}
+
+.bingo-cell.callable:active {
+  transform: scale(0.94);
+}
+
+@keyframes cell-ready {
+  0%, 100% { background: #241238; }
+  50% { background: #4a2470; }
+}
+
 .full-message {
   background: #f2e8fb;
   color: #3b1560;

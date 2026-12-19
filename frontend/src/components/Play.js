@@ -39,6 +39,19 @@ let isFirstLoad = true;
 let cachedStreak = null;
 let walletDelta = 0;
 let autoPlayEnabled = localStorage.getItem('relax_autoplay') !== 'false';
+// Marks the player makes by hand when auto play is off: cardId -> Set<number>.
+let manualMarks = new Map();
+
+const isManualPlay = () => cachedGame?.status === 'ACTIVE' && !autoPlayEnabled;
+
+const manualMarksFor = (cardId) => {
+  let marks = manualMarks.get(cardId);
+  if (!marks) {
+    marks = new Set();
+    manualMarks.set(cardId, marks);
+  }
+  return marks;
+};
 
 let localTimerInterval = null;
 let currentTargetTime = 0;
@@ -50,7 +63,7 @@ let lastAutoBingoCount = -1;
 const pendingBingoClaims = new Set();
 const submittedBingoClaims = new Set();
 
-export const renderBingoCard = (cardData, drawnSet, isWinnerDisplay = false) => {
+export const renderBingoCard = (cardData, drawnSet, isWinnerDisplay = false, manualMarkedSet = null) => {
   const letters = ['B', 'I', 'N', 'G', 'O'];
 
   let html = `<div class="bingo-card ${isWinnerDisplay ? 'winner-card-display' : ''}">
@@ -64,11 +77,15 @@ export const renderBingoCard = (cardData, drawnSet, isWinnerDisplay = false) => 
     for (let c = 0; c < 5; c++) {
       const num = cardData[r][c];
       const isFree = num === 0;
-      const isMarked = isFree || drawnSet.has(num);
+      // In manual play only the numbers the player taps are marked.
+      const manual = manualMarkedSet !== null && !isFree;
+      const isMarked = isFree || (manual ? manualMarkedSet.has(num) : drawnSet.has(num));
+      const isCallable = manual && !isMarked && drawnSet.has(num);
 
       let classes = 'bingo-cell';
       if (isFree) classes += ' free';
       if (isMarked) classes += ' marked';
+      if (isCallable) classes += ' callable';
 
       html += `<div class="${classes}" data-num="${num}">${isFree ? '★' : num}</div>`;
     }
@@ -316,6 +333,7 @@ export const renderPlay = async (container) => {
       return;
     }
 
+    if (currentGameId !== game.id || game.status === 'WAITING') manualMarks = new Map();
     currentGameId = game.id;
     drawnNumbers = new Set(game.drawnNumbers || []);
     drawnHistory = [...(game.drawnNumbers || [])];
@@ -505,6 +523,7 @@ const updatePlayUI = (container, game) => {
       // Always draw the marks for numbers that are already called, so a
       // re-render keeps the card in sync with the caller board.
       const manualBingo = game.bingoMode === 'MANUAL';
+      const manualPlay = isManualPlay();
       // In AUTO mode the BINGO button only appears when the player turns auto play off.
       const showClaimButton = manualBingo || !autoPlayEnabled;
       ui += myCards
@@ -512,9 +531,12 @@ const updatePlayUI = (container, game) => {
           const disqualified = Boolean(card.isDisqualified);
           const submitted = submittedBingoClaims.has(card.id) || Boolean(card.isWinner);
           const claiming = pendingBingoClaims.has(card.id);
+          const marks = manualPlay ? manualMarksFor(card.id) : null;
+          // Manual play: BINGO unlocks only after the player marks a full line.
+          const lineReady = !manualPlay || gridHasBingo(card.gridData, marks);
           const claimControl = showClaimButton
             ? `<button class="btn btn-claim-bingo" data-card-id="${escapeHtml(card.id)}" ${
-                disqualified || submitted || claiming ? 'disabled' : ''
+                disqualified || submitted || claiming || !lineReady ? 'disabled' : ''
               } style="margin-top: 8px; width: 100%;">
                  ${
                    disqualified
@@ -527,8 +549,8 @@ const updatePlayUI = (container, game) => {
                  }
                </button>`
             : '';
-          return `<div class="card-container">
-            ${renderBingoCard(card.gridData, drawnNumbers)}
+          return `<div class="card-container" data-card-id="${escapeHtml(card.id)}">
+            ${renderBingoCard(card.gridData, drawnNumbers, false, marks)}
             ${claimControl}
           </div>`;
         })
@@ -538,9 +560,9 @@ const updatePlayUI = (container, game) => {
         ui += `<p class="txn-note" style="text-align:center; margin: 8px 0;">
           Press BINGO on a completed card. A false claim disqualifies only that card.
         </p>`;
-      } else if (!autoPlayEnabled) {
+      } else if (manualPlay) {
         ui += `<p class="txn-note" style="text-align:center; margin: 8px 0;">
-          Auto play is off. Press BINGO on a completed card.
+          Auto play is off. Tap the called numbers on your card, then press BINGO.
         </p>`;
       }
 
@@ -609,15 +631,14 @@ const refreshShelf = () => {
   updateStat('wallet', Math.max(0, totalBalanceOf(cachedGame) + walletDelta));
 };
 
-const checkBingoOnCard = (grid) => {
-  const drawn = new Set(drawnNumbers);
-  drawn.add(0);
+const gridHasBingo = (grid, markedSet) => {
+  const has = (num) => num === 0 || markedSet.has(num);
 
-  for (let r = 0; r < 5; r++) if (grid[r].every((num) => drawn.has(num))) return true;
+  for (let r = 0; r < 5; r++) if (grid[r].every((num) => has(num))) return true;
   for (let c = 0; c < 5; c++) {
     let match = true;
     for (let r = 0; r < 5; r++) {
-      if (!drawn.has(grid[r][c])) {
+      if (!has(grid[r][c])) {
         match = false;
         break;
       }
@@ -628,13 +649,15 @@ const checkBingoOnCard = (grid) => {
   let diag1 = true;
   let diag2 = true;
   for (let i = 0; i < 5; i++) {
-    if (!drawn.has(grid[i][i])) diag1 = false;
-    if (!drawn.has(grid[i][4 - i])) diag2 = false;
+    if (!has(grid[i][i])) diag1 = false;
+    if (!has(grid[i][4 - i])) diag2 = false;
   }
   if (diag1 || diag2) return true;
 
-  return drawn.has(grid[0][0]) && drawn.has(grid[0][4]) && drawn.has(grid[4][0]) && drawn.has(grid[4][4]);
+  return has(grid[0][0]) && has(grid[0][4]) && has(grid[4][0]) && has(grid[4][4]);
 };
+
+const checkBingoOnCard = (grid) => gridHasBingo(grid, drawnNumbers);
 
 // No BINGO button: claim the win automatically. The server still validates
 // the card, so a wrong claim is rejected. After a rejected claim, wait for the
@@ -762,6 +785,35 @@ const bindStaticEvents = (container) => {
         'info'
       );
       if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+      return;
+    }
+
+    // Manual play (auto play off): tap a called number to mark or clear it.
+    const bingoCell = target.closest('.bingo-cell');
+    if (bingoCell && isManualPlay()) {
+      const cardEl = bingoCell.closest('.card-container');
+      const cardId = cardEl?.dataset.cardId;
+      const num = Number(bingoCell.dataset.num);
+      const card = cardId ? myCards.find((item) => item.id === cardId) : null;
+      if (!card || !cardEl || card.isDisqualified || num === 0) return;
+      if (!drawnNumbers.has(num)) {
+        showToast('This number has not been called yet.', 'info');
+        return;
+      }
+      const marks = manualMarksFor(cardId);
+      if (marks.has(num)) marks.delete(num);
+      else {
+        marks.add(num);
+        playSound('purchase');
+      }
+      bingoCell.classList.toggle('marked', marks.has(num));
+      bingoCell.classList.remove('callable');
+      const btn = cardEl.querySelector('.btn-claim-bingo');
+      if (btn) {
+        const submitted = submittedBingoClaims.has(cardId) || Boolean(card.isWinner);
+        const claiming = pendingBingoClaims.has(cardId);
+        btn.disabled = submitted || claiming || !gridHasBingo(card.gridData, marks);
+      }
       return;
     }
 
@@ -980,6 +1032,7 @@ const onCardsRefunded = async (data) => {
   if (!data || (currentGameId && data.gameId && data.gameId !== currentGameId)) return;
   myCards = [];
   walletDelta = 0;
+  manualMarks = new Map();
   pendingBingoClaims.clear();
   submittedBingoClaims.clear();
   if (cachedGame) {
@@ -1023,7 +1076,8 @@ socket.on('number_drawn', (data) => {
   }
 
   document.querySelectorAll(`.bingo-cell[data-num="${data.number}"]`).forEach((cell) => {
-    cell.classList.add('marked');
+    if (isManualPlay()) cell.classList.add('callable');
+    else cell.classList.add('marked');
   });
 
   autoCallBingo();
@@ -1057,6 +1111,7 @@ socket.on('new_game_waiting', (data) => {
   currentGameId = data?.gameId || null;
   myCards = [];
   walletDelta = 0;
+  manualMarks = new Map();
   pendingBingoClaims.clear();
   submittedBingoClaims.clear();
   drawnNumbers = new Set();
@@ -1103,6 +1158,7 @@ socket.on('game_sync', (data) => {
 socket.on('game_started', (data) => {
   if (currentGameId !== data.gameId) return;
   stopLocalTimer();
+  manualMarks = new Map();
   if (cachedGame) cachedGame.bingoMode = data.bingoMode === 'MANUAL' ? 'MANUAL' : 'AUTO';
   showToast('Game has started!', 'success');
   if (cachedGame) cachedGame.status = 'ACTIVE';
