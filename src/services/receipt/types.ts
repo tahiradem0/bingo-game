@@ -53,6 +53,12 @@ export interface VerifyOptions {
   payerPhone?: string | null;
   // Proxy / relay URL for Telebirr receipts (set in the super admin panel).
   proxyUrl?: string | null;
+  // Set when the receipt was read from a screenshot instead of a bank page.
+  // App screenshots do not print the account number, and OCR can miss a field
+  // without the receipt being wrong: a missing field goes to admin review
+  // instead of being rejected. A field that is present and does not match is
+  // still rejected.
+  fromScreenshot?: boolean;
   // Optional receipt screenshot when no SMS was sent or the bank page cannot
   // be read. OCR falls back to an admin review when it cannot read the image.
   image?: Buffer;

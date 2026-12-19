@@ -55,6 +55,8 @@ function pickAmount(text: string, lines: string[]): number | null {
     }
   }
   for (const pattern of [
+    // CBE app summary: "ETB 10.00 has been debited from ..."
+    /has been debited from/i,
     /Transferred Amount/i,
     /Settled Amount/i,
     /Amount\s*(?:Paid|Debited|Received)/i,
@@ -69,6 +71,18 @@ function pickAmount(text: string, lines: string[]): number | null {
   return money(text);
 }
 
+function flatText(text: string): string {
+  return String(text ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function cleanPersonName(raw: unknown): string | null {
+  const value = flatText(String(raw ?? ''));
+  if (!/^[A-Za-z][A-Za-z .'-]{2,60}$/.test(value)) return null;
+  // At least two words, so a stray label is never taken as a name.
+  if (value.split(' ').filter(Boolean).length < 2) return null;
+  return value;
+}
+
 function pickName(lines: string[]): string | null {
   for (const label of [/credited party name/i, /receiver(?:'s)? name/i, /^receiver\b/i, /beneficiary/i]) {
     const value = valueAfter(lines, label).replace(/\b[A-Z]{2,}-\d+\b/gi, '').trim();
@@ -76,6 +90,36 @@ function pickName(lines: string[]): string | null {
     if (cleaned) return cleaned;
   }
   return null;
+}
+
+// The CBE mobile app receipt prints one paragraph instead of labelled rows:
+//   "ETB 10.00 has been debited from Hamza Adem Mehammed ETB-9544 for
+//    Tahir Adem Muhammed ETB-1205 on Dec 19, 2026 08:33 AM with transaction
+//    ID: FT26353WV136."
+// The ETB-#### codes are the app's own aliases; the names beside them are the
+// payer and the receiver.
+function summaryNames(text: string): { receiver: string | null; payer: string | null } {
+  const flat = flatText(text);
+  const alias = 'ETB[^A-Za-z0-9]{0,2}\\d{2,6}\\b';
+  let receiver: string | null = null;
+  let payer: string | null = null;
+
+  const forMatch = flat.match(new RegExp(`\\bfor\\s+([A-Za-z][A-Za-z .'-]{2,60}?)\\s+${alias}`, 'i'));
+  if (forMatch?.[1]) receiver = cleanPersonName(forMatch[1]);
+
+  const fromMatch = flat.match(new RegExp(`\\bdebited from\\s+([A-Za-z][A-Za-z .'-]{2,60}?)\\s+${alias}`, 'i'));
+  if (fromMatch?.[1]) payer = cleanPersonName(fromMatch[1]);
+
+  return { receiver, payer };
+}
+
+// The app receipt shows a short "FT..." transaction id that is not the long
+// public receipt reference. It is still unique and useful for duplicate checks.
+function pickCbeAppReference(text: string): string | null {
+  const flat = flatText(text);
+  const match = flat.match(/\btransaction\s*(?:id|no\.?|number|ref)\s*[:#-]?\s*(FT[\s-]?[A-Z0-9]{6,18})\b/i);
+  if (!match?.[1]) return null;
+  return match[1].replace(/[\s-]/g, '').toUpperCase();
 }
 
 function pickAccount(lines: string[], text: string): string | null {
@@ -122,11 +166,13 @@ export function parseOcrText(text: string, method: ManualMethod, submittedRefere
 
   const amount = pickAmount(text, lines);
   const account = pickAccount(lines, text);
-  const name = pickName(lines);
+  const names = summaryNames(text);
+  const name = pickName(lines) || names.receiver;
   const { paidAt, rawDate } = pickDate(text, lines);
   const reference =
     (method === 'CBE' && /^v2-/i.test(submittedReference) ? submittedReference : null) ||
     extractReference(method, text) ||
+    (method === 'CBE' ? pickCbeAppReference(text) : null) ||
     (submittedReference || null);
 
   // No point running the strict rules on an image that yielded nothing.
@@ -139,7 +185,7 @@ export function parseOcrText(text: string, method: ManualMethod, submittedRefere
     status,
     account,
     name,
-    payerName: valueAfter(lines, /payer name/i) || null,
+    payerName: valueAfter(lines, /payer name/i) || names.payer || null,
     payerPhone: pickPhone(lines),
     paidAt,
     rawDate,

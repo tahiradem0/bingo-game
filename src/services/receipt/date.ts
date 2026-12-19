@@ -50,6 +50,24 @@ function parseNamedMonth(text: string): Date | null {
   return ethiopiaDate(year, month, Number(match[1]), clock.hour, clock.minute, clock.second);
 }
 
+// "Dec 19, 2026 08:33 AM" is how the CBE mobile app prints the date.
+function parseMonthFirst(text: string): Date | null {
+  const pattern =
+    /\b([A-Za-z]{3,9})[\s.]+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{2,4})(?:[, T]+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?))?/gi;
+  for (const match of text.matchAll(pattern)) {
+    if (!match[1] || !match[2]) continue;
+    const monthWord = match[1].toLowerCase();
+    const month = MONTHS[monthWord.slice(0, 4)] ?? MONTHS[monthWord.slice(0, 3)];
+    if (!month) continue;
+    let year = Number(match[3]);
+    if (year < 100) year += 2000;
+    const clock = parseClock(match[4] || '');
+    const date = ethiopiaDate(year, month, Number(match[2]), clock.hour, clock.minute, clock.second);
+    if (date) return date;
+  }
+  return null;
+}
+
 // "13-12-2026 15:51:59", "13/12/2026 03:51 PM"
 export function parseDatedText(raw: unknown, order: DateOrder = 'auto'): Date | null {
   const text = String(raw ?? '').replace(/\s+/g, ' ').trim();
@@ -60,6 +78,9 @@ export function parseDatedText(raw: unknown, order: DateOrder = 'auto'): Date | 
     const date = new Date(text);
     return Number.isNaN(date.getTime()) ? null : date;
   }
+
+  const monthFirst = parseMonthFirst(text);
+  if (monthFirst) return monthFirst;
 
   const named = parseNamedMonth(text);
   if (named) return named;

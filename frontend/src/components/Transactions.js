@@ -401,7 +401,6 @@ const renderVerifyStep = (container, ctx, draft) => {
 
         <p class="verify-error" id="verify-error" role="alert" hidden></p>
 
-        <button id="btn-share-contact" class="btn txn-submit verify-contact" type="button">📱 የቴሌግራም መረጃዎን ያጋሩ</button>
         <button id="btn-submit-verify" class="btn txn-submit" type="button">Submit verification</button>
         <button id="btn-chat-agent" class="btn txn-submit verify-chat" type="button">Chat with agent</button>
       </div>
@@ -474,39 +473,6 @@ const renderVerifyStep = (container, ctx, draft) => {
     renderManualDeposit(container, ctx, 'pay', draft);
   });
   document.getElementById('btn-chat-agent')?.addEventListener('click', openSupport);
-
-  // Ask Telegram to share the player's phone number with the bot. The bot
-  // saves it, then we fill the field here.
-  const shareContactBtn = document.getElementById('btn-share-contact');
-  if (shareContactBtn) {
-    const wa = window.Telegram?.WebApp;
-    if (typeof wa?.requestContact !== 'function') {
-      shareContactBtn.hidden = true;
-    } else {
-      shareContactBtn.addEventListener('click', () => {
-        try {
-          wa.requestContact((granted) => {
-            if (granted) {
-              showToast('የቴሌግራም መረጃዎን እናገኛለን።', 'success');
-              setTimeout(async () => {
-                try {
-                  const user = await getUser();
-                  const phone = document.getElementById('verify-phone');
-                  if (phone && user?.phoneNumber) phone.value = user.phoneNumber;
-                } catch {
-                  // The bot still saves it for the next payment.
-                }
-              }, 2000);
-            } else {
-              showToast('ስልክ ቁጥርዎን ለማጋራት ፈቃድ ይስጡ።', 'info');
-            }
-          });
-        } catch {
-          showToast('የቴሌግራም መረጃ ማጋራት አልተቻለም።', 'error');
-        }
-      });
-    }
-  }
 
   document.getElementById('btn-submit-verify')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;

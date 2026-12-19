@@ -502,3 +502,101 @@ test('parseDatedText accepts month names and two-digit years', () => {
   const date = parseDatedText('01-Jan-26 10:00 AM');
   assert.equal(date && date.toISOString(), '2026-01-01T07:00:00.000Z');
 });
+
+test('parseDatedText accepts "Dec 19, 2026 08:33 AM" (CBE app screenshot)', () => {
+  const date = parseDatedText('for Tahir Adem Muhammed ETB-1205 on Dec 19, 2026 08:33 AM with transaction ID: FT26353WV136');
+  assert.equal(date && date.toISOString(), '2026-12-19T05:33:00.000Z');
+});
+
+const CBE_APP_OCR_TEXT = `
+  Thank you
+  Success
+  Transaction Completed Successfully!
+  Transaction Summary
+  ETB 10.00 has been debited from Hamza
+  Adem Mehammed ETB-9544 for Tahir
+  Adem Muhammed ETB-1205 on Dec 19,
+  2026 08:33 AM with transaction ID:
+  FT26353WV136. Reason: MB Transfer
+  Total Amount Debited: ETB10.00 with
+  Service Charge of ETB0.00, VAT (15%) of
+  0.0 and Disaster Recovery (5%) of ETB0.00.
+  Commercial Bank of Ethiopia
+`;
+
+test('OCR reads a CBE app receipt paragraph (no account number printed)', () => {
+  const receipt = parseOcrText(CBE_APP_OCR_TEXT, 'CBE', '');
+  assert.ok(receipt, 'expected the CBE app receipt to be parsed');
+  assert.equal(receipt.amount, 10);
+  assert.equal(receipt.status, 'Completed');
+  assert.equal(receipt.name, 'Tahir Adem Muhammed');
+  assert.equal(receipt.payerName, 'Hamza Adem Mehammed');
+  assert.equal(receipt.account, null, 'the app does not print the receiver account');
+  assert.equal(receipt.reference, 'FT26353WV136');
+  assert.equal(receipt.paidAt && receipt.paidAt.toISOString(), '2026-12-19T05:33:00.000Z');
+
+  // A screenshot may omit the account: the receiver name is checked instead.
+  const check = evaluateReceipt(CBE_ACCOUNT, 10, receipt, receipt.reference, {
+    fromScreenshot: true,
+    maxAgeMinutes: 1440,
+    now: new Date('2026-12-19T06:00:00Z')
+  });
+  assert.equal(check.outcome, 'VERIFIED');
+  assert.equal(check.amount, 10);
+  assert.equal(check.name, 'Tahir Adem Muhammed');
+});
+
+test('a bank receipt that omits the account is still rejected', () => {
+  const receipt = parseOcrText(CBE_APP_OCR_TEXT, 'CBE', '');
+  const check = evaluateReceipt(CBE_ACCOUNT, 10, receipt, receipt.reference, {
+    maxAgeMinutes: 1440,
+    now: new Date('2026-12-19T06:00:00Z')
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /receiving account/i);
+});
+
+test('a screenshot for another receiver or with unreadable receiver goes to review, not credit', () => {
+  const receipt = parseOcrText(CBE_APP_OCR_TEXT, 'CBE', '');
+
+  const otherPerson = evaluateReceipt(
+    { ...CBE_ACCOUNT, name: 'Someone Else' },
+    10,
+    receipt,
+    receipt.reference,
+    { fromScreenshot: true, maxAgeMinutes: 1440, now: new Date('2026-12-19T06:00:00Z') }
+  );
+  assert.equal(otherPerson.outcome, 'FAILED');
+  assert.match(otherPerson.reason, /holder name/i);
+
+  const noName = evaluateReceipt(
+    CBE_ACCOUNT,
+    10,
+    { ...receipt, name: null },
+    receipt.reference,
+    { fromScreenshot: true, maxAgeMinutes: 1440, now: new Date('2026-12-19T06:00:00Z') }
+  );
+  assert.equal(noName.outcome, 'UNVERIFIABLE');
+});
+
+test('a screenshot for an older payment is rejected by the receipt age window', () => {
+  const receipt = parseOcrText(CBE_APP_OCR_TEXT, 'CBE', '');
+  const check = evaluateReceipt(CBE_ACCOUNT, 10, receipt, receipt.reference, {
+    fromScreenshot: true,
+    maxAgeMinutes: 30,
+    now: new Date('2026-12-19T08:00:00Z')
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /older than/i);
+});
+
+test('a screenshot with a smaller amount than typed is rejected', () => {
+  const receipt = parseOcrText(CBE_APP_OCR_TEXT, 'CBE', '');
+  const check = evaluateReceipt(CBE_ACCOUNT, 50, receipt, receipt.reference, {
+    fromScreenshot: true,
+    maxAgeMinutes: 1440,
+    now: new Date('2026-12-19T06:00:00Z')
+  });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /10\.00 ETB/);
+});

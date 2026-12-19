@@ -136,6 +136,11 @@ export function evaluateReceipt(
 ): ReceiptCheck {
   const now = options.now ?? new Date();
   const maxAge = Number(options.maxAgeMinutes ?? DEFAULT_MAX_AGE_MINUTES);
+  // Screenshot reads are noisier than a bank page: a field that is missing is
+  // sent to admin review, while a field that is present and wrong is rejected.
+  const screenshot = options.fromScreenshot === true;
+  const missing = (reason: string, receipt: ParsedReceipt): ReceiptCheck =>
+    screenshot ? unverifiable(reason, receipt) : fail(reason, receipt);
 
   // 1. The payment has to be complete.
   if (receipt.status) {
@@ -145,8 +150,13 @@ export function evaluateReceipt(
         receipt
       );
     }
-  } else if (receipt.provider === 'TELEBIRR') {
-    return fail('The receipt does not show the payment status.', receipt);
+  } else if (receipt.provider === 'TELEBIRR' || screenshot) {
+    return missing(
+      screenshot && receipt.provider !== 'TELEBIRR'
+        ? 'The receipt screenshot does not show the payment status, so an admin must check it'
+        : 'The receipt does not show the payment status.',
+      receipt
+    );
   }
 
   // 2. The receipt has to be the transaction the player submitted. Providers
@@ -170,11 +180,16 @@ export function evaluateReceipt(
   // receipt shows more, the check passes and the deposit is credited with the
   // amount on the receipt.
   if (receipt.amount === null || receipt.amount === undefined) {
-    return fail('The receipt does not show the amount.', receipt);
+    return missing(
+      screenshot
+        ? 'The receipt screenshot does not show the amount, so an admin must check it'
+        : 'The receipt does not show the amount.',
+      receipt
+    );
   }
   const receiptAmount = Number(receipt.amount);
   if (!Number.isFinite(receiptAmount) || receiptAmount <= 0) {
-    return fail('The receipt does not show the amount.', receipt);
+    return missing('The receipt does not show the amount.', receipt);
   }
   if (receiptAmount < amount - 0.005) {
     return fail(
@@ -183,14 +198,18 @@ export function evaluateReceipt(
     );
   }
 
-  // 4. Receiver account: required, and must be the account the player chose.
-  if (!clean(receipt.account)) {
-    return fail('The receipt does not show the receiving account.', receipt);
-  }
-  if (!expected.number) {
+  // 4. Receiver account: required for bank receipts. Model-specific app
+  // screenshots do not print the account number; for those the receiver name
+  // below is the proof.
+  const receiptAccount = clean(receipt.account);
+  if (!receiptAccount) {
+    if (!screenshot) {
+      return fail('The receipt does not show the receiving account.', receipt);
+    }
+    // CBE app receipts only show the receiver's name, never the account.
+  } else if (!expected.number) {
     return unverifiable('This payment account has no number set, so an admin must check it', receipt);
-  }
-  if (!numberMatches(expected.number, receipt.account)) {
+  } else if (!numberMatches(expected.number, receiptAccount)) {
     return fail(
       'This receipt is for a different account, not our account.',
       receipt
@@ -202,7 +221,12 @@ export function evaluateReceipt(
     return unverifiable('This payment account has no holder name set, so an admin must check it', receipt);
   }
   if (!clean(receipt.name)) {
-    return fail('The receipt does not show the receiver name.', receipt);
+    return missing(
+      screenshot
+        ? 'The receipt screenshot does not show the receiver name, so an admin must check it'
+        : 'The receipt does not show the receiver name.',
+      receipt
+    );
   }
   if (!nameMatches(expected.name, receipt.name)) {
     return fail(
@@ -223,8 +247,13 @@ export function evaluateReceipt(
 
   // 7. Date: not in the future, and not older than the super-admin window.
   if (!receipt.paidAt) {
-    if (isCbePdf(receipt)) {
-      return unverifiable('The CBE receipt date could not be read, so an admin must check it', receipt);
+    if (isCbePdf(receipt) || screenshot) {
+      return unverifiable(
+        screenshot
+          ? 'The receipt screenshot does not show a readable payment date, so an admin must check it'
+          : 'The CBE receipt date could not be read, so an admin must check it',
+        receipt
+      );
     }
     return fail('The receipt does not show a valid payment date.', receipt);
   }
@@ -256,7 +285,7 @@ async function checkScreenshot(
         amount,
         ocrReceipt,
         reference || ocrReceipt.reference || '',
-        options
+        { ...options, fromScreenshot: true }
       );
       return {
         ...check,
