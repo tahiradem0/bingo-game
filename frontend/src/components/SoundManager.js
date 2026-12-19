@@ -5,14 +5,19 @@ const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 let isMuted = localStorage.getItem('joybingo_muted') === 'true';
 
 const NUMBER_CLIP_COUNT = 75;
+const COLUMN_LETTERS = ['B', 'I', 'N', 'G', 'O'];
 const numberClipUrl = (num) => `/audio/am/${num}.mp3`;
+const letterClipUrl = (letter) => `/audio/am/letter-${letter.toLowerCase()}.mp3`;
+
+// Bingo column letter for a number: B 1-15, I 16-30, N 31-45, G 46-60, O 61-75.
+export const columnLetterFor = (number) => COLUMN_LETTERS[Math.floor((number - 1) / 15)] || '';
 
 const clipBuffers = new Map();
 const clipRequests = new Map();
 const fallbackAudios = new Map();
+const activeSources = new Set();
 let clipsPreloaded = false;
-let currentSource = null;
-let currentFallback = null;
+let fallbackToken = 0;
 
 // One note, scheduled at an exact time on the audio clock.
 const tone = (type, freq, startOffset, duration, vol = 0.12, endFreq) => {
@@ -53,35 +58,35 @@ const playWinFanfare = () => {
 };
 
 const stopCurrentCall = () => {
-  if (currentSource) {
+  fallbackToken++;
+  activeSources.forEach((source) => {
     try {
-      currentSource.stop();
+      source.stop();
     } catch {
       // Already stopped.
     }
     try {
-      currentSource.disconnect();
+      source.disconnect();
     } catch {
       // Non-fatal.
     }
-    currentSource = null;
-  }
-  if (currentFallback) {
+  });
+  activeSources.clear();
+  fallbackAudios.forEach((audio) => {
     try {
-      currentFallback.pause();
-      currentFallback.currentTime = 0;
+      audio.pause();
+      audio.currentTime = 0;
     } catch {
       // Non-fatal.
     }
-    currentFallback = null;
-  }
+  });
 };
 
-const loadClip = (number) => {
-  if (clipBuffers.has(number)) return Promise.resolve(clipBuffers.get(number));
-  if (clipRequests.has(number)) return clipRequests.get(number);
+const loadClip = (url) => {
+  if (clipBuffers.has(url)) return Promise.resolve(clipBuffers.get(url));
+  if (clipRequests.has(url)) return clipRequests.get(url);
 
-  const request = fetch(numberClipUrl(number))
+  const request = fetch(url)
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.arrayBuffer();
@@ -93,33 +98,37 @@ const loadClip = (number) => {
         })
     )
     .then((buffer) => {
-      clipBuffers.set(number, buffer);
-      clipRequests.delete(number);
+      clipBuffers.set(url, buffer);
+      clipRequests.delete(url);
       return buffer;
     })
     .catch((error) => {
-      clipRequests.delete(number);
+      clipRequests.delete(url);
       throw error;
     });
 
-  clipRequests.set(number, request);
+  clipRequests.set(url, request);
   return request;
 };
 
-// Fetch and decode all 75 clips in the background while the player waits for
-// the round to start. Safe to call repeatedly.
+// Fetch and decode all 75 number clips and the 5 letter clips in the background
+// while the player waits for the round to start. Safe to call repeatedly.
 export const preloadNumberClips = () => {
   if (clipsPreloaded) return;
   clipsPreloaded = true;
 
-  let next = 1;
+  const urls = [];
+  for (let number = 1; number <= NUMBER_CLIP_COUNT; number++) urls.push(numberClipUrl(number));
+  COLUMN_LETTERS.forEach((letter) => urls.push(letterClipUrl(letter)));
+
+  let next = 0;
   const loadBatch = () => {
     const batch = [];
-    for (let i = 0; i < 6 && next <= NUMBER_CLIP_COUNT; i++) {
-      batch.push(loadClip(next++).catch(() => {}));
+    for (let i = 0; i < 6 && next < urls.length; i++) {
+      batch.push(loadClip(urls[next++]).catch(() => {}));
     }
     Promise.all(batch).then(() => {
-      if (next <= NUMBER_CLIP_COUNT) setTimeout(loadBatch, 30);
+      if (next < urls.length) setTimeout(loadBatch, 30);
     });
   };
   loadBatch();
@@ -141,8 +150,9 @@ if (typeof document !== 'undefined') {
   document.addEventListener('click', onFirstGesture, { once: true });
 }
 
-// Play the Amharic pronunciation of a drawn number. A new call interrupts the
-// previous one so the last ball is always the one the player hears.
+// Play the call for a drawn number: the column letter first, then the Amharic
+// pronunciation of the number (for example "B" then "ten"). A new call
+// interrupts the previous one so the last ball is always the one the player hears.
 export const playNumberCall = (number) => {
   if (isMuted || !Number.isInteger(number) || number < 1 || number > NUMBER_CLIP_COUNT) return;
   if (audioCtx.state === 'suspended') {
@@ -151,35 +161,49 @@ export const playNumberCall = (number) => {
 
   stopCurrentCall();
 
-  const buffer = clipBuffers.get(number);
-  if (buffer) {
-    const source = audioCtx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(audioCtx.destination);
-    source.onended = () => {
-      if (currentSource === source) currentSource = null;
-    };
-    currentSource = source;
-    source.start();
+  const letter = columnLetterFor(number);
+  const urls = [letterClipUrl(letter), numberClipUrl(number)];
+  const buffers = urls.map((url) => clipBuffers.get(url));
+
+  // Normal path: both clips are loaded. Schedule them back to back on the audio clock.
+  if (buffers.every(Boolean)) {
+    let when = audioCtx.currentTime;
+    urls.forEach((url, index) => {
+      const buffer = buffers[index];
+      const source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioCtx.destination);
+      source.onended = () => activeSources.delete(source);
+      activeSources.add(source);
+      source.start(when);
+      when += buffer.duration;
+    });
     return;
   }
 
-  // Still loading: use an HTMLAudio element right away and warm the buffer.
-  loadClip(number).catch(() => {});
-  let audio = fallbackAudios.get(number);
-  if (!audio) {
-    audio = new Audio(numberClipUrl(number));
-    audio.preload = 'auto';
-    fallbackAudios.set(number, audio);
-  }
-  try {
-    audio.currentTime = 0;
-    currentFallback = audio;
-    const playing = audio.play();
-    if (playing && typeof playing.catch === 'function') playing.catch(() => {});
-  } catch {
-    // Ignore autoplay rejections.
-  }
+  // Still loading: fetch the clips and fall back to HTMLAudio elements in order.
+  urls.forEach((url) => loadClip(url).catch(() => {}));
+  const token = fallbackToken;
+  let index = 0;
+  const playNext = () => {
+    if (token !== fallbackToken || isMuted || index >= urls.length) return;
+    const url = urls[index++];
+    let audio = fallbackAudios.get(url);
+    if (!audio) {
+      audio = new Audio(url);
+      audio.preload = 'auto';
+      fallbackAudios.set(url, audio);
+    }
+    audio.onended = playNext;
+    try {
+      audio.currentTime = 0;
+      const playing = audio.play();
+      if (playing && typeof playing.catch === 'function') playing.catch(() => {});
+    } catch {
+      // Ignore autoplay rejections.
+    }
+  };
+  playNext();
 };
 
 export const playSound = (type) => {

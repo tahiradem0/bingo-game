@@ -1,7 +1,8 @@
-// Generates the Amharic number clips (1-75) played by the caller in the game
-// room using Microsoft's neural Ameha voice (am-ET-AmehaNeural). Run manually
-// when the clips need to change:
+// Generates the Amharic number clips (1-75) and the bingo letter clips (B, I,
+// N, G, O) played by the caller in the game room using Microsoft's neural Ameha
+// voice (am-ET-AmehaNeural). Run manually when the clips need to change:
 //   node scripts/generate-amharic-numbers.mjs
+//   node scripts/generate-amharic-numbers.mjs --letters-only
 // The generated MP3 files are committed under frontend/public/audio/am so the
 // deployed Mini App never depends on a TTS service at runtime.
 
@@ -11,6 +12,15 @@ import path from 'node:path';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const VOICE = 'am-ET-AmehaNeural';
+
+// Amharic letter names: B = ቢ (bee), I = አይ (eye), N = ኤን (en), G = ጂ (jee), O = ኦ (oh).
+const LETTERS = [
+  ['b', 'ቢ'],
+  ['i', 'አይ'],
+  ['n', 'ኤን'],
+  ['g', 'ጂ'],
+  ['o', 'ኦ']
+];
 
 const ONES = ['', 'አንድ', 'ሁለት', 'ሶስት', 'አራት', 'አምስት', 'ስድስት', 'ሰባት', 'ስምንት', 'ዘጠኝ'];
 const TENS = ['', 'አስር', 'ሃያ', 'ሰላሳ', 'አርባ', 'ሃምሳ', 'ስድሳ', 'ሰባ'];
@@ -54,15 +64,29 @@ async function main() {
   const tts = new MsEdgeTTS({ connectionTimeoutMs: 20000, synthesisTimeoutMs: 45000 });
   await tts.setMetadata(VOICE, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 
+  const lettersOnly = process.argv.includes('--letters-only');
+
   try {
-    for (let number = 1; number <= 75; number++) {
-      const word = amharicNumber(number);
+    if (!lettersOnly) {
+      for (let number = 1; number <= 75; number++) {
+        const word = amharicNumber(number);
+        const bytes = await synthesize(tts, word);
+        if (bytes.length < 1000) {
+          throw new Error(`TTS clip for ${number} (${word}) looks too small (${bytes.length} bytes)`);
+        }
+        await writeFile(path.join(outDir, `${number}.mp3`), bytes);
+        console.log(`${String(number).padStart(2, ' ')}  ${word}  ${bytes.length} bytes`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+
+    for (const [letter, word] of LETTERS) {
       const bytes = await synthesize(tts, word);
       if (bytes.length < 1000) {
-        throw new Error(`TTS clip for ${number} (${word}) looks too small (${bytes.length} bytes)`);
+        throw new Error(`TTS clip for letter ${letter} (${word}) looks too small (${bytes.length} bytes)`);
       }
-      await writeFile(path.join(outDir, `${number}.mp3`), bytes);
-      console.log(`${String(number).padStart(2, ' ')}  ${word}  ${bytes.length} bytes`);
+      await writeFile(path.join(outDir, `letter-${letter}.mp3`), bytes);
+      console.log(`letter-${letter}  ${word}  ${bytes.length} bytes`);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   } finally {

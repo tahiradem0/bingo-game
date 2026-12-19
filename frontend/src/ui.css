@@ -1204,6 +1204,19 @@ body.txn-mode .pay-link.warn {
   color: #e8c56a;
 }
 
+.verify-back-link {
+  display: inline-flex;
+  align-items: center;
+  margin: -8px 0 12px;
+  padding-left: 0;
+  background: none;
+  border: none;
+  color: #a3a3a3;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 @media (max-width: 380px) {
   body.txn-mode .pay-quick {
     grid-template-columns: repeat(3, minmax(0, 1fr));

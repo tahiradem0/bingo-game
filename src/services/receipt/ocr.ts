@@ -68,6 +68,17 @@ function pickAmount(text: string, lines: string[]): number | null {
       if (value !== null) return value;
     }
   }
+  // Telebirr app receipt: a big "-11.00 (ETB)" line near the top, with the
+  // service fee printed as a separate row lower down. Do not read the fee as
+  // the payment amount.
+  for (const line of lines) {
+    if (/service\s*fee|\bfee\b|charge|vat|total amount debited/i.test(line)) continue;
+    if (!/ETB/i.test(line) && !/^\s*[\u2212+-]\s*\d/.test(line)) continue;
+    if (/^\s*[-\u2212+]?\s*(\d[\d,]*\.\d{2})\s*(?:\(?ETB\)?)?\s*$/i.test(line)) {
+      const value = Number(line.replace(/[^\d.,]/g, '').replace(/,/g, ''));
+      if (Number.isFinite(value) && value > 0) return value;
+    }
+  }
   return money(text);
 }
 
@@ -84,7 +95,17 @@ function cleanPersonName(raw: unknown): string | null {
 }
 
 function pickName(lines: string[]): string | null {
-  for (const label of [/credited party name/i, /receiver(?:'s)? name/i, /^receiver\b/i, /beneficiary/i]) {
+  for (const label of [
+    /credited party name/i,
+    /receiver(?:'s)? name/i,
+    /^receiver\b/i,
+    /beneficiary/i,
+    // Telebirr app receipt prints only the receiver's first name here.
+    /transaction\s*to/i,
+    /transferred\s*to/i,
+    /paid\s*to/i,
+    /sent\s*to/i
+  ]) {
     const value = valueAfter(lines, label).replace(/\b[A-Z]{2,}-\d+\b/gi, '').trim();
     const cleaned = value.match(/^[A-Za-z][A-Za-z .'-]{2,60}$/)?.[0]?.trim();
     if (cleaned) return cleaned;
@@ -124,11 +145,14 @@ function pickCbeAppReference(text: string): string | null {
 
 function pickAccount(lines: string[], text: string): string | null {
   for (const line of lines) {
-    if (!/account| credited/i.test(line)) continue;
+    if (!/account|\bcredited\b/i.test(line)) continue;
     const match = line.match(/([0-9]{1,4}\*{2,}[0-9]{3,6}|[0-9]{9,})/);
     if (match?.[1]) return match[1];
   }
-  return text.match(/([0-9]{1,4}\*{2,}[0-9]{3,6}|[0-9]{9,})/)?.[1] ?? null;
+  // A masked account is always safe to read. A long plain number is only an
+  // account when its line says so; otherwise a phone or transaction number
+  // could be mistaken for the receiver account and fail a good receipt.
+  return text.match(/([0-9]{1,4}\*{2,}[0-9]{3,6})/)?.[1] ?? null;
 }
 
 function pickPhone(lines: string[]): string | null {
@@ -141,7 +165,10 @@ function pickPhone(lines: string[]): string | null {
 }
 
 function pickDate(text: string, lines: string[]): { paidAt: Date | null; rawDate: string | null } {
-  const labelled = valueAfter(lines, /date(?:\s*(?:&|and)\s*time)?|payment date|transaction date/i);
+  const labelled = valueAfter(
+    lines,
+    /date(?:\s*(?:&|and)\s*time)?|payment date|transaction date|transaction\s*time/i
+  );
   const candidates = [labelled, text];
   for (const candidate of candidates) {
     const raw = String(candidate || '').replace(/\s+/g, ' ').trim();

@@ -12,6 +12,12 @@
 // (the target is then sent as ?url=...). Pages on a non-standard port (for
 // example the CBE PDF host on :100) skip the relay because most relay hosts
 // only allow ports 80 and 443.
+//
+// A forward proxy URL is also accepted for the Telebirr page, for example
+// "http://user:pass@brd.superproxy.io:44445" or "host:port:user:pass". The
+// request then goes to the receipt page through that proxy.
+
+import { ProxyAgent } from 'undici';
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.RECEIPT_HTTP_TIMEOUT_MS || 25_000);
 const DEFAULT_RETRIES = Math.max(0, Number(process.env.RECEIPT_HTTP_RETRIES ?? 2));
@@ -66,7 +72,55 @@ export function relayUrlFor(target: string, proxyTemplate?: string): string | nu
   return relayUrlFromTemplate(template, target);
 }
 
-export function receiptCandidateUrls(url: string, proxyUrl?: string): string[] {
+// Recognize a forward proxy ("http://user:pass@host:port", "http://host:port" or
+// "host:port:user:pass"). Relay templates and plain relay URLs return null.
+export function normalizeForwardProxy(template: string): string | null {
+  const clean = String(template || '').trim();
+  if (!clean || clean.includes('{url}')) return null;
+
+  // host:port:user:pass
+  const colon = clean.match(/^([^\s/:]+):(\d{1,5}):([^\s:]+):(.+)$/);
+  if (colon) {
+    const host = colon[1] || '';
+    const port = colon[2] || '';
+    const user = colon[3] || '';
+    const pass = colon[4] || '';
+    return `http://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}`;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.search) return null; // relay style: ?url=... or ?key=...
+  if (parsed.username || parsed.password) return clean;
+  // A login-less proxy with an explicit port and no path: http://1.2.3.4:8080
+  if (parsed.port && (parsed.pathname === '/' || parsed.pathname === '')) return clean;
+  return null;
+}
+
+const proxyAgents = new Map<string, ProxyAgent>();
+
+function proxyAgentFor(proxyUrl: string): ProxyAgent {
+  let agent = proxyAgents.get(proxyUrl);
+  if (!agent) {
+    // Bright Data and some other proxies re-sign HTTPS traffic with their own
+    // root certificate, so the certificate check cannot use the default CA.
+    agent = new ProxyAgent({ uri: proxyUrl, requestTls: { rejectUnauthorized: false } });
+    proxyAgents.set(proxyUrl, agent);
+  }
+  return agent;
+}
+
+export interface ReceiptCandidate {
+  url: string;
+  proxy?: string;
+}
+
+export function receiptCandidateList(url: string, proxyUrl?: string): ReceiptCandidate[] {
   let isTelebirrHost = false;
   try {
     isTelebirrHost = new URL(url).hostname === 'transactioninfo.ethiotelecom.et';
@@ -78,13 +132,31 @@ export function receiptCandidateUrls(url: string, proxyUrl?: string): string[] {
     isTelebirrHost ? String(process.env.TELEBIRR_PROXY_URL || '').trim() : '',
     String(process.env.RECEIPT_RELAY_URL || '').trim()
   ].filter(Boolean);
-  const list: string[] = [];
+
+  const list: ReceiptCandidate[] = [];
+  const seen = new Set<string>();
+  const add = (candidate: ReceiptCandidate): void => {
+    const key = `${candidate.proxy || ''}|${candidate.url}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(candidate);
+  };
+
   for (const template of templates) {
+    const proxy = normalizeForwardProxy(template);
+    if (proxy) {
+      add({ url, proxy });
+      continue;
+    }
     const relay = relayUrlFromTemplate(template, url);
-    if (relay && !list.includes(relay)) list.push(relay);
+    if (relay) add({ url: relay });
   }
-  if (!list.includes(url)) list.push(url);
+  add({ url });
   return list;
+}
+
+export function receiptCandidateUrls(url: string, proxyUrl?: string): string[] {
+  return receiptCandidateList(url, proxyUrl).map((candidate) => candidate.url);
 }
 
 // A relay error (403 from the relay, 502 from the bank through the relay, ...)
@@ -93,7 +165,7 @@ async function requestRaw(
   url: string,
   options: { headers?: Record<string, string>; timeoutMs?: number; retries?: number; proxyUrl?: string } = {}
 ): Promise<Response> {
-  const candidates = receiptCandidateUrls(url, options.proxyUrl);
+  const candidates = receiptCandidateList(url, options.proxyUrl);
   const attempts = Math.max(1, Number(options.retries ?? DEFAULT_RETRIES) + 1);
   let lastError: unknown = null;
 
@@ -105,7 +177,7 @@ async function requestRaw(
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       let response: Response;
       try {
-        response = await fetch(candidate, {
+        const init: any = {
           method: 'GET',
           redirect: 'follow',
           signal: AbortSignal.timeout(timeoutFor(options.timeoutMs)),
@@ -115,7 +187,9 @@ async function requestRaw(
             'Accept-Language': 'en-US,en;q=0.9',
             ...(options.headers || {})
           }
-        });
+        };
+        if (candidate.proxy) init.dispatcher = proxyAgentFor(candidate.proxy);
+        response = await fetch(candidate.url, init);
       } catch (error) {
         lastError = error;
         if (attempt < attempts) {
@@ -150,21 +224,26 @@ export async function probeTelebirrProxy(
   proxyUrl: string,
   target = 'https://transactioninfo.ethiotelecom.et/receipt/0000000000'
 ): Promise<{ ok: boolean; status: number | null; message: string }> {
-  const relay = relayUrlFromTemplate(proxyUrl, target);
-  if (!relay) {
+  const clean = String(proxyUrl || '').trim();
+  const forwardProxy = normalizeForwardProxy(clean);
+  const relay = forwardProxy ? null : relayUrlFromTemplate(clean, target);
+  const requestUrl = forwardProxy ? target : relay;
+  if (!requestUrl) {
     return { ok: false, status: null, message: 'The Telebirr proxy URL is not valid.' };
   }
 
   try {
-    const response = await fetch(relay, {
+    const init: any = {
       method: 'GET',
       redirect: 'follow',
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(25_000),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         Accept: '*/*'
       }
-    });
+    };
+    if (forwardProxy) init.dispatcher = proxyAgentFor(forwardProxy);
+    const response = await fetch(requestUrl, init);
     const text = await response.text().catch(() => '');
     if (response.status === 404) {
       return {
@@ -194,7 +273,7 @@ export async function probeTelebirrProxy(
       ok: false,
       status: null,
       message: timedOut
-        ? 'Proxy test timed out after 15 seconds. Check the proxy URL.'
+        ? 'Proxy test timed out after 25 seconds. Check the proxy URL.'
         : 'The proxy could not be reached. Check the proxy URL.'
     };
   }

@@ -82,6 +82,16 @@ export function nameMatches(expected: unknown, actual: unknown): boolean {
   return wanted.every((token) => found.has(token));
 }
 
+// Some app receipts print only the first name of the receiver (Telebirr shows
+// "Transaction To: Tahir" for "Tahir Adem"). For a screenshot, a single-word
+// name that is the first word of the configured holder name is accepted.
+function screenshotShortNameMatches(expected: unknown, actual: unknown): boolean {
+  const wanted = nameTokens(expected);
+  const found = nameTokens(actual);
+  if (wanted.length < 2 || found.length !== 1) return false;
+  return found[0] === wanted[0];
+}
+
 function completedStatus(status: unknown): boolean {
   return /^(completed|complete|success|successful|paid|approved)$/i.test(String(status ?? '').trim());
 }
@@ -229,7 +239,7 @@ export function evaluateReceipt(
       receipt
     );
   }
-  if (!nameMatches(expected.name, receipt.name)) {
+  if (!nameMatches(expected.name, receipt.name) && !(screenshot && screenshotShortNameMatches(expected.name, receipt.name))) {
     return fail(
       'This receipt shows a different account holder name.',
       receipt
@@ -460,7 +470,12 @@ export async function checkReceipt(
   if (ref) {
     try {
       if (expected.method === 'TELEBIRR') {
-        result = await parseTelebirr(ref, { proxyUrl: options.proxyUrl || undefined });
+        result = await parseTelebirr(ref, {
+          proxyUrl: options.proxyUrl || undefined,
+          expectedName: expected.name || undefined,
+          expectedAmount: amount,
+          expectedAccount: expected.number || undefined
+        });
       } else if (expected.method === 'CBE') {
         result = await parseCbe(ref);
       } else if (expected.method === 'BOA') {

@@ -118,7 +118,6 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
 
     container.innerHTML = `
       <div class="txn-page">
-        <h1 class="txn-title">Deposit</h1>
         <p class="txn-sub">Pay by Telebirr or bank transfer, then confirm your payment.</p>
 
         <div class="txn-card">
@@ -229,10 +228,7 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
 
   container.innerHTML = `
     <div class="txn-page">
-      <div class="pay-head">
-        <button id="btn-pay-back" class="pay-back" type="button" aria-label="Back">←</button>
-        <h1 class="txn-title">Payment details</h1>
-      </div>
+      <h1 class="txn-title">Payment details</h1>
       <p class="txn-sub">Send the exact amount, then confirm.</p>
 
       <div class="txn-card">
@@ -286,7 +282,6 @@ const renderManualDeposit = (container, ctx, step = 'amount', draft = null) => {
   `;
 
   const backToAmount = () => renderManualDeposit(container, ctx, 'amount');
-  document.getElementById('btn-pay-back')?.addEventListener('click', backToAmount);
   document.getElementById('btn-cancel-deposit')?.addEventListener('click', backToAmount);
   document.getElementById('btn-dispute')?.addEventListener('click', () => {
     showToast('Tell support your transaction number.', 'info');
@@ -340,11 +335,9 @@ const renderVerifyStep = (container, ctx, draft) => {
 
   container.innerHTML = `
     <div class="txn-page">
-      <div class="pay-head">
-        <button id="btn-verify-back" class="pay-back" type="button" aria-label="Back">←</button>
-        <h1 class="txn-title">Verify payment</h1>
-      </div>
+      <h1 class="txn-title">Verify payment</h1>
       <p class="txn-sub">Paste the payment message or upload a receipt screenshot. CBE app screenshots are confirmed with the bank from the QR code on the receipt.</p>
+      <button id="btn-verify-back" class="pay-link verify-back-link" type="button">← Back to payment details</button>
 
       <div class="txn-card">
         <div class="verify-summary">
@@ -550,7 +543,6 @@ export const renderDeposit = async (container) => {
 
   container.innerHTML = `
     <div class="txn-page">
-      <h1 class="txn-title">Deposit</h1>
       <p class="txn-sub">Add funds with Telebirr or Chapa.</p>
 
       <div class="txn-card">
@@ -677,7 +669,6 @@ export const renderWithdraw = async (container) => {
 
   container.innerHTML = `
     <div class="txn-page">
-      <h1 class="txn-title">Withdraw</h1>
       <p class="txn-sub">Cash out to Telebirr.</p>
 
       <div class="txn-card">

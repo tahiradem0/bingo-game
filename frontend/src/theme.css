@@ -1048,6 +1048,50 @@ label {
   border-radius: 11px;
 }
 
+.room-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.room-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  background: linear-gradient(180deg, #ffffff 0%, #f3e9ff 100%);
+  color: #5c168f;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(60, 20, 100, 0.18), inset 0 1px 0 #ffffff;
+}
+
+.room-toggle-state {
+  min-width: 30px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  background: rgba(255, 59, 48, 0.14);
+  color: #c0392b;
+}
+
+.room-toggle.on .room-toggle-state {
+  background: rgba(31, 138, 91, 0.16);
+  color: #1f8a5b;
+}
+
+.room-toggle:active {
+  transform: translateY(1px);
+}
+
 .winners-ticker {
   background: rgba(250, 246, 255, 0.94);
   border: 1px solid rgba(123, 44, 191, 0.12);

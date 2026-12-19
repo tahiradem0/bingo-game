@@ -266,10 +266,10 @@
             <input type="text" id="input-admin-telegram-ids" placeholder="123456789, 987654321" autocomplete="off" />
           </label>
           <label style="display: block; margin-top: 12px; color: #ffffff;">Telebirr receipt proxy URL (optional)
-            <input type="text" id="input-telebirr-proxy" placeholder="https://relay.example.com/?url={url}" autocomplete="off" />
+            <input type="text" id="input-telebirr-proxy" placeholder="http://user:pass@brd.superproxy.io:44445" autocomplete="off" />
           </label>
           <p class="sa-hint" style="margin-top: 4px;">
-            A relay URL can use {url} for the encoded receipt link, for example https://relay.example.com/?url={url}. Plain https://relay.example.com also works (?url= is added). Leave empty to use RECEIPT_RELAY_URL.
+            Paste a full proxy URL such as http://user:pass@brd.superproxy.io:44445 (a Bright Data proxy with country Ethiopia). host:port:user:pass also works. A relay URL can use {url} for the encoded receipt link, for example https://relay.example.com/?url={url}. Leave empty to use TELEBIRR_PROXY_URL or RECEIPT_RELAY_URL.
           </p>
           <div id="telegram-error" class="sa-form-error" role="alert" style="display: none;"></div>
           <button id="btn-save-telegram" class="btn" style="margin-top: 10px;">Save Telegram settings</button>

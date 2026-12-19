@@ -6,7 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { parseTelebirrHtml } = require('../dist/services/receipt/telebirr');
+const { parseTelebirrHtml, parseQbirrTryHtml } = require('../dist/services/receipt/telebirr');
 const { parseBoaBody } = require('../dist/services/receipt/boa');
 const { parseCbeJsonBody, parseCbePdfText } = require('../dist/services/receipt/cbe');
 const { evaluateReceipt, evaluateScreenshot, numberMatches, nameMatches } = require('../dist/services/receipt/verify');
@@ -14,7 +14,7 @@ const { receiptQrReference } = require('../dist/services/receipt/qrcode');
 const { extractReference } = require('../dist/services/receipt/reference');
 const { parseOcrText } = require('../dist/services/receipt/ocr');
 const { parseDatedText } = require('../dist/services/receipt/date');
-const { relayUrlFor, receiptCandidateUrls } = require('../dist/services/receipt/http');
+const { relayUrlFor, receiptCandidateUrls, receiptCandidateList, normalizeForwardProxy } = require('../dist/services/receipt/http');
 
 const TELEBIRR_ACCOUNT = {
   id: 'telebirr-test',
@@ -404,6 +404,21 @@ test('configured Telebirr proxy is used first and the direct link stays as fallb
   assert.equal(candidates[candidates.length - 1], target);
 });
 
+test('a Bright Data forward proxy is sent to the receipt page through that proxy', () => {
+  const target = 'https://transactioninfo.ethiotelecom.et/receipt/DLJ5RY4J8D';
+  const proxy = 'http://brd-customer-c123-zone-resi-country-et:secret@brd.superproxy.io:44445';
+  assert.equal(normalizeForwardProxy(proxy), proxy);
+  assert.equal(normalizeForwardProxy('https://relay.example.com/?url={url}'), null);
+  assert.equal(normalizeForwardProxy('https://relay.example.com'), null);
+  assert.equal(
+    normalizeForwardProxy('brd.superproxy.io:44445:brd-customer-c123-zone-resi-country-et:secret'),
+    proxy
+  );
+  const candidates = receiptCandidateList(target, proxy);
+  assert.deepEqual(candidates[0], { url: target, proxy });
+  assert.deepEqual(candidates[candidates.length - 1], { url: target });
+});
+
 test('a proxy template without a placeholder gets ?url= appended', () => {
   const target = 'https://transactioninfo.ethiotelecom.et/receipt/DLD9IIV6W9';
   assert.equal(
@@ -731,6 +746,95 @@ test('a screenshot QR code the bank cannot check stays pending for admin review'
   assert.equal(check.outcome, 'UNVERIFIABLE');
   assert.equal(check.source, 'screenshot');
   assert.match(check.reason, /admin/i);
+});
+
+const TELEBIRR_APP_OCR_TEXT = `
+  Download Share
+  Successful
+  -11.00 (ETB)
+  Transaction Time: 2026/12/19 12:06:13
+  Transaction Type: Transfer Money
+  Transaction To: Tahir
+  Transaction Number: DLJ8RX774K
+  Service Fee: -1.00 ETB
+  QR Code
+`;
+
+test('OCR reads the Telebirr app receipt layout (first name, signed amount, Transaction Time)', () => {
+  const receipt = parseOcrText(TELEBIRR_APP_OCR_TEXT, 'TELEBIRR', '');
+  assert.ok(receipt, 'expected the Telebirr app receipt to be parsed');
+  assert.equal(receipt.amount, 11);
+  assert.equal(receipt.status, 'Completed');
+  assert.equal(receipt.name, 'Tahir');
+  assert.equal(receipt.account, null, 'the app does not print the receiver account');
+  assert.equal(receipt.reference, 'DLJ8RX774K');
+  assert.equal(receipt.paidAt && receipt.paidAt.toISOString(), '2026-12-19T09:06:13.000Z');
+
+  // Telebirr prints only the first name. For a screenshot that is a clear
+  // match for "Tahir Adem" when the rest matches.
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 10, receipt, 'DLJ8RX774K', {
+    fromScreenshot: true,
+    maxAgeMinutes: 1440,
+    now: new Date('2026-12-19T09:30:00Z')
+  });
+  assert.equal(check.outcome, 'VERIFIED');
+
+  // A different first name is still a mismatch.
+  const other = evaluateReceipt(TELEBIRR_ACCOUNT, 10, { ...receipt, name: 'Someone' }, 'DLJ8RX774K', {
+    fromScreenshot: true,
+    maxAgeMinutes: 1440,
+    now: new Date('2026-12-19T09:30:00Z')
+  });
+  assert.equal(other.outcome, 'FAILED');
+  assert.match(other.reason, /holder name/i);
+});
+
+test('qbirr try reply verifies extra middle names with the normal name rule', () => {
+  const html = `
+    <div>✓ Verified — the bank confirms this receipt</div>
+    <div>Payer on the receipt: <b>Hamza Adem Mehammed</b></div>
+    <div>Amount on the receipt: <b>ETB 10</b></div>
+  `;
+  const ok = parseQbirrTryHtml(html, 'DLJ5RY4J8D', { expectedName: 'Tahir Adem', expectedAmount: 10 });
+  assert.equal(ok.kind, 'parsed');
+  assert.equal(ok.receipt.amount, 10);
+  assert.equal(ok.receipt.name, 'Tahir Adem');
+  assert.equal(ok.receipt.payerName, 'Hamza Adem Mehammed');
+  assert.equal(ok.receipt.status, 'Completed');
+
+  const mismatch = `
+    <div>✗ Not verified</div>
+    <div>Payer on the receipt: <b>Hamza Adem Mehammed</b></div>
+    <div>Amount on the receipt: <b>ETB 10</b></div>
+    <div>Receiver mismatch: receipt has &quot;Tahir Adem Muhammed&quot;, expected &quot;Tahir Adem&quot;</div>
+    <div>RECEIVER_MISMATCH</div>
+  `;
+  const parsed = parseQbirrTryHtml(mismatch, 'DLJ5RY4J8D', {
+    expectedName: 'Tahir Adem',
+    expectedAmount: 10,
+    expectedAccount: TELEBIRR_ACCOUNT.number
+  });
+  assert.equal(parsed.kind, 'parsed');
+  assert.equal(parsed.receipt.name, 'Tahir Adem Muhammed');
+  const check = evaluateReceipt(TELEBIRR_ACCOUNT, 10, parsed.receipt, 'DLJ5RY4J8D', {
+    maxAgeMinutes: 1440
+  });
+  assert.equal(check.outcome, 'VERIFIED');
+
+  const notFound = parseQbirrTryHtml('<div>✗ Not verified</div><div>Receipt not found</div>', 'DLJ5RY4J8D', {});
+  assert.equal(notFound.kind, 'invalid');
+});
+
+test('a bank receipt with a short name still fails the strict name check', () => {
+  const check = evaluateReceipt(
+    TELEBIRR_ACCOUNT,
+    10,
+    telebirrReceipt({ amount: 11, name: 'Tahir', account: '2519****7960', paidAt: new Date('2026-12-19T09:06:13Z'), reference: 'DLJ8RX774K' }),
+    'DLJ8RX774K',
+    { maxAgeMinutes: 1440, now: new Date('2026-12-19T09:30:00Z') }
+  );
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /holder name/i);
 });
 
 test('an OCR-only screenshot that clearly does not match is still rejected', async () => {

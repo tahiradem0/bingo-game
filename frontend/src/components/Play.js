@@ -38,6 +38,7 @@ let renderToken = 0;
 let isFirstLoad = true;
 let cachedStreak = null;
 let walletDelta = 0;
+let autoPlayEnabled = localStorage.getItem('relax_autoplay') !== 'false';
 
 let localTimerInterval = null;
 let currentTargetTime = 0;
@@ -301,15 +302,17 @@ export const renderPlay = async (container) => {
         <div class="room-bar">
           <button id="btn-back-lobby" class="room-back" type="button" aria-label="Back to rooms">‹</button>
           <div class="room-title">${escapeHtml(currentRoom?.name || 'Game room')}</div>
-          <span class="room-price">${currentRoom ? `${Number(currentRoom.price)} Br` : ''}</span>
-        </div>
-        ${renderStatsBar(game, totalBalanceOf(game))}
-        <div class="glass wallet-card">
-          <h2>${game.message}</h2>
-          <button id="btn-refresh-game" class="btn" style="margin-top: 20px;">Check for a new round</button>
-        </div>
-      `;
+                <span class="room-price">${currentRoom ? `${Number(currentRoom.price)} Br` : ''}</span>
+      ${renderRoomControls()}
+    </div>
+    ${renderStatsBar(game, totalBalanceOf(game))}
+    <div class="glass wallet-card">
+      <h2>${game.message}</h2>
+      <button id="btn-refresh-game" class="btn" style="margin-top: 20px;">Check for a new round</button>
+    </div>
+  `;
       bindStaticEvents(container);
+      attachSoundToggleEvent();
       return;
     }
 
@@ -354,6 +357,16 @@ export const renderPlay = async (container) => {
   }
 };
 
+const renderRoomControls = () => `
+  <div class="room-controls">
+    <button id="btn-autoplay-toggle" class="room-toggle ${autoPlayEnabled ? 'on' : 'off'}" type="button" role="switch" aria-checked="${autoPlayEnabled}" aria-label="Auto play ${autoPlayEnabled ? 'on' : 'off'}">
+      <span class="room-toggle-label">Auto</span>
+      <span class="room-toggle-state">${autoPlayEnabled ? 'ON' : 'OFF'}</span>
+    </button>
+    ${renderSoundToggle()}
+  </div>
+`;
+
 const updatePlayUI = (container, game) => {
   // Never re-derive the clock offset from `game.serverTime` here: that value
   // was captured when the game was fetched, so using it on a later local
@@ -369,7 +382,7 @@ const updatePlayUI = (container, game) => {
       <button id="btn-back-lobby" class="room-back" type="button" aria-label="Back to rooms">‹</button>
       <div class="room-title">${escapeHtml(currentRoom?.name || 'Game room')}</div>
       <span class="room-price">${currentRoom ? `${Number(currentRoom.price)} Br` : ''}</span>
-      ${game.status === 'WAITING' ? renderSoundToggle() : ''}
+      ${renderRoomControls()}
     </div>
   `;
   ui += renderStatsBar(game, totalBalance);
@@ -492,12 +505,14 @@ const updatePlayUI = (container, game) => {
       // Always draw the marks for numbers that are already called, so a
       // re-render keeps the card in sync with the caller board.
       const manualBingo = game.bingoMode === 'MANUAL';
+      // In AUTO mode the BINGO button only appears when the player turns auto play off.
+      const showClaimButton = manualBingo || !autoPlayEnabled;
       ui += myCards
         .map((card) => {
           const disqualified = Boolean(card.isDisqualified);
           const submitted = submittedBingoClaims.has(card.id) || Boolean(card.isWinner);
           const claiming = pendingBingoClaims.has(card.id);
-          const claimControl = manualBingo
+          const claimControl = showClaimButton
             ? `<button class="btn btn-claim-bingo" data-card-id="${escapeHtml(card.id)}" ${
                 disqualified || submitted || claiming ? 'disabled' : ''
               } style="margin-top: 8px; width: 100%;">
@@ -522,6 +537,10 @@ const updatePlayUI = (container, game) => {
       if (manualBingo) {
         ui += `<p class="txn-note" style="text-align:center; margin: 8px 0;">
           Press BINGO on a completed card. A false claim disqualifies only that card.
+        </p>`;
+      } else if (!autoPlayEnabled) {
+        ui += `<p class="txn-note" style="text-align:center; margin: 8px 0;">
+          Auto play is off. Press BINGO on a completed card.
         </p>`;
       }
 
@@ -622,6 +641,7 @@ const checkBingoOnCard = (grid) => {
 // next drawn number before trying again.
 const autoCallBingo = async () => {
   if (cachedGame?.bingoMode === 'MANUAL') return;
+  if (!autoPlayEnabled) return;
   if (autoBingoPending) return;
   const hasBingo = myCards.some((card) => !card.isDisqualified && checkBingoOnCard(card.gridData));
   if (!hasBingo) return;
@@ -733,6 +753,17 @@ const bindStaticEvents = (container) => {
   container.onclick = (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+
+    if (target.closest('#btn-autoplay-toggle')) {
+      autoPlayEnabled = !autoPlayEnabled;
+      localStorage.setItem('relax_autoplay', String(autoPlayEnabled));
+      showToast(
+        autoPlayEnabled ? 'Auto play is on.' : 'Auto play is off. Press BINGO on a completed card.',
+        'info'
+      );
+      if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+      return;
+    }
 
     const selectCell = target.closest('.select-card-cell');
     if (selectCell) {
