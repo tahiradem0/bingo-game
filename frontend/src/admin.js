@@ -443,7 +443,11 @@ const renderVerifications = (deposits) => {
         : '';
       const autoCheck = metadata.autoCheck
         ? `<div class="verify-meta"><span>Automatic check: <b>${escapeHtml(metadata.autoCheck)}${
-            metadata.receiptSource === 'screenshot' ? ' (from screenshot)' : ''
+            metadata.receiptSource === 'screenshot'
+              ? ' (from screenshot)'
+              : metadata.receiptSource === 'qr'
+                ? ' (from receipt QR code)'
+                : ''
           }</b></span>${
             metadata.autoReason ? `<span>${escapeHtml(metadata.autoReason)}</span>` : ''
           }</div>`
@@ -453,8 +457,10 @@ const renderVerifications = (deposits) => {
              <span>Receipt amount: <b>${parsed.amount != null ? `${Number(parsed.amount).toFixed(2)} ETB` : '-'}</b></span>
              <span>Name: <b>${escapeHtml(parsed.name || '-')}</b></span>
              <span>Account: <b>${escapeHtml(parsed.account || '-')}</b></span>
+             <span>Payer: <b>${escapeHtml(parsed.payerName || '-')}</b></span>
              <span>Status: <b>${escapeHtml(parsed.status || '-')}</b></span>
              <span>Date: <b>${escapeHtml(parsed.date ? new Date(parsed.date).toLocaleString() : '-')}</b></span>
+             <span>Reference: <b>${escapeHtml(parsed.reference || '-')}</b></span>
            </div>`
         : '';
       const ocrLine = metadata.ocrText

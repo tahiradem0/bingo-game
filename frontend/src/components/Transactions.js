@@ -344,7 +344,7 @@ const renderVerifyStep = (container, ctx, draft) => {
         <button id="btn-verify-back" class="pay-back" type="button" aria-label="Back">←</button>
         <h1 class="txn-title">Verify payment</h1>
       </div>
-      <p class="txn-sub">Paste the payment message or upload a receipt screenshot. We check it and update your balance.</p>
+      <p class="txn-sub">Paste the payment message or upload a receipt screenshot. CBE app screenshots are confirmed with the bank from the QR code on the receipt.</p>
 
       <div class="txn-card">
         <div class="verify-summary">

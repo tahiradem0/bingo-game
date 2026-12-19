@@ -6,11 +6,12 @@
 //   * the expected values come from the player's chosen manual account,
 //   * the payer phone must match when the receipt shows it.
 
-import type { ManualAccount } from '../../paymentAccounts';
+import type { ManualAccount, ManualMethod } from '../../paymentAccounts';
 import { parseBoa } from './boa';
 import { parseCbe } from './cbe';
 import { ageInMinutes } from './date';
 import { recognizeReceiptImage, parseOcrText } from './ocr';
+import { decodeQrCodes, receiptQrReference } from './qrcode';
 import { parseTelebirr } from './telebirr';
 import type { ParsedReceipt, ProviderResult, ReceiptCheck, VerifyOptions } from './types';
 
@@ -269,6 +270,133 @@ export function evaluateReceipt(
   return baseCheck(receipt);
 }
 
+type ProviderParser = (
+  method: ManualMethod,
+  reference: string,
+  options: VerifyOptions
+) => Promise<ProviderResult>;
+
+async function parseProvider(
+  method: ManualMethod,
+  reference: string,
+  options: VerifyOptions
+): Promise<ProviderResult> {
+  if (method === 'TELEBIRR') {
+    return parseTelebirr(reference, { proxyUrl: options.proxyUrl || undefined });
+  }
+  if (method === 'CBE') return parseCbe(reference);
+  if (method === 'BOA') return parseBoa(reference);
+  return { kind: 'unreadable', reason: 'This payment method cannot be checked automatically' };
+}
+
+// Decide what a screenshot proves. Two sources of evidence are combined:
+//   * the QR code, checked with the provider's own API (definitive),
+//   * the OCR text, used only to spot a clear mismatch or to give an admin
+//     something to read.
+// OCR alone NEVER marks a receipt VERIFIED: a forged screenshot can copy any
+// text, but it cannot produce a QR token the bank will accept. Screenshots
+// without a confirmed QR code go to an admin instead of being credited.
+export async function evaluateScreenshot(
+  expected: ManualAccount,
+  amount: number,
+  submittedReference: string,
+  data: { text?: string | null; qrPayloads?: string[] },
+  options: VerifyOptions = {},
+  parse: ProviderParser = parseProvider
+): Promise<ReceiptCheck> {
+  const text = String(data.text ?? '');
+  const ocrReceipt = text ? parseOcrText(text, expected.method, submittedReference) : null;
+  const ocrCheck = ocrReceipt
+    ? evaluateReceipt(expected, amount, ocrReceipt, submittedReference || ocrReceipt.reference || '', {
+        ...options,
+        fromScreenshot: true
+      })
+    : null;
+
+  const qrReferences = Array.from(
+    new Set(
+      (data.qrPayloads ?? [])
+        .map((payload) => receiptQrReference(expected.method, payload))
+        .filter((value): value is string => Boolean(value))
+    )
+  );
+
+  for (const qrReference of qrReferences.slice(0, 3)) {
+    let result: ProviderResult;
+    try {
+      result = await parse(expected.method, qrReference, options);
+    } catch {
+      continue;
+    }
+
+    if (result.kind === 'invalid') {
+      return {
+        outcome: 'FAILED',
+        reason: 'The bank did not accept the QR code on this receipt. Upload the original receipt screenshot.',
+        source: 'qr'
+      };
+    }
+    if (result.kind === 'unreadable') continue;
+
+    const receipt: ParsedReceipt = {
+      ...result.receipt,
+      // If the bank did not return a printed reference, the QR token is still
+      // unique and stops the same receipt being credited twice.
+      reference: result.receipt.reference || qrReference,
+      ...(ocrReceipt
+        ? { fields: { ...result.receipt.fields, text: text.slice(0, 3000) } }
+        : {})
+    };
+    const check = evaluateReceipt(
+      expected,
+      amount,
+      receipt,
+      submittedReference || receipt.reference || qrReference,
+      options
+    );
+    return {
+      ...check,
+      reason:
+        check.outcome === 'VERIFIED'
+          ? 'Verified with the bank from the QR code on the receipt'
+          : check.reason,
+      source: 'qr'
+    };
+  }
+
+  // No QR code to prove the receipt. A clear mismatch in the screenshot can
+  // still be rejected, but a matching screenshot goes to an admin instead of
+  // being credited automatically.
+  if (qrReferences.length === 0 && ocrCheck?.outcome === 'FAILED') {
+    return { ...ocrCheck, source: 'screenshot' };
+  }
+
+  const reason =
+    qrReferences.length > 0
+      ? 'The bank could not confirm the QR code on this receipt right now, so an admin will check it'
+      : ocrReceipt
+        ? 'Screenshots are not credited automatically. An admin will check this receipt against the bank.'
+        : 'We attached your receipt screenshot, but an admin needs to read it';
+
+  return {
+    outcome: 'UNVERIFIABLE',
+    reason,
+    source: 'screenshot',
+    ...(ocrCheck
+      ? {
+          amount: ocrCheck.amount,
+          account: ocrCheck.account,
+          name: ocrCheck.name,
+          payer: ocrCheck.payer,
+          date: ocrCheck.date,
+          status: ocrCheck.status,
+          reference: ocrCheck.reference,
+          receipt: ocrCheck.receipt
+        }
+      : {})
+  };
+}
+
 async function checkScreenshot(
   expected: ManualAccount,
   image: Buffer,
@@ -276,35 +404,42 @@ async function checkScreenshot(
   amount: number,
   options: VerifyOptions
 ): Promise<ReceiptCheck> {
+  let qrPayloads: string[] = [];
   try {
-    const text = await recognizeReceiptImage(image);
-    const ocrReceipt = parseOcrText(text, expected.method, reference);
-    if (ocrReceipt) {
-      const check = evaluateReceipt(
-        expected,
-        amount,
-        ocrReceipt,
-        reference || ocrReceipt.reference || '',
-        { ...options, fromScreenshot: true }
-      );
-      return {
-        ...check,
-        source: 'screenshot',
-        reason: check.outcome === 'VERIFIED' ? 'Verified from the receipt screenshot' : check.reason
-      };
-    }
-    return {
-      outcome: 'UNVERIFIABLE',
-      reason: 'We attached your receipt screenshot, but an admin needs to read it',
-      source: 'screenshot'
-    };
+    qrPayloads = await decodeQrCodes(image);
   } catch {
+    qrPayloads = [];
+  }
+
+  // A receipt QR code is checked with the provider directly. When that gives
+  // a definite answer there is no need to run OCR at all.
+  if (qrPayloads.some((payload) => receiptQrReference(expected.method, payload))) {
+    const qrCheck = await evaluateScreenshot(
+      expected,
+      amount,
+      reference,
+      { qrPayloads },
+      options
+    );
+    if (qrCheck.source === 'qr') return qrCheck;
+  }
+
+  let text = '';
+  try {
+    text = await recognizeReceiptImage(image);
+  } catch {
+    text = '';
+  }
+
+  if (!text && qrPayloads.length === 0) {
     return {
       outcome: 'UNVERIFIABLE',
       reason: 'We could not read the receipt screenshot, so an admin will check it',
       source: 'screenshot'
     };
   }
+
+  return evaluateScreenshot(expected, amount, reference, { text, qrPayloads }, options);
 }
 
 export async function checkReceipt(
@@ -318,14 +453,6 @@ export async function checkReceipt(
 
   if (!ref && !image) {
     return { outcome: 'FAILED', reason: 'The transaction number is missing' };
-  }
-
-  // Telebirr's public page is frequently login-gated. Read a supplied
-  // screenshot first so a good receipt is not held up by a slow bank page.
-  let screenshotCheck: ReceiptCheck | null = null;
-  if (image && expected.method === 'TELEBIRR') {
-    screenshotCheck = await checkScreenshot(expected, image, ref, amount, options);
-    if (screenshotCheck.outcome === 'VERIFIED') return screenshotCheck;
   }
 
   let result: ProviderResult | null = null;
@@ -351,23 +478,25 @@ export async function checkReceipt(
       };
     }
 
-    // The provider expressly said "no such receipt". Do not let an OCR reading
-    // of a screenshot override that; it is a definite rejection.
+    // The provider expressly said "no such receipt". Do not let a screenshot
+    // override that; it is a definite rejection.
     if (result.kind === 'invalid') {
       return { outcome: 'FAILED', reason: result.reason, source: 'bank' };
     }
+
+    if (result.kind === 'parsed') {
+      return { ...evaluateReceipt(expected, amount, result.receipt, ref, options), source: 'bank' };
+    }
   }
 
-  if ((!result || result.kind === 'unreadable') && image) {
-    return screenshotCheck ?? (await checkScreenshot(expected, image, ref, amount, options));
+  // The bank page was not reachable (or no number was typed). Read the
+  // screenshot, but only a QR code the provider confirms can credit it.
+  if (image) {
+    return checkScreenshot(expected, image, ref, amount, options);
   }
 
-  if (!result) {
-    return { outcome: 'UNVERIFIABLE', reason: 'No receipt details were provided' };
-  }
-  if (result.kind === 'unreadable') {
+  if (result?.kind === 'unreadable') {
     return { outcome: 'UNVERIFIABLE', reason: result.reason, source: 'bank' };
   }
-
-  return { ...evaluateReceipt(expected, amount, result.receipt, ref, options), source: 'bank' };
+  return { outcome: 'UNVERIFIABLE', reason: 'No receipt details were provided' };
 }

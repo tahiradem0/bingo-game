@@ -43,7 +43,9 @@ export interface ReceiptCheck {
   reference?: string;
   receipt?: ParsedReceipt;
   // Where the decision came from. Screenshot checks are recorded for admins.
-  source?: 'bank' | 'screenshot';
+  // 'qr' means the provider itself confirmed the receipt QR code printed on a
+  // screenshot, so it is as trustworthy as 'bank'.
+  source?: 'bank' | 'screenshot' | 'qr';
 }
 
 export interface VerifyOptions {

@@ -348,7 +348,7 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
       autoCheckedAt: new Date().toISOString(),
       verifyAttempts: attempts,
       receiptSource: check.source || 'bank',
-      ocrText: check.source === 'screenshot' ? String(check.receipt?.fields?.text || '').slice(0, 1500) : null,
+      ocrText: check.source === 'bank' ? null : String(check.receipt?.fields?.text || '').slice(0, 1500),
       parsedReceipt: receiptSummary(check)
     };
 

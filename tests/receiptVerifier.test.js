@@ -9,7 +9,8 @@ const assert = require('node:assert/strict');
 const { parseTelebirrHtml } = require('../dist/services/receipt/telebirr');
 const { parseBoaBody } = require('../dist/services/receipt/boa');
 const { parseCbeJsonBody, parseCbePdfText } = require('../dist/services/receipt/cbe');
-const { evaluateReceipt, numberMatches, nameMatches } = require('../dist/services/receipt/verify');
+const { evaluateReceipt, evaluateScreenshot, numberMatches, nameMatches } = require('../dist/services/receipt/verify');
+const { receiptQrReference } = require('../dist/services/receipt/qrcode');
 const { extractReference } = require('../dist/services/receipt/reference');
 const { parseOcrText } = require('../dist/services/receipt/ocr');
 const { parseDatedText } = require('../dist/services/receipt/date');
@@ -597,6 +598,149 @@ test('a screenshot with a smaller amount than typed is rejected', () => {
     maxAgeMinutes: 1440,
     now: new Date('2026-12-19T06:00:00Z')
   });
+  assert.equal(check.outcome, 'FAILED');
+  assert.match(check.reason, /10\.00 ETB/);
+});
+
+function cbeBankReceipt(overrides = {}) {
+  return {
+    provider: 'CBE',
+    reference: 'FT26353WV136',
+    amount: 10,
+    status: 'COMPLETED',
+    account: '1********1205',
+    name: 'Tahir Adem Muhammed',
+    payerName: 'Hamza Adem Mehammed',
+    payerPhone: null,
+    paidAt: new Date('2026-12-19T05:33:00.000Z'),
+    rawDate: '2026-12-19T05:33:00Z',
+    fields: { id: 'FT26353WV136' },
+    ...overrides
+  };
+}
+
+const CBE_QR = 'https://mbreciept.cbe.com.et/v2-hfHCxOMUjVFdKDWySOhB';
+const SCREENSHOT_OPTIONS = { maxAgeMinutes: 1440, now: new Date('2026-12-19T06:00:00Z') };
+
+test('receipt QR links are only accepted from the provider domains', () => {
+  assert.equal(receiptQrReference('CBE', CBE_QR), 'v2-hfHCxOMUjVFdKDWySOhB');
+  assert.equal(receiptQrReference('CBE', 'https://evil.example/v2-hfHCxOMUjVFdKDWySOhB'), null);
+  assert.equal(
+    receiptQrReference('BOA', 'https://cs.bankofabyssinia.com/api/onlineSlip/getDetails/?trx=FT253183LQF089873510'),
+    'FT253183LQF089873510'
+  );
+  assert.equal(
+    receiptQrReference('TELEBIRR', 'https://transactioninfo.ethiotelecom.et/receipt/DLD9IIV6W9'),
+    'DLD9IIV6W9'
+  );
+  assert.equal(receiptQrReference('CBE', 'not a link'), null);
+});
+
+test('an OCR-only screenshot is sent to admin review, never credited automatically', async () => {
+  let bankCalled = false;
+  const check = await evaluateScreenshot(
+    CBE_ACCOUNT,
+    10,
+    '',
+    { text: CBE_APP_OCR_TEXT, qrPayloads: [] },
+    SCREENSHOT_OPTIONS,
+    async () => {
+      bankCalled = true;
+      return { kind: 'unreadable', reason: 'should not be called' };
+    }
+  );
+  assert.equal(bankCalled, false);
+  assert.equal(check.outcome, 'UNVERIFIABLE');
+  assert.equal(check.source, 'screenshot');
+  assert.match(check.reason, /admin/i);
+  // The OCR fields are still kept so the admin has something to read.
+  assert.equal(check.amount, 10);
+  assert.equal(check.name, 'Tahir Adem Muhammed');
+});
+
+test('a CBE screenshot with a bank-confirmed QR code verifies', async () => {
+  let asked = null;
+  const check = await evaluateScreenshot(
+    CBE_ACCOUNT,
+    10,
+    '',
+    { text: CBE_APP_OCR_TEXT, qrPayloads: [CBE_QR] },
+    SCREENSHOT_OPTIONS,
+    async (method, reference) => {
+      asked = { method, reference };
+      return { kind: 'parsed', receipt: cbeBankReceipt() };
+    }
+  );
+  assert.deepEqual(asked, { method: 'CBE', reference: 'v2-hfHCxOMUjVFdKDWySOhB' });
+  assert.equal(check.outcome, 'VERIFIED');
+  assert.equal(check.source, 'qr');
+  assert.equal(check.amount, 10);
+  assert.equal(check.reference, 'FT26353WV136');
+  // The OCR text is still kept for the audit trail.
+  assert.match(check.receipt.fields.text, /Transaction Completed Successfully/);
+});
+
+test('a screenshot whose QR code the bank rejects is failed', async () => {
+  const check = await evaluateScreenshot(
+    CBE_ACCOUNT,
+    10,
+    '',
+    { text: CBE_APP_OCR_TEXT, qrPayloads: ['https://mbreciept.cbe.com.et/v2-FORGEDtoken123456'] },
+    SCREENSHOT_OPTIONS,
+    async () => ({ kind: 'invalid', reason: 'Could not find this CBE receipt.' })
+  );
+  assert.equal(check.outcome, 'FAILED');
+  assert.equal(check.source, 'qr');
+});
+
+test('the bank receipt behind the QR code is what counts, not the text in the screenshot', async () => {
+  const otherPerson = await evaluateScreenshot(
+    CBE_ACCOUNT,
+    10,
+    '',
+    { text: CBE_APP_OCR_TEXT, qrPayloads: [CBE_QR] },
+    SCREENSHOT_OPTIONS,
+    async () => ({ kind: 'parsed', receipt: cbeBankReceipt({ name: 'Someone Else' }) })
+  );
+  assert.equal(otherPerson.outcome, 'FAILED');
+  assert.match(otherPerson.reason, /holder name/i);
+
+  // The screenshot text says ETB 10.00, but the player typed 100: the QR
+  // receipt is for 10, so it is rejected.
+  const smaller = await evaluateScreenshot(
+    CBE_ACCOUNT,
+    100,
+    '',
+    { text: CBE_APP_OCR_TEXT, qrPayloads: [CBE_QR] },
+    SCREENSHOT_OPTIONS,
+    async () => ({ kind: 'parsed', receipt: cbeBankReceipt() })
+  );
+  assert.equal(smaller.outcome, 'FAILED');
+  assert.match(smaller.reason, /10\.00 ETB/);
+});
+
+test('a screenshot QR code the bank cannot check stays pending for admin review', async () => {
+  const check = await evaluateScreenshot(
+    CBE_ACCOUNT,
+    10,
+    '',
+    { text: CBE_APP_OCR_TEXT, qrPayloads: [CBE_QR] },
+    SCREENSHOT_OPTIONS,
+    async () => ({ kind: 'unreadable', reason: 'The CBE receipt could not be reached' })
+  );
+  assert.equal(check.outcome, 'UNVERIFIABLE');
+  assert.equal(check.source, 'screenshot');
+  assert.match(check.reason, /admin/i);
+});
+
+test('an OCR-only screenshot that clearly does not match is still rejected', async () => {
+  const check = await evaluateScreenshot(
+    CBE_ACCOUNT,
+    50,
+    '',
+    { text: CBE_APP_OCR_TEXT, qrPayloads: [] },
+    SCREENSHOT_OPTIONS
+  );
   assert.equal(check.outcome, 'FAILED');
   assert.match(check.reason, /10\.00 ETB/);
 });
