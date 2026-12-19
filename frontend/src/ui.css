@@ -383,9 +383,9 @@
   }
 }
 
-/* ── Landing page: purple arcade splash with the Relax Bingo logo ─── */
+/* ── Landing page: blue sunburst splash with the Relax Bingo title ─── */
 .landing-page {
-  background: radial-gradient(circle at 50% 34%, #9b4de0 0%, #6b21a8 34%, #3b0f6b 68%, #140726 100%);
+  background: radial-gradient(circle at 50% 46%, #4fd4f7 0%, #1ea7e0 32%, #0b74b4 62%, #053a63 100%);
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
 }
 
@@ -395,13 +395,13 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: radial-gradient(circle at 50% 40%, rgba(0, 0, 0, 0) 42%, rgba(8, 2, 24, 0.42) 100%);
+  background: radial-gradient(circle at 50% 46%, rgba(0, 0, 0, 0) 38%, rgba(2, 20, 40, 0.5) 100%);
 }
 
 .sunburst {
-  background: repeating-conic-gradient(from 0deg, rgba(255, 214, 102, 0.15) 0deg 9deg, transparent 9deg 18deg);
+  background: repeating-conic-gradient(from 0deg, rgba(255, 255, 255, 0.11) 0deg 9deg, transparent 9deg 18deg);
   animation-duration: 46s;
-  opacity: 0.7;
+  opacity: 0.85;
 }
 
 .landing-logo {
@@ -412,128 +412,31 @@
   animation: logoFloat 4.6s ease-in-out infinite;
 }
 
-.logo-emblem {
-  position: relative;
-  width: 124px;
-  height: 124px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 16px;
-}
-
-.logo-halo {
-  position: absolute;
-  inset: -16px;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, #ffe066, #ff9f1a, #fff3b0, #ffb300, #ff7a00, #ffe066);
-  filter: blur(18px);
-  opacity: 0.55;
-  animation: haloSpin 9s linear infinite;
-}
-
-.logo-ball {
-  position: relative;
-  width: 112px;
-  height: 112px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(circle at 32% 26%, #ffffff 0%, #f5e9ff 18%, #d8b4fe 42%, #9333ea 74%, #4c1d95 100%);
-  border: 4px solid #ffcf3f;
-  box-shadow:
-    0 0 0 6px rgba(255, 255, 255, 0.12),
-    inset -10px -12px 20px rgba(46, 16, 101, 0.5),
-    inset 8px 10px 16px rgba(255, 255, 255, 0.55),
-    0 16px 34px rgba(8, 0, 26, 0.55);
-}
-
-.logo-ball::before {
-  content: '';
-  position: absolute;
-  top: 10px;
-  left: 20px;
-  width: 38px;
-  height: 20px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.65);
-  transform: rotate(-24deg);
-  filter: blur(2px);
-}
-
-.logo-ball-letter {
-  font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
-  font-size: 3.4rem;
-  font-weight: 400;
-  line-height: 1;
-  color: #ffffff;
-  text-shadow: 0 3px 0 #5b1896, 0 7px 14px rgba(20, 0, 50, 0.45);
-  transform: translateY(-2px);
-}
-
 .logo-word {
   display: flex;
   flex-direction: column;
   align-items: center;
   font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
   text-transform: uppercase;
-  line-height: 0.86;
-  transform: rotate(-2deg);
+  line-height: 0.9;
 }
 
 .logo-relax {
   font-size: clamp(2.1rem, 11vw, 3rem);
   letter-spacing: 3px;
   color: #ffffff;
-  text-shadow: 0 3px 0 #4c1d95, 0 6px 0 #2e1065, 0 16px 26px rgba(6, 0, 20, 0.5);
+  text-shadow: 0 3px 0 #0a5f96, 0 6px 0 #083f66, 0 14px 22px rgba(2, 20, 40, 0.45);
 }
 
 .logo-bingo {
   margin-top: 6px;
   font-size: clamp(3rem, 15.5vw, 4.2rem);
   letter-spacing: 4px;
-  background: linear-gradient(180deg, #fffbe0 0%, #ffe066 36%, #ffb300 70%, #ff8a00 100%);
+  background: linear-gradient(180deg, #fff8c9 0%, #ffe066 40%, #ffc21a 75%, #ffa000 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 3px 0 #8f4300) drop-shadow(0 6px 0 #5f2b00) drop-shadow(0 14px 18px rgba(6, 0, 20, 0.5));
-}
-
-.logo-swoosh {
-  width: min(78vw, 300px);
-  height: 10px;
-  margin-top: 12px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, #ffe066 15%, #ffb300 50%, #ffe066 85%, transparent);
-  box-shadow: 0 4px 16px rgba(255, 180, 0, 0.6);
-}
-
-.logo-spark {
-  position: absolute;
-  z-index: 2;
-  font-size: 1.1rem;
-  line-height: 1;
-  color: #ffe680;
-  text-shadow: 0 0 12px rgba(255, 220, 100, 0.9);
-  animation: sparkTwinkle 2.4s ease-in-out infinite;
-}
-
-.logo-spark-1 {
-  top: 6px;
-  left: calc(50% - 92px);
-}
-
-.logo-spark-2 {
-  top: 40px;
-  right: calc(50% - 96px);
-  font-size: 0.8rem;
-  animation-delay: 0.7s;
-}
-
-.logo-spark-3 {
-  bottom: 52px;
-  left: calc(50% - 88px);
-  font-size: 0.7rem;
-  animation-delay: 1.3s;
+  filter: drop-shadow(0 3px 0 #0a5f96) drop-shadow(0 6px 0 #083f66) drop-shadow(0 12px 16px rgba(2, 20, 40, 0.45));
 }
 
 @keyframes logoFloat {
@@ -545,26 +448,6 @@
 
   50% {
     transform: translateY(-10px);
-  }
-}
-
-@keyframes haloSpin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes sparkTwinkle {
-
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.8) rotate(0deg);
-  }
-
-  50% {
-    opacity: 1;
-    transform: scale(1.15) rotate(18deg);
   }
 }
 
