@@ -12,7 +12,7 @@ const METHOD_TITLES = {
 const METHOD_LOGOS = {
   TELEBIRR: '/logos/telebirr.jpg',
   CBE: '/logos/cbe.jpg',
-  BOA: '/logos/boa.jpg'
+  BOA: '/logos/boa.png'
 };
 
 const methodLogo = (method, extraClass = '') =>
