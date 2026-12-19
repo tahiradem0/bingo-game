@@ -109,13 +109,15 @@ const money = (value) => Number(value || 0).toFixed(2);
 
 const renderStreakCard = () => {
   const streak = cachedStreak;
-  if (!streak?.enabled) return '';
+  // Show the card only while today's reward can be claimed. After the claim it
+  // disappears and comes back on the next day.
+  if (!streak?.enabled || !streak.claimable) return '';
   const rewards = (streak.rewards || []).slice(0, 7);
   const days = rewards
     .map((amount, index) => {
       const day = index + 1;
-      const done = day < streak.streak || (day === streak.streak && streak.claimedToday);
-      const today = day === streak.streak && !streak.claimedToday;
+      const done = day < streak.streak;
+      const today = day === streak.streak;
       return `
         <div class="streak-day ${done ? 'done' : ''} ${today ? 'today' : ''}">
           <span class="streak-day-label">D${day}</span>
@@ -124,9 +126,6 @@ const renderStreakCard = () => {
       `;
     })
     .join('');
-  const action = streak.claimable
-    ? `<button id="btn-claim-streak" class="streak-claim">Claim ${money(streak.reward)} ETB</button>`
-    : `<button class="streak-claim claimed" disabled>Claimed today ✓</button>`;
   return `
     <div class="streak-card">
       <div class="streak-head">
@@ -134,7 +133,7 @@ const renderStreakCard = () => {
         <span class="streak-fire">🔥 <b>${streak.streak}</b> day${streak.streak === 1 ? '' : 's'}</span>
       </div>
       <div class="streak-days">${days}</div>
-      ${action}
+      <button id="btn-claim-streak" class="streak-claim">Claim ${money(streak.reward)} ETB</button>
     </div>
   `;
 };
@@ -805,6 +804,7 @@ const bindStaticEvents = (container) => {
         .then((result) => {
           showToast(result.message || 'Streak claimed!', 'success');
           if (cachedGame && result.user) cachedGame.user = result.user;
+          if (cachedStreak) cachedStreak = { ...cachedStreak, claimedToday: true, claimable: false };
           if (playContainer) renderPlay(playContainer);
         })
         .catch((error) => {
