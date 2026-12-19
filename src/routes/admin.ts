@@ -1016,9 +1016,11 @@ router.post('/verifications/:id/recheck', async (req, res) => {
       message:
         result.outcome === 'VERIFIED'
           ? 'The receipt matches. The player was credited.'
-          : result.outcome === 'FAILED'
-            ? `The receipt was rejected: ${result.reason}`
-            : `The bank could not confirm it yet: ${result.reason}`
+          : result.outcome === 'COMPLETED'
+            ? 'This deposit is already completed.'
+            : result.outcome === 'FAILED'
+              ? `The receipt was rejected: ${result.reason}`
+              : `The bank could not confirm it yet: ${result.reason}`
     });
   } catch (error) {
     console.error('Verification recheck error:', error);

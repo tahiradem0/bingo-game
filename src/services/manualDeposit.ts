@@ -369,6 +369,14 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
         });
         return { outcome: 'FAILED', reason, check };
       }
+      if (!credit.credited) {
+        // Another check, a player poll or an admin changed the row while this
+        // check was running. Report what actually happened, not the stale read.
+        const current = await loadDeposit(deposit.id);
+        return current?.status === 'COMPLETED'
+          ? { outcome: 'COMPLETED', reason: 'This deposit was already credited', check }
+          : { outcome: 'FAILED', reason: 'This deposit was already processed', check };
+      }
       return { outcome: 'VERIFIED', reason: check.reason, check };
     }
 
