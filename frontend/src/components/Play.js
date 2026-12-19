@@ -18,9 +18,14 @@ import { renderStatsBar, updateStat } from './StatsBar.js';
 import {
   playSound,
   playNumberCall,
+  playBingoCall,
   preloadNumberClips,
   renderSoundToggle,
-  attachSoundToggleEvent
+  attachSoundToggleEvent,
+  CALLER_VOICES,
+  getCallerVoice,
+  setCallerVoice,
+  previewCallerVoice
 } from './SoundManager.js';
 
 let currentGameId = null;
@@ -327,6 +332,7 @@ export const renderPlay = async (container) => {
       <h2>${game.message}</h2>
       <button id="btn-refresh-game" class="btn" style="margin-top: 20px;">Check for a new round</button>
     </div>
+    ${renderVoicePicker()}
   `;
       bindStaticEvents(container);
       attachSoundToggleEvent();
@@ -375,11 +381,37 @@ export const renderPlay = async (container) => {
   }
 };
 
+const VOICE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 11a7 7 0 0 1-14 0"/><path d="M12 18v3"/></svg>`;
+
+const voiceLabel = () => CALLER_VOICES.find((voice) => voice.id === getCallerVoice())?.label || 'Ameha';
+
+const renderVoicePicker = () => `
+  <div id="voice-picker" class="voice-picker" hidden>
+    <div class="voice-picker-card" role="dialog" aria-modal="true" aria-label="Caller voice">
+      <h3>Caller voice</h3>
+      <div class="voice-list">
+        ${CALLER_VOICES.map((voice) => {
+          const selected = voice.id === getCallerVoice();
+          return `<button class="voice-option ${selected ? 'selected' : ''}" type="button" data-voice-id="${escapeHtml(voice.id)}" role="menuitemradio" aria-checked="${selected}">
+            <span class="voice-name">${escapeHtml(voice.label)}</span>
+            <span class="voice-hint">${escapeHtml(voice.hint)}</span>
+            <span class="voice-check" aria-hidden="true">✓</span>
+          </button>`;
+        }).join('')}
+      </div>
+      <button class="btn voice-close" type="button" id="btn-voice-close">Done</button>
+    </div>
+  </div>
+`;
+
 const renderRoomControls = () => `
   <div class="room-controls">
     <button id="btn-autoplay-toggle" class="room-toggle ${autoPlayEnabled ? 'on' : 'off'}" type="button" role="switch" aria-checked="${autoPlayEnabled}" aria-label="Auto play ${autoPlayEnabled ? 'on' : 'off'}">
       <span class="room-toggle-label">Auto</span>
       <span class="room-toggle-state">${autoPlayEnabled ? 'ON' : 'OFF'}</span>
+    </button>
+    <button id="btn-voice-picker" class="room-voice" type="button" title="Caller voice: ${escapeHtml(voiceLabel())}" aria-label="Choose caller voice">
+      ${VOICE_ICON}
     </button>
     ${renderSoundToggle()}
   </div>
@@ -574,6 +606,7 @@ const updatePlayUI = (container, game) => {
     ui += `</div></div>`;
   }
 
+  ui += renderVoicePicker();
   container.innerHTML = ui;
   bindStaticEvents(container);
   attachSoundToggleEvent();
@@ -785,6 +818,36 @@ const bindStaticEvents = (container) => {
         'info'
       );
       if (playContainer && cachedGame) updatePlayUI(playContainer, cachedGame);
+      return;
+    }
+
+    if (target.closest('#btn-voice-picker')) {
+      const picker = document.getElementById('voice-picker');
+      if (picker) picker.hidden = false;
+      return;
+    }
+
+    if (target.closest('#btn-voice-close') || target.id === 'voice-picker') {
+      const picker = document.getElementById('voice-picker');
+      if (picker) picker.hidden = true;
+      return;
+    }
+
+    const voiceOption = target.closest('.voice-option');
+    if (voiceOption) {
+      const id = voiceOption.dataset.voiceId;
+      if (id) {
+        setCallerVoice(id);
+        previewCallerVoice(id);
+        const list = voiceOption.closest('.voice-list');
+        list?.querySelectorAll('.voice-option').forEach((option) => {
+          const on = option === voiceOption;
+          option.classList.toggle('selected', on);
+          option.setAttribute('aria-checked', String(on));
+        });
+        const voiceBtn = document.getElementById('btn-voice-picker');
+        if (voiceBtn) voiceBtn.title = `Caller voice: ${voiceLabel()}`;
+      }
       return;
     }
 
@@ -1086,7 +1149,7 @@ socket.on('number_drawn', (data) => {
 socket.on('game_ended', async (data) => {
   if (currentGameId !== data.gameId) return;
 
-  playSound('bingo');
+  playBingoCall();
   stopLocalTimer();
 
   const myId = cachedGame?.user?.id;

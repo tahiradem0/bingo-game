@@ -6,8 +6,23 @@ let isMuted = localStorage.getItem('joybingo_muted') === 'true';
 
 const NUMBER_CLIP_COUNT = 75;
 const COLUMN_LETTERS = ['B', 'I', 'N', 'G', 'O'];
-const numberClipUrl = (num) => `/audio/am/${num}.mp3`;
-const letterClipUrl = (letter) => `/audio/am/letter-${letter.toLowerCase()}.mp3`;
+
+// Caller voices. Keep this list in sync with VOICES in
+// scripts/generate-amharic-numbers.mjs. "ameha" keeps the original /audio/am
+// folder; the other voices live under /audio/voices/<id>.
+export const CALLER_VOICES = [
+  { id: 'ameha', label: 'Ameha', hint: 'Male' },
+  { id: 'mekdes', label: 'Mekdes', hint: 'Female' },
+  { id: 'ameha-deep', label: 'Ameha Deep', hint: 'Low male' },
+  { id: 'mekdes-bright', label: 'Mekdes Bright', hint: 'High female' }
+];
+
+const storedVoice = localStorage.getItem('relax_caller_voice');
+let callerVoiceId = CALLER_VOICES.some((voice) => voice.id === storedVoice) ? storedVoice : 'ameha';
+const voiceBase = (id) => (id === 'ameha' ? '/audio/am' : `/audio/voices/${id}`);
+const numberClipUrl = (num) => `${voiceBase(callerVoiceId)}/${num}.mp3`;
+const letterClipUrl = (letter) => `${voiceBase(callerVoiceId)}/letter-${letter.toLowerCase()}.mp3`;
+const bingoClipUrl = () => `${voiceBase(callerVoiceId)}/bingo.mp3`;
 
 // Bingo column letter for a number: B 1-15, I 16-30, N 31-45, G 46-60, O 61-75.
 export const columnLetterFor = (number) => COLUMN_LETTERS[Math.floor((number - 1) / 15)] || '';
@@ -16,7 +31,7 @@ const clipBuffers = new Map();
 const clipRequests = new Map();
 const fallbackAudios = new Map();
 const activeSources = new Set();
-let clipsPreloaded = false;
+let clipsPreloadedFor = null;
 let fallbackToken = 0;
 
 // One note, scheduled at an exact time on the audio clock.
@@ -114,10 +129,10 @@ const loadClip = (url) => {
 // Fetch and decode all 75 number clips and the 5 letter clips in the background
 // while the player waits for the round to start. Safe to call repeatedly.
 export const preloadNumberClips = () => {
-  if (clipsPreloaded) return;
-  clipsPreloaded = true;
+  if (clipsPreloadedFor === callerVoiceId) return;
+  clipsPreloadedFor = callerVoiceId;
 
-  const urls = [];
+  const urls = [bingoClipUrl()];
   for (let number = 1; number <= NUMBER_CLIP_COUNT; number++) urls.push(numberClipUrl(number));
   COLUMN_LETTERS.forEach((letter) => urls.push(letterClipUrl(letter)));
 
@@ -189,6 +204,76 @@ const trimmedRange = (buffer) => {
 // Play the call for a drawn number: the column letter first, then the Amharic
 // pronunciation of the number (for example "B" then "ten"). A new call
 // interrupts the previous one so the last ball is always the one the player hears.
+const JOIN_GAP_SEC = 0.015;
+
+// Schedule loaded clips back to back on the audio clock. The silence at the
+// start and end of each clip is skipped, so the number follows the letter
+// almost at once.
+const playBuffers = (buffers) => {
+  let when = audioCtx.currentTime + 0.01;
+  buffers.forEach((buffer) => {
+    const range = trimmedRange(buffer);
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioCtx.destination);
+    source.onended = () => activeSources.delete(source);
+    activeSources.add(source);
+    source.start(when, range.start, range.duration);
+    when += range.duration + JOIN_GAP_SEC;
+  });
+};
+
+export const getCallerVoice = () => callerVoiceId;
+
+export const setCallerVoice = (id) => {
+  if (!CALLER_VOICES.some((voice) => voice.id === id) || id === callerVoiceId) return callerVoiceId;
+  callerVoiceId = id;
+  localStorage.setItem('relax_caller_voice', id);
+  stopCurrentCall();
+  preloadNumberClips();
+  return callerVoiceId;
+};
+
+// Play a short sample ("B" then "ten") with the chosen voice, without saving it.
+export const previewCallerVoice = (id) => {
+  if (!CALLER_VOICES.some((voice) => voice.id === id) || isMuted) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  stopCurrentCall();
+  const token = fallbackToken;
+  const base = voiceBase(id);
+  const urls = [`${base}/letter-b.mp3`, `${base}/10.mp3`];
+  Promise.all(urls.map((url) => loadClip(url)))
+    .then((buffers) => {
+      if (token !== fallbackToken || isMuted) return;
+      playBuffers(buffers);
+    })
+    .catch(() => {});
+};
+
+// Winner announcement: the selected caller voice says "Bingo!".
+export const playBingoCall = () => {
+  if (isMuted) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  stopCurrentCall();
+  const token = fallbackToken;
+  const url = bingoClipUrl();
+  const ready = clipBuffers.get(url);
+  if (ready) {
+    playBuffers([ready]);
+    return;
+  }
+  loadClip(url)
+    .then((buffer) => {
+      if (token !== fallbackToken || isMuted) return;
+      playBuffers([buffer]);
+    })
+    .catch(() => {
+      // No voice clip: fall back to the synth fanfare.
+      if (token !== fallbackToken || isMuted) return;
+      playWinFanfare();
+    });
+};
+
 export const playNumberCall = (number) => {
   if (isMuted || !Number.isInteger(number) || number < 1 || number > NUMBER_CLIP_COUNT) return;
   if (audioCtx.state === 'suspended') {
@@ -201,23 +286,9 @@ export const playNumberCall = (number) => {
   const urls = [letterClipUrl(letter), numberClipUrl(number)];
   const buffers = urls.map((url) => clipBuffers.get(url));
 
-  // Normal path: both clips are loaded. Schedule them back to back on the audio
-  // clock and skip the silence inside each clip, so the number follows the
-  // letter almost at once.
+  // Normal path: both clips are loaded.
   if (buffers.every(Boolean)) {
-    const JOIN_GAP_SEC = 0.015;
-    let when = audioCtx.currentTime + 0.01;
-    urls.forEach((url, index) => {
-      const buffer = buffers[index];
-      const range = trimmedRange(buffer);
-      const source = audioCtx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(audioCtx.destination);
-      source.onended = () => activeSources.delete(source);
-      activeSources.add(source);
-      source.start(when, range.start, range.duration);
-      when += range.duration + JOIN_GAP_SEC;
-    });
+    playBuffers(buffers);
     return;
   }
 

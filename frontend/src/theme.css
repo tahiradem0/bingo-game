@@ -1092,6 +1092,113 @@ label {
   transform: translateY(1px);
 }
 
+.room-voice {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  background: linear-gradient(180deg, #ffffff 0%, #f3e9ff 100%);
+  color: #5c168f;
+  box-shadow: 0 4px 12px rgba(60, 20, 100, 0.18), inset 0 1px 0 #ffffff;
+}
+
+.room-voice svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.room-voice:active {
+  transform: translateY(1px);
+}
+
+/* Caller voice picker */
+.voice-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(15, 6, 30, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+}
+
+.voice-picker[hidden] {
+  display: none;
+}
+
+.voice-picker-card {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 0 18px 40px rgba(20, 8, 40, 0.35);
+  color: #3b1560;
+}
+
+.voice-picker-card h3 {
+  margin: 0 0 12px;
+  font-size: 1rem;
+  color: #3b1560;
+}
+
+.voice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.voice-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(123, 44, 191, 0.2);
+  background: #f8f3ff;
+  color: #3b1560;
+  cursor: pointer;
+  text-align: left;
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.voice-option .voice-name {
+  flex: 0 0 auto;
+}
+
+.voice-option .voice-hint {
+  flex: 1;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #7b5aa0;
+}
+
+.voice-option .voice-check {
+  opacity: 0;
+  color: #1f8a5b;
+  font-weight: 900;
+}
+
+.voice-option.selected {
+  border-color: #8b3fd6;
+  background: #efe3ff;
+}
+
+.voice-option.selected .voice-check {
+  opacity: 1;
+}
+
 .winners-ticker {
   background: rgba(250, 246, 255, 0.94);
   border: 1px solid rgba(123, 44, 191, 0.12);
