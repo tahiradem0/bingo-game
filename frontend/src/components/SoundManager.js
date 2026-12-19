@@ -1,6 +1,18 @@
-// Using Web Audio API for synthetic sounds to avoid needing external audio files
+// Web Audio API for synthetic UI sounds and the Amharic number calls.
+// The number clips are static files under /audio/am/<number>.mp3 so the
+// deployed Mini App never calls a TTS service at runtime.
 const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 let isMuted = localStorage.getItem('joybingo_muted') === 'true';
+
+const NUMBER_CLIP_COUNT = 75;
+const numberClipUrl = (num) => `/audio/am/${num}.mp3`;
+
+const clipBuffers = new Map();
+const clipRequests = new Map();
+const fallbackAudios = new Map();
+let clipsPreloaded = false;
+let currentSource = null;
+let currentFallback = null;
 
 // One note, scheduled at an exact time on the audio clock.
 const tone = (type, freq, startOffset, duration, vol = 0.12, endFreq) => {
@@ -40,20 +52,145 @@ const playWinFanfare = () => {
   [1046.5, 1318.51, 1567.98].forEach((freq) => tone('sine', freq, 0.52, 0.95, 0.07));
 };
 
+const stopCurrentCall = () => {
+  if (currentSource) {
+    try {
+      currentSource.stop();
+    } catch {
+      // Already stopped.
+    }
+    try {
+      currentSource.disconnect();
+    } catch {
+      // Non-fatal.
+    }
+    currentSource = null;
+  }
+  if (currentFallback) {
+    try {
+      currentFallback.pause();
+      currentFallback.currentTime = 0;
+    } catch {
+      // Non-fatal.
+    }
+    currentFallback = null;
+  }
+};
+
+const loadClip = (number) => {
+  if (clipBuffers.has(number)) return Promise.resolve(clipBuffers.get(number));
+  if (clipRequests.has(number)) return clipRequests.get(number);
+
+  const request = fetch(numberClipUrl(number))
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.arrayBuffer();
+    })
+    .then(
+      (data) =>
+        new Promise((resolve, reject) => {
+          audioCtx.decodeAudioData(data, resolve, reject);
+        })
+    )
+    .then((buffer) => {
+      clipBuffers.set(number, buffer);
+      clipRequests.delete(number);
+      return buffer;
+    })
+    .catch((error) => {
+      clipRequests.delete(number);
+      throw error;
+    });
+
+  clipRequests.set(number, request);
+  return request;
+};
+
+// Fetch and decode all 75 clips in the background while the player waits for
+// the round to start. Safe to call repeatedly.
+export const preloadNumberClips = () => {
+  if (clipsPreloaded) return;
+  clipsPreloaded = true;
+
+  let next = 1;
+  const loadBatch = () => {
+    const batch = [];
+    for (let i = 0; i < 6 && next <= NUMBER_CLIP_COUNT; i++) {
+      batch.push(loadClip(next++).catch(() => {}));
+    }
+    Promise.all(batch).then(() => {
+      if (next <= NUMBER_CLIP_COUNT) setTimeout(loadBatch, 30);
+    });
+  };
+  loadBatch();
+};
+
+// Unlock the AudioContext on the first user gesture (Telegram / iOS require it).
+const unlockAudio = () => {
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  preloadNumberClips();
+};
+
+if (typeof document !== 'undefined') {
+  const onFirstGesture = () => unlockAudio();
+  document.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+  document.addEventListener('touchstart', onFirstGesture, { once: true, passive: true });
+  document.addEventListener('keydown', onFirstGesture, { once: true });
+  document.addEventListener('click', onFirstGesture, { once: true });
+}
+
+// Play the Amharic pronunciation of a drawn number. A new call interrupts the
+// previous one so the last ball is always the one the player hears.
+export const playNumberCall = (number) => {
+  if (isMuted || !Number.isInteger(number) || number < 1 || number > NUMBER_CLIP_COUNT) return;
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+
+  stopCurrentCall();
+
+  const buffer = clipBuffers.get(number);
+  if (buffer) {
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioCtx.destination);
+    source.onended = () => {
+      if (currentSource === source) currentSource = null;
+    };
+    currentSource = source;
+    source.start();
+    return;
+  }
+
+  // Still loading: use an HTMLAudio element right away and warm the buffer.
+  loadClip(number).catch(() => {});
+  let audio = fallbackAudios.get(number);
+  if (!audio) {
+    audio = new Audio(numberClipUrl(number));
+    audio.preload = 'auto';
+    fallbackAudios.set(number, audio);
+  }
+  try {
+    audio.currentTime = 0;
+    currentFallback = audio;
+    const playing = audio.play();
+    if (playing && typeof playing.catch === 'function') playing.catch(() => {});
+  } catch {
+    // Ignore autoplay rejections.
+  }
+};
+
 export const playSound = (type) => {
   if (isMuted) return;
 
   // Resume context if suspended (browser policy)
   if (audioCtx.state === 'suspended') {
-    audioCtx.resume();
+    audioCtx.resume().catch(() => {});
   }
 
-  switch(type) {
-    case 'ballCall':
-      // Short pop sound
-      createOscillator('sine', 600, 0.1, 0.2);
-      tone('sine', 800, 0.05, 0.1, 0.1);
-      break;
+  switch (type) {
     case 'bingo':
     case 'win':
       playWinFanfare();
@@ -69,6 +206,12 @@ export const playSound = (type) => {
 export const toggleMute = () => {
   isMuted = !isMuted;
   localStorage.setItem('joybingo_muted', isMuted);
+  if (isMuted) {
+    stopCurrentCall();
+  } else {
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    preloadNumberClips();
+  }
   return isMuted;
 };
 
@@ -76,7 +219,7 @@ const SPEAKER_ON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const SPEAKER_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></svg>`;
 
 export const renderSoundToggle = () => {
-  return `<button id="btn-sound-toggle" class="sound-toggle" title="Toggle Sound" aria-label="${isMuted ? 'Unmute sound' : 'Mute sound'}">
+  return `<button id="btn-sound-toggle" class="sound-toggle" type="button" title="Toggle Sound" aria-label="${isMuted ? 'Unmute sound' : 'Mute sound'}">
     ${isMuted ? SPEAKER_OFF : SPEAKER_ON}
   </button>`;
 };
@@ -88,10 +231,6 @@ export const attachSoundToggleEvent = () => {
       const muted = toggleMute();
       btn.innerHTML = muted ? SPEAKER_OFF : SPEAKER_ON;
       btn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
-      // Try to resume audio context on first interaction
-      if (!muted && audioCtx.state === 'suspended') {
-        audioCtx.resume();
-      }
     });
   }
 };

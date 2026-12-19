@@ -165,3 +165,19 @@ test('random generation still works without a seed', () => {
   assert.equal(grid[2][2], 0);
   assert.equal(new Set(grid.flat()).size >= 24, true);
 });
+
+test('the frontend optimistic card grid matches the server grid', async () => {
+  const { pathToFileURL } = require('node:url');
+  const path = require('node:path');
+  const clientGrid = await import(
+    pathToFileURL(path.resolve(__dirname, '../frontend/src/cardGrid.js')).href
+  );
+  for (const gameId of ['game-123', 'cm4abc999', 'room-round']) {
+    for (let cardNumber = 1; cardNumber <= 400; cardNumber += 13) {
+      assert.deepEqual(
+        clientGrid.generateCardGridFor(gameId, cardNumber),
+        generateCardGridFor(gameId, cardNumber)
+      );
+    }
+  }
+});

@@ -472,25 +472,25 @@ h2 {
 .bingo-cell {
   background: var(--surface-alt);
   color: var(--text-dark);
-  aspect-ratio: 1;
+  aspect-ratio: 1.18 / 1;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 1.1rem;
   font-weight: 700;
-  border-radius: 6px;
+  border-radius: 8px;
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.05);
-  transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  transition: none;
   position: relative;
 }
 
 .bingo-cell.marked {
   background: linear-gradient(135deg, #ffcc00, #ff9900);
   color: #fff;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
-  box-shadow: inset 0 2px 5px rgba(255, 255, 255, 0.5), 0 4px 10px rgba(255, 153, 0, 0.4);
-  transform: scale(0.92);
-  border-radius: 12px;
+  text-shadow: none;
+  box-shadow: inset 0 2px 5px rgba(255, 255, 255, 0.5), 0 3px 8px rgba(255, 153, 0, 0.4);
+  transform: none;
+  border-radius: 8px;
   border: 2px solid #fff;
 }
 
@@ -529,16 +529,16 @@ h2 {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
+  min-height: 27px;
   background: linear-gradient(180deg, #ffffff, #e9eef4);
   color: #111;
   text-align: center;
-  border-radius: 9px;
-  font-size: 12px;
+  border-radius: 6px;
+  font-size: 11px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+  transition: none;
   border: 1px solid rgba(10, 30, 60, 0.16);
   box-shadow: inset 0 1px 0 #ffffff, 0 2px 4px rgba(0, 0, 0, 0.18);
   user-select: none;
@@ -546,12 +546,12 @@ h2 {
 
 .select-card-cell.available:hover {
   background: linear-gradient(180deg, #ffffff, #f4f7fa);
-  box-shadow: inset 0 1px 0 #ffffff, 0 4px 8px rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 0 #ffffff, 0 3px 6px rgba(0, 0, 0, 0.16);
 }
 
 .select-card-cell.available:active {
-  transform: scale(0.94);
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.15);
+  transform: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
 .select-card-cell.selected,
@@ -559,7 +559,7 @@ h2 {
   background: linear-gradient(180deg, var(--accent), #ff9900) !important;
   color: #000 !important;
   border: 1px solid #b36b00 !important;
-  box-shadow: 0 0 10px rgba(255, 204, 0, 0.8) !important;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22) !important;
   transform: none !important;
 }
 
@@ -578,9 +578,9 @@ h2 {
   opacity: 0.55;
 }
 
-/* Waiting for the server (buy or release in flight). */
+/* No pulse/delay while a tap is being confirmed. */
 .select-card-cell.pending {
-  animation: pendingPulse 0.8s ease-in-out infinite;
+  animation: none;
 }
 
 /* Card locked on tap, before the server answer arrives */
@@ -588,7 +588,7 @@ h2 {
   background: rgba(255, 204, 0, 0.35);
   color: rgba(255, 255, 255, 0.95);
   border-color: rgba(255, 204, 0, 0.9);
-  animation: pendingPulse 0.8s ease-in-out infinite;
+  animation: none;
 }
 
 .grid-legend {
@@ -656,8 +656,8 @@ h2 {
 .bingo-cell.marked {
   background: var(--primary);
   color: #fff;
-  transform: scale(0.9);
-  border-radius: 50%;
+  transform: none;
+  border-radius: 8px;
   box-shadow: inset -5px -5px 15px rgba(0, 0, 0, 0.2), inset 5px 5px 15px rgba(255, 255, 255, 0.4), 0 4px 8px rgba(0, 0, 0, 0.3);
   border: 2px solid var(--primary-dark);
 }

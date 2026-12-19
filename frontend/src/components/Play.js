@@ -7,15 +7,21 @@ import {
   callBingo,
   getConfig,
   getUser,
-  getWinners,
   getStreak,
   claimStreak
 } from '../api.js';
 import { socket } from '../socket.js';
 import { showToast, escapeHtml } from '../utils.js';
+import { generateCardGridFor } from '../cardGrid.js';
 import { renderCallerBoard, updateCallerBoard } from './CallerBoard.js';
 import { renderStatsBar, updateStat } from './StatsBar.js';
-import { playSound, renderSoundToggle, attachSoundToggleEvent } from './SoundManager.js';
+import {
+  playSound,
+  playNumberCall,
+  preloadNumberClips,
+  renderSoundToggle,
+  attachSoundToggleEvent
+} from './SoundManager.js';
 
 let currentGameId = null;
 let activeRoomId = null;
@@ -26,13 +32,12 @@ let myCards = [];
 let drawnNumbers = new Set();
 let drawnHistory = [];
 let takenCardsList = new Set();
-let autoMarkEnabled = localStorage.getItem('joybingo_automark') !== 'false';
 let runtimeConfig = { cardPrice: 10, maxCardsPerGame: 5 };
 let playContainer = null;
 let renderToken = 0;
 let isFirstLoad = true;
-let cachedWinners = [];
 let cachedStreak = null;
+let walletDelta = 0;
 
 let localTimerInterval = null;
 let currentTargetTime = 0;
@@ -101,29 +106,6 @@ const renderBallHistory = () => {
 };
 
 const money = (value) => Number(value || 0).toFixed(2);
-
-const renderWinnersTicker = () => {
-  if (!cachedWinners.length) return '';
-  const items = cachedWinners
-    .map(
-      (entry) => `
-        <span class="ticker-item">
-          <span class="ticker-medal" aria-hidden="true">🏆</span>
-          <span class="ticker-name">${escapeHtml(entry.name)}</span>
-          <span class="ticker-prize">${money(entry.prize)} ETB</span>
-        </span>
-      `
-    )
-    .join('');
-  return `
-    <div class="winners-ticker">
-      <span class="ticker-label">Recent wins</span>
-      <div class="ticker-viewport">
-        <div class="ticker-track">${items}${items}</div>
-      </div>
-    </div>
-  `;
-};
 
 const renderStreakCard = () => {
   const streak = cachedStreak;
@@ -297,9 +279,8 @@ export const renderPlay = async (container) => {
   }
 
   try {
-    const [game, winners, streak] = await Promise.all([
+    const [game, streak] = await Promise.all([
       getCurrentGame(activeRoomId),
-      getWinners().catch(() => []),
       getStreak().catch(() => null)
     ]);
     if (token !== renderToken) return;
@@ -312,8 +293,8 @@ export const renderPlay = async (container) => {
     if (resolvedRoom) currentRoom = resolvedRoom;
     if (currentRoom) runtimeConfig = { ...runtimeConfig, cardPrice: currentRoom.price };
     cachedGame = game;
-    cachedWinners = Array.isArray(winners) ? winners : [];
     cachedStreak = streak;
+    walletDelta = 0;
 
     if (game.status === 'NONE') {
       stopLocalTimer();
@@ -324,7 +305,6 @@ export const renderPlay = async (container) => {
           <span class="room-price">${currentRoom ? `${Number(currentRoom.price)} Br` : ''}</span>
         </div>
         ${renderStatsBar(game, totalBalanceOf(game))}
-        ${renderWinnersTicker()}
         <div class="glass wallet-card">
           <h2>${game.message}</h2>
           <button id="btn-refresh-game" class="btn" style="margin-top: 20px;">Check for a new round</button>
@@ -390,27 +370,13 @@ const updatePlayUI = (container, game) => {
       <button id="btn-back-lobby" class="room-back" type="button" aria-label="Back to rooms">‹</button>
       <div class="room-title">${escapeHtml(currentRoom?.name || 'Game room')}</div>
       <span class="room-price">${currentRoom ? `${Number(currentRoom.price)} Br` : ''}</span>
+      ${game.status === 'WAITING' ? renderSoundToggle() : ''}
     </div>
   `;
   ui += renderStatsBar(game, totalBalance);
-  ui += renderWinnersTicker();
-
-  ui += `
-    <div class="controls-row">
-      <div class="toggle-container ${autoMarkEnabled ? 'is-on' : ''}" id="toggle-automark">
-        <span class="toggle-bolt" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg>
-        </span>
-        <span class="toggle-label">Auto Mode</span>
-        <span class="toggle-state" id="automark-state">${autoMarkEnabled ? 'ON' : 'OFF'}</span>
-        <input type="checkbox" id="automark-cb" class="automark-input" ${autoMarkEnabled ? 'checked' : ''}>
-      </div>
-      ${renderSoundToggle()}
-      <button id="btn-howto" class="help-chip" aria-label="How to play">?</button>
-    </div>
-  `;
 
   if (game.status === 'WAITING') {
+    preloadNumberClips();
     currentIntervalSec = Math.max(1, Number(runtimeConfig.gameIntervalSec) || 120);
 
     let initialTimer = '--:--';
@@ -586,12 +552,10 @@ const syncShelfUI = (container, game) => {
     const num = Number(cell.dataset.num);
     const mine = myCardNumbers.has(num);
     const taken = takenCardsList.has(num) && !mine;
-    const pending = pendingBuys.has(num) || pendingCancels.has(num);
     cell.classList.toggle('selected', mine);
     cell.classList.toggle('taken', taken);
     cell.classList.toggle('available', !mine && !taken && !atLimit);
     cell.classList.toggle('locked', !mine && !taken && atLimit);
-    cell.classList.toggle('pending', pending);
   });
 
   const countEl = container.querySelector('.shelf-count');
@@ -608,7 +572,7 @@ const syncShelfUI = (container, game) => {
     const panel = container.querySelector('.waiting-panel');
     if (panel) panel.insertAdjacentElement('afterend', stack);
   }
-  const sig = myCards.map((card) => card.cardNumber).join(',');
+  const sig = myCards.map((card) => `${card.id}:${card.cardNumber}`).join(',');
   if (stack.dataset.sig !== sig) {
     stack.dataset.sig = sig;
     stack.innerHTML = myCards
@@ -622,7 +586,7 @@ const refreshShelf = () => {
   cachedGame.cards = myCards;
   cachedGame.takenCardNumbers = Array.from(takenCardsList);
   syncShelfUI(playContainer, cachedGame);
-  updateStat('wallet', totalBalanceOf(cachedGame));
+  updateStat('wallet', Math.max(0, totalBalanceOf(cachedGame) + walletDelta));
 };
 
 const checkBingoOnCard = (grid) => {
@@ -675,11 +639,13 @@ const autoCallBingo = async () => {
   }
 };
 
-// One-tap buy: tapping a free card number buys it immediately. The cell shows
-// "Checking" while the server replies. If the buy fails, the cell becomes
-// available again; if someone else got it first, it becomes taken.
+// One-tap buy: the card is shown immediately (the server grid is deterministic
+// from game id + card number) while the purchase request runs in the
+// background. If the request fails it is rolled back; a 409 leaves the number
+// taken by the other player.
 const pendingBuys = new Set();
 const pendingCancels = new Set();
+
 const buyCardNow = async (num) => {
   const maxCards = runtimeConfig.maxCardsPerGame || cachedGame?.settings?.maxCardsPerGame || 5;
   if (takenCardsList.has(num) || pendingBuys.has(num) || pendingCancels.has(num)) return;
@@ -687,14 +653,30 @@ const buyCardNow = async (num) => {
     showToast(`Card limit reached (${maxCards}). Tap one of your cards to release it.`, 'info');
     return;
   }
+  if (!currentGameId) return;
+
+  const price = Number(runtimeConfig.cardPrice ?? currentRoom?.price ?? 0);
+  const provisional = {
+    id: `pending-${num}`,
+    cardNumber: num,
+    gridData: generateCardGridFor(currentGameId, num),
+    pending: true
+  };
+
   pendingBuys.add(num);
+  walletDelta -= price;
+  myCards.push(provisional);
   refreshShelf();
 
   try {
     const result = await buyCard(num, activeRoomId);
     playSound('purchase');
 
-    if (result.card) myCards.push(result.card);
+    if (result.card) {
+      const index = myCards.findIndex((card) => card.pending && card.cardNumber === num);
+      if (index >= 0) myCards[index] = result.card;
+      else myCards.push(result.card);
+    }
     takenCardsList.add(num);
     if (result.user && cachedGame) cachedGame.user = result.user;
 
@@ -703,35 +685,45 @@ const buyCardNow = async (num) => {
     const message = error?.response?.data?.error || 'Failed to buy card';
     showToast(message, 'error');
 
+    myCards = myCards.filter((card) => !(card.pending && card.cardNumber === num));
     if (error?.response?.status === 409) {
       // Another player got it first: it stays taken.
       takenCardsList.add(num);
     }
   } finally {
     pendingBuys.delete(num);
+    walletDelta += price;
     refreshShelf();
   }
 };
 
-// Tap a selected card again to release it. The server refunds the stakes and
-// the number goes back to the free shelf at once.
+// Tap a selected card again to release it. The cell and card clear at once,
+// then the server refund is reconciled in the background.
 const cancelCardNow = async (num) => {
   if (pendingCancels.has(num) || pendingBuys.has(num)) return;
+  const index = myCards.findIndex((card) => card.cardNumber === num);
+  if (index < 0 || myCards[index].pending) return;
+
+  const card = myCards[index];
+  const price = Number(runtimeConfig.cardPrice ?? currentRoom?.price ?? 0);
   pendingCancels.add(num);
+  myCards.splice(index, 1);
+  walletDelta += price;
   refreshShelf();
 
   try {
     const result = await cancelCard(num, activeRoomId);
-    myCards = myCards.filter((card) => card.cardNumber !== num);
     takenCardsList.delete(num);
     if (result.user && cachedGame) cachedGame.user = result.user;
 
     playSound('purchase');
     // The card goes back to the shelf without a popup.
   } catch (error) {
+    myCards.splice(Math.min(index, myCards.length), 0, card);
     showToast(error?.response?.data?.error || 'Could not release this card.', 'error');
   } finally {
     pendingCancels.delete(num);
+    walletDelta -= price;
     refreshShelf();
   }
 };
@@ -740,17 +732,6 @@ const bindStaticEvents = (container) => {
   container.onclick = (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
-
-    // The whole Auto Mode pill is a tap target, not only the small box.
-    const autoToggle = target.closest('#toggle-automark');
-    if (autoToggle && target.id !== 'automark-cb' && !target.closest('label')) {
-      const cb = autoToggle.querySelector('#automark-cb');
-      if (cb) {
-        cb.checked = !cb.checked;
-        cb.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      return;
-    }
 
     const selectCell = target.closest('.select-card-cell');
     if (selectCell) {
@@ -799,18 +780,6 @@ const bindStaticEvents = (container) => {
       return;
     }
 
-    const bingoCell = target.closest('.bingo-cell');
-    if (bingoCell && !autoMarkEnabled && !bingoCell.classList.contains('free')) {
-      const num = Number(bingoCell.dataset.num);
-      if (drawnNumbers.has(num)) {
-        bingoCell.classList.toggle('marked');
-        autoCallBingo();
-      } else {
-        showToast('That number has not been drawn yet!', 'warning');
-      }
-      return;
-    }
-
     const id = target.closest('button')?.id;
     if (!id) return;
 
@@ -824,7 +793,6 @@ const bindStaticEvents = (container) => {
       if (playContainer) updatePlayUI(playContainer, cachedGame);
     } else if (id === 'btn-retry-game') renderPlay(container);
     else if (id === 'btn-refresh-game') renderPlay(container);
-    else if (id === 'btn-howto') showHowToModal();
     else if (id === 'btn-claim-streak') {
       const button = target.closest('button');
       if (button) {
@@ -841,31 +809,6 @@ const bindStaticEvents = (container) => {
           showToast(error?.response?.data?.error || 'Could not claim the streak.', 'error');
           if (button) button.disabled = false;
         });
-    }
-  };
-
-  container.onchange = (event) => {
-    const target = event.target;
-    if (target instanceof HTMLInputElement && target.id === 'automark-cb') {
-      autoMarkEnabled = target.checked;
-      localStorage.setItem('joybingo_automark', String(autoMarkEnabled));
-
-      const stateEl = document.getElementById('automark-state');
-      if (stateEl) stateEl.textContent = autoMarkEnabled ? 'ON' : 'OFF';
-
-      const toggleEl = document.getElementById('toggle-automark');
-      if (toggleEl) toggleEl.classList.toggle('is-on', autoMarkEnabled);
-
-      // Update marks in place instead of re-rendering the whole page.
-      // Turning Auto Mode on marks every called number. Turning it off keeps
-      // the marks that are already there, so the card never goes blank.
-      if (autoMarkEnabled) {
-        container.querySelectorAll('.bingo-cell:not(.free)').forEach((cell) => {
-          const num = Number(cell.dataset.num);
-          cell.classList.toggle('marked', drawnNumbers.has(num));
-        });
-      }
-      autoCallBingo();
     }
   };
 };
@@ -998,31 +941,12 @@ socket.on('card_released', async (data) => {
   }
 });
 
-socket.on('winner_ticker', (data) => {
-  if (!data?.winners?.length) return;
-  cachedWinners = [
-    {
-      name: data.winners.join(' & '),
-      prize: Number(data.prize || 0),
-      endedAt: data.endedAt || new Date().toISOString()
-    },
-    ...cachedWinners
-  ].slice(0, 10);
-
-  const ticker = document.querySelector('.winners-ticker');
-  if (ticker) {
-    ticker.outerHTML = renderWinnersTicker();
-  } else {
-    const liveStrip = document.querySelector('.live-strip');
-    if (liveStrip) liveStrip.insertAdjacentHTML('afterend', renderWinnersTicker());
-  }
-});
-
 // The round did not start (too few players). The server refunded every card,
 // so the player does not lose money for a game that never happened.
 const onCardsRefunded = async (data) => {
   if (!data || (currentGameId && data.gameId && data.gameId !== currentGameId)) return;
   myCards = [];
+  walletDelta = 0;
   pendingBingoClaims.clear();
   submittedBingoClaims.clear();
   if (cachedGame) {
@@ -1050,7 +974,7 @@ socket.on('number_drawn', (data) => {
   // Reconnects can replay a tick; ignore a number we already have.
   if (drawnNumbers.has(data.number)) return;
 
-  playSound('ballCall');
+  playNumberCall(data.number);
   drawnNumbers.add(data.number);
   drawnHistory.push(data.number);
   if (cachedGame) cachedGame.drawnNumbers = [...drawnHistory];
@@ -1065,11 +989,9 @@ socket.on('number_drawn', (data) => {
     if (layout) layout.insertAdjacentHTML('beforebegin', renderBallHistory());
   }
 
-  if (autoMarkEnabled) {
-    document.querySelectorAll(`.bingo-cell[data-num="${data.number}"]`).forEach((cell) => {
-      cell.classList.add('marked');
-    });
-  }
+  document.querySelectorAll(`.bingo-cell[data-num="${data.number}"]`).forEach((cell) => {
+    cell.classList.add('marked');
+  });
 
   autoCallBingo();
 });
@@ -1101,6 +1023,7 @@ socket.on('new_game_waiting', (data) => {
   stopLocalTimer();
   currentGameId = data?.gameId || null;
   myCards = [];
+  walletDelta = 0;
   pendingBingoClaims.clear();
   submittedBingoClaims.clear();
   drawnNumbers = new Set();
@@ -1223,73 +1146,4 @@ const showWinnerCelebration = (data, isMe) => {
   });
   document.addEventListener('keydown', onKey);
   setTimeout(close, 9000);
-};
-
-const showHowToModal = () => {
-  if (document.getElementById('howto-overlay')) return;
-  const overlay = document.createElement('div');
-  overlay.id = 'howto-overlay';
-  overlay.className = 'howto-overlay';
-  const maxCards = runtimeConfig.maxCardsPerGame || 5;
-  const wager = runtimeConfig.wagerMultiplier || 5;
-  overlay.innerHTML = `
-    <div class="howto-sheet">
-      <span class="howto-orb" aria-hidden="true"></span>
-      <span class="howto-grab" aria-hidden="true"></span>
-      <div class="howto-head">
-        <div class="howto-head-text">
-          <span class="howto-kicker">Relax Bingo guide</span>
-          <h3>How to play</h3>
-          <p class="howto-sub">Win a round in 4 simple steps.</p>
-        </div>
-        <button id="btn-howto-close" class="howto-close" aria-label="Close">×</button>
-      </div>
-      <div class="howto-list">
-        <div class="howto-step">
-          <span class="howto-step-icon" aria-hidden="true">🎟️</span>
-          <div class="howto-step-body">
-            <span class="howto-step-title">Buy a card</span>
-            <p>Tap any free number to select it. Tap your card again to release it. You can hold up to ${maxCards} cards in one round.</p>
-          </div>
-          <span class="howto-step-num" aria-hidden="true">1</span>
-        </div>
-        <div class="howto-step">
-          <span class="howto-step-icon" aria-hidden="true">🖍️</span>
-          <div class="howto-step-body">
-            <span class="howto-step-title">Mark the numbers</span>
-            <p>Auto Mode marks every called ball for you. Or tap the cells yourself.</p>
-          </div>
-          <span class="howto-step-num" aria-hidden="true">2</span>
-        </div>
-        <div class="howto-step">
-          <span class="howto-step-icon" aria-hidden="true">✨</span>
-          <div class="howto-step-body">
-            <span class="howto-step-title">Complete a line</span>
-            <p>A full row, column, diagonal, or all four corners wins the pot.</p>
-          </div>
-          <span class="howto-step-num" aria-hidden="true">3</span>
-        </div>
-        <div class="howto-step">
-          <span class="howto-step-icon" aria-hidden="true">🏆</span>
-          <div class="howto-step-body">
-            <span class="howto-step-title">Win automatically</span>
-            <p>The server checks every card after every ball. You never miss a win.</p>
-          </div>
-          <span class="howto-step-num" aria-hidden="true">4</span>
-        </div>
-      </div>
-      <div class="howto-tip">
-        <span class="howto-tip-icon" aria-hidden="true">💡</span>
-        <p>Bonus winnings unlock after ${wager}× wagering. Claim your daily streak and invite friends for extra bonus balance.</p>
-      </div>
-      <button id="btn-howto-ok" class="btn howto-cta">Got it, let's play</button>
-    </div>
-  `;
-  document.body.appendChild(overlay);
-  const close = () => overlay.remove();
-  overlay.querySelector('#btn-howto-close')?.addEventListener('click', close);
-  overlay.querySelector('#btn-howto-ok')?.addEventListener('click', close);
-  overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) close();
-  });
 };
