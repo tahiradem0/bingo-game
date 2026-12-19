@@ -17,16 +17,18 @@ const POSITIVE_TYPES = new Set(['DEPOSIT', 'WINNING', 'BONUS', 'REFERRAL']);
 
 export const renderHistory = async (container) => {
   container.innerHTML = `
-    <div class="page-head">
-      <h1>History</h1>
-    </div>
-    <div class="panel-card">
-      <span class="panel-label">RECENT WINNERS</span>
-      <div class="winners-list"><div class="empty-note">Loading winners...</div></div>
-    </div>
-    <div class="panel-card">
-      <span class="panel-label">YOUR TRANSACTIONS</span>
-      <div class="history-list"><div class="empty-note">Loading history...</div></div>
+    <div class="history-page">
+      <div class="page-head">
+        <h1>History</h1>
+      </div>
+      <div class="panel-card">
+        <span class="panel-label">Recent winners</span>
+        <div class="winners-list"><div class="empty-note">Loading winners...</div></div>
+      </div>
+      <div class="panel-card">
+        <span class="panel-label">Your transactions</span>
+        <div class="history-list"><div class="empty-note">Loading history...</div></div>
+      </div>
     </div>
   `;
 

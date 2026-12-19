@@ -861,6 +861,87 @@ label {
   white-space: nowrap;
 }
 
+/* Minimal History page: flat cards, light dividers, quiet labels. */
+.history-page .page-head {
+  margin: 0 2px 10px;
+}
+
+.history-page .page-head h1 {
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+}
+
+.history-page .panel-card {
+  background: #ffffff;
+  border: 1px solid rgba(123, 44, 191, 0.1);
+  border-radius: 16px;
+  padding: 14px 16px 6px;
+  margin-bottom: 12px;
+  box-shadow: none;
+}
+
+.history-page .panel-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: #8a76a3;
+  margin-bottom: 2px;
+}
+
+.history-page .winners-list {
+  margin-top: 2px;
+}
+
+.history-page .history-row {
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(123, 44, 191, 0.08);
+}
+
+.history-page .winner-left {
+  gap: 8px;
+}
+
+.history-page .winner-rank {
+  width: 16px;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  color: #a08cb8;
+  font-size: 0.7rem;
+  font-weight: 600;
+  justify-content: flex-start;
+}
+
+.history-page .history-type {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: #2f1a47;
+}
+
+.history-page .history-date {
+  font-size: 0.64rem;
+  color: #9382a8;
+  margin-top: 1px;
+}
+
+.history-page .history-amount {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.history-page .history-amount.plus {
+  color: #1f8a5b;
+}
+
+.history-page .history-amount.minus {
+  color: #c0392b;
+}
+
+.history-page .empty-note {
+  padding: 12px 0;
+}
+
 /* ── Wallet deposit / withdraw sub screen ────────────────────────── */
 .sub-head {
   display: flex;
