@@ -230,23 +230,14 @@ const loadView = (tabId) => {
   }
 };
 
-// Start the application. Inside Telegram we skip the landing click and boot
-// immediately; in a normal browser the landing button remains as a fallback.
-const btnLandingPlay = document.getElementById('btn-landing-play');
-const landingProgressContainer = document.getElementById('landing-progress-container');
-const landingProgressFill = document.getElementById('landing-progress-fill');
-const landingProgressText = document.getElementById('landing-progress-text');
+// The splash shows the logo while init() runs, then fades straight into the
+// app. There is no Play button and no loading bar: every entry path boots
+// automatically. A browser that is not allowed to run the Mini App outside
+// Telegram keeps the "Open in Telegram" fallback below.
 const landingPage = document.getElementById('landing-page');
 const appContainer = document.getElementById('app');
 
-const boot = (showProgress) => {
-  if (showProgress && landingProgressContainer) {
-    btnLandingPlay.style.display = 'none';
-    landingProgressContainer.style.display = 'block';
-    if (landingProgressFill) landingProgressFill.style.width = '35%';
-    if (landingProgressText) landingProgressText.innerText = 'Connecting...';
-  }
-
+const boot = () => {
   return init().then(() => {
     const hideLanding = () => {
       if (landingPage) {
@@ -257,14 +248,7 @@ const boot = (showProgress) => {
       }
       appContainer.style.display = 'block';
     };
-
-    if (showProgress) {
-      if (landingProgressFill) landingProgressFill.style.width = '100%';
-      if (landingProgressText) landingProgressText.innerText = 'Ready!';
-      setTimeout(hideLanding, 150);
-    } else {
-      hideLanding();
-    }
+    hideLanding();
   });
 };
 
@@ -370,11 +354,10 @@ socket.on('deposit_updated', (data) => {
       window.Telegram.WebApp.ready();
       window.Telegram.WebApp.expand();
     }
-    boot(false);
+    boot();
     verifyPendingDeposit();
   } else if (browserAllowed) {
-    if (btnLandingPlay) btnLandingPlay.addEventListener('click', () => boot(true));
-    else boot(false);
+    boot();
   } else {
     const botUrl = import.meta.env.VITE_TELEGRAM_BOT_URL || 'https://t.me/relaxbingo0_bot';
     landingPage.innerHTML = `

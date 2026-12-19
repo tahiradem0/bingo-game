@@ -77,25 +77,26 @@
   flex: 0 0 auto;
 }
 
-/* Streak card closes the waiting panel, under the card picker. */
-.waiting-panel .streak-card {
+/* Daily streak closes the room, under the waiting panel and card preview. */
+.streak-card {
   margin: 8px 0 0;
 }
 
-/* Stats bar: one tile per number. The prize tile has its own tinted plate. */
+/* Stats header: four separate soft tiles. The fixed sizes leave room for the
+   shadows and keep all four aligned on narrow phones. */
 .stats-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  gap: 6px;
   padding: 0;
 }
 
 .stat-item {
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
-  padding: 6px 3px;
-  border-radius: 5px;
+  gap: 3px;
+  padding: 8px 4px 7px;
+  border-radius: 12px;
 }
 
 .stat-item + .stat-item::before {
@@ -116,8 +117,8 @@
 }
 
 .stat-label {
-  font-size: 0.58rem;
-  letter-spacing: 0.4px;
+  font-size: 0.55rem;
+  letter-spacing: 0.8px;
 }
 
 .stat-body {
@@ -130,23 +131,14 @@
   align-items: baseline;
   justify-content: center;
   gap: 3px;
-  font-size: 0.95rem;
+  font-size: 1.02rem;
 }
 
 .stat-value small {
-  font-size: 0.48rem;
+  font-size: 0.5rem;
   font-weight: 800;
   letter-spacing: 0.2px;
-  opacity: 0.7;
-}
-
-.stat-item.highlight {
-  background: rgba(255, 204, 0, 0.12);
-  border: 1px solid rgba(255, 204, 0, 0.3);
-}
-
-.stat-item.highlight .stat-label {
-  color: rgba(255, 214, 80, 0.9);
+  opacity: 0.75;
 }
 
 /* Streak: all seven days fit on one row, nothing is cut off. */
@@ -391,9 +383,9 @@
   }
 }
 
-/* ── Landing page: bold arcade look ───────────────────────────────── */
+/* ── Landing page: purple arcade splash with the Relax Bingo logo ─── */
 .landing-page {
-  background: radial-gradient(circle at 50% 30%, #1fd8ff 0%, #0096d1 38%, #005f92 70%, #03314d 100%);
+  background: radial-gradient(circle at 50% 34%, #9b4de0 0%, #6b21a8 34%, #3b0f6b 68%, #140726 100%);
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
 }
 
@@ -403,67 +395,177 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: radial-gradient(circle at 50% 42%, rgba(0, 0, 0, 0) 46%, rgba(2, 20, 34, 0.26) 100%);
+  background: radial-gradient(circle at 50% 40%, rgba(0, 0, 0, 0) 42%, rgba(8, 2, 24, 0.42) 100%);
 }
 
 .sunburst {
-  opacity: 0.85;
+  background: repeating-conic-gradient(from 0deg, rgba(255, 214, 102, 0.15) 0deg 9deg, transparent 9deg 18deg);
+  animation-duration: 46s;
+  opacity: 0.7;
 }
 
-.landing-brand {
+.landing-logo {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 40px;
-  font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
-  font-size: clamp(2.3rem, 11.5vw, 3.3rem);
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: #ffffff;
-  text-shadow: 0 3px 0 rgba(0, 45, 70, 0.45), 0 16px 34px rgba(0, 0, 0, 0.38);
-  animation: float 4s ease-in-out infinite;
+  animation: logoFloat 4.6s ease-in-out infinite;
 }
 
-.landing-brand b {
+.logo-emblem {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 16px;
+}
+
+.logo-halo {
+  position: absolute;
+  inset: -16px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #ffe066, #ff9f1a, #fff3b0, #ffb300, #ff7a00, #ffe066);
+  filter: blur(18px);
+  opacity: 0.55;
+  animation: haloSpin 9s linear infinite;
+}
+
+.logo-ball {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 32% 26%, #ffffff 0%, #f5e9ff 18%, #d8b4fe 42%, #9333ea 74%, #4c1d95 100%);
+  border: 4px solid #ffcf3f;
+  box-shadow:
+    0 0 0 6px rgba(255, 255, 255, 0.12),
+    inset -10px -12px 20px rgba(46, 16, 101, 0.5),
+    inset 8px 10px 16px rgba(255, 255, 255, 0.55),
+    0 16px 34px rgba(8, 0, 26, 0.55);
+}
+
+.logo-ball::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: 20px;
+  width: 38px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.65);
+  transform: rotate(-24deg);
+  filter: blur(2px);
+}
+
+.logo-ball-letter {
+  font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
+  font-size: 3.4rem;
   font-weight: 400;
-  letter-spacing: 2px;
-  transform: rotate(-1.5deg);
-  text-shadow: none;
-  background: linear-gradient(180deg, #fffbe0 0%, #ffe066 42%, #ffb300 100%);
+  line-height: 1;
+  color: #ffffff;
+  text-shadow: 0 3px 0 #5b1896, 0 7px 14px rgba(20, 0, 50, 0.45);
+  transform: translateY(-2px);
+}
+
+.logo-word {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
+  text-transform: uppercase;
+  line-height: 0.86;
+  transform: rotate(-2deg);
+}
+
+.logo-relax {
+  font-size: clamp(2.1rem, 11vw, 3rem);
+  letter-spacing: 3px;
+  color: #ffffff;
+  text-shadow: 0 3px 0 #4c1d95, 0 6px 0 #2e1065, 0 16px 26px rgba(6, 0, 20, 0.5);
+}
+
+.logo-bingo {
+  margin-top: 6px;
+  font-size: clamp(3rem, 15.5vw, 4.2rem);
+  letter-spacing: 4px;
+  background: linear-gradient(180deg, #fffbe0 0%, #ffe066 36%, #ffb300 70%, #ff8a00 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 2px 0 rgba(150, 78, 0, 0.45)) drop-shadow(0 10px 20px rgba(255, 190, 40, 0.28));
+  filter: drop-shadow(0 3px 0 #8f4300) drop-shadow(0 6px 0 #5f2b00) drop-shadow(0 14px 18px rgba(6, 0, 20, 0.5));
 }
 
-.landing-play-btn {
-  font-family: 'Bungee', 'Outfit', system-ui, sans-serif;
-  font-size: 1.18rem;
-  font-weight: 400;
-  letter-spacing: 1.5px;
-  min-height: 64px;
-  padding: 18px 34px;
-  border-radius: 18px;
-  background: linear-gradient(180deg, #ffe680 0%, #ffbb1c 48%, #f08c00 100%);
-  color: #231600;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
-  border: 2px solid rgba(255, 255, 255, 0.72);
-  box-shadow: 0 8px 0 #b35c00, 0 20px 34px rgba(0, 12, 20, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.65);
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+.logo-swoosh {
+  width: min(78vw, 300px);
+  height: 10px;
+  margin-top: 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #ffe066 15%, #ffb300 50%, #ffe066 85%, transparent);
+  box-shadow: 0 4px 16px rgba(255, 180, 0, 0.6);
 }
 
-.landing-play-btn:active {
-  transform: translateY(5px);
-  box-shadow: 0 3px 0 #b35c00, 0 10px 20px rgba(0, 12, 20, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.65);
+.logo-spark {
+  position: absolute;
+  z-index: 2;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: #ffe680;
+  text-shadow: 0 0 12px rgba(255, 220, 100, 0.9);
+  animation: sparkTwinkle 2.4s ease-in-out infinite;
 }
 
-.landing-content .progress-text {
-  font-family: 'Outfit', system-ui, sans-serif;
-  font-weight: 800;
-  letter-spacing: 0.5px;
+.logo-spark-1 {
+  top: 6px;
+  left: calc(50% - 92px);
+}
+
+.logo-spark-2 {
+  top: 40px;
+  right: calc(50% - 96px);
+  font-size: 0.8rem;
+  animation-delay: 0.7s;
+}
+
+.logo-spark-3 {
+  bottom: 52px;
+  left: calc(50% - 88px);
+  font-size: 0.7rem;
+  animation-delay: 1.3s;
+}
+
+@keyframes logoFloat {
+
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes haloSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sparkTwinkle {
+
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8) rotate(0deg);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(18deg);
+  }
 }
 
 /* ── Deposit / Withdraw: plain black, formal, high contrast ───────── */

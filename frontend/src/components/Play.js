@@ -458,7 +458,6 @@ const updatePlayUI = (container, game) => {
       `;
     }
 
-    ui += renderStreakCard();
     ui += `</div>`;
 
     if (myCards.length > 0) {
@@ -468,6 +467,11 @@ const updatePlayUI = (container, game) => {
         .join('');
       ui += `</div>`;
     }
+
+    // Daily streak lives under everything: below the waiting panel and below
+    // the previewed cards, so selecting a card never leaves it sandwiched
+    // between the picker and the card.
+    ui += renderStreakCard();
   } else if (game.status === 'ACTIVE') {
     ui += renderBallHistory();
     ui += `<div class="active-game-layout">`;
