@@ -2043,7 +2043,7 @@ router.get('/game/recent-winners', async (_req, res) => {
     const users = winnerIds.length
       ? await prisma.user.findMany({
           where: { id: { in: winnerIds } },
-          select: { id: true, username: true, firstName: true }
+          select: { id: true, firstName: true }
         })
       : [];
     const userById = new Map(users.map((user) => [user.id, user]));
@@ -2059,7 +2059,8 @@ router.get('/game/recent-winners', async (_req, res) => {
         const user = userById.get(id);
         return {
           id: `${game.id}-${index}`,
-          name: user?.username || user?.firstName || 'A player',
+          // Show only the first name here, never the Telegram username.
+          name: user?.firstName || 'A player',
           prize: Math.round((payouts[index] ?? 0) * 100) / 100,
           cardPrice: Number(game.cardPrice || 0),
           endedAt: game.endTime
