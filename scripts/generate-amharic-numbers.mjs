@@ -1,5 +1,6 @@
 // Generates the Amharic number clips (1-75) played by the caller in the game
-// room. Run manually when the clips need to change:
+// room using Microsoft's neural Ameha voice (am-ET-AmehaNeural). Run manually
+// when the clips need to change:
 //   node scripts/generate-amharic-numbers.mjs
 // The generated MP3 files are committed under frontend/public/audio/am so the
 // deployed Mini App never depends on a TTS service at runtime.
@@ -7,6 +8,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+
+const VOICE = 'am-ET-AmehaNeural';
 
 const ONES = ['', 'አንድ', 'ሁለት', 'ሶስት', 'አራት', 'አምስት', 'ስድስት', 'ሰባት', 'ስምንት', 'ዘጠኝ'];
 const TENS = ['', 'አስር', 'ሃያ', 'ሰላሳ', 'አርባ', 'ሃምሳ', 'ስድሳ', 'ሰባ'];
@@ -21,8 +25,24 @@ export function amharicNumber(number) {
   return ones === 0 ? TENS[tens] : `${TENS[tens]} ${ONES[ones]}`;
 }
 
-const URL_TEMPLATE =
-  'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=am&q=';
+const synthesize = (tts, word) => {
+  const { audioStream } = tts.toStream(word);
+  const chunks = [];
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out synthesizing "${word}"`)), 45000);
+    const finish = () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks));
+    };
+    audioStream.on('data', (chunk) => chunks.push(chunk));
+    audioStream.on('end', finish);
+    audioStream.on('close', finish);
+    audioStream.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+};
 
 async function main() {
   const outDir = path.resolve(
@@ -31,24 +51,22 @@ async function main() {
   );
   await mkdir(outDir, { recursive: true });
 
-  for (let number = 1; number <= 75; number++) {
-    const word = amharicNumber(number);
-    const response = await fetch(`${URL_TEMPLATE}${encodeURIComponent(word)}`, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+  const tts = new MsEdgeTTS({ connectionTimeoutMs: 20000, synthesisTimeoutMs: 45000 });
+  await tts.setMetadata(VOICE, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+
+  try {
+    for (let number = 1; number <= 75; number++) {
+      const word = amharicNumber(number);
+      const bytes = await synthesize(tts, word);
+      if (bytes.length < 1000) {
+        throw new Error(`TTS clip for ${number} (${word}) looks too small (${bytes.length} bytes)`);
       }
-    });
-    if (!response.ok) {
-      throw new Error(`TTS request failed for ${number} (${word}): HTTP ${response.status}`);
+      await writeFile(path.join(outDir, `${number}.mp3`), bytes);
+      console.log(`${String(number).padStart(2, ' ')}  ${word}  ${bytes.length} bytes`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length < 1000) {
-      throw new Error(`TTS clip for ${number} (${word}) looks too small (${bytes.length} bytes)`);
-    }
-    await writeFile(path.join(outDir, `${number}.mp3`), bytes);
-    console.log(`${String(number).padStart(2, ' ')}  ${word}  ${bytes.length} bytes`);
-    await new Promise((resolve) => setTimeout(resolve, 120));
+  } finally {
+    tts.close();
   }
 }
 

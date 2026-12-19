@@ -332,22 +332,22 @@ label {
 .room-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .room-back {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   flex: 0 0 auto;
-  border-radius: 50%;
-  border: none;
-  background: rgba(247, 241, 253, 0.94);
+  border-radius: 6px;
+  border: 1px solid rgba(123, 44, 191, 0.16);
+  background: rgba(250, 246, 255, 0.94);
   color: #5c168f;
-  font-size: 1.6rem;
+  font-size: 1.5rem;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 0 4px 10px rgba(60, 20, 100, 0.15);
+  box-shadow: 0 2px 6px rgba(60, 20, 100, 0.1);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -357,17 +357,17 @@ label {
 .room-title {
   flex: 1;
   font-weight: 800;
-  font-size: 1.1rem;
+  font-size: 1.05rem;
   color: #3b1560;
 }
 
 .room-price {
-  padding: 5px 12px;
-  border-radius: 999px;
+  padding: 5px 9px;
+  border-radius: 4px;
   background: #7b2cbf;
   color: #ffffff;
   font-weight: 800;
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   white-space: nowrap;
 }
 
@@ -872,20 +872,28 @@ label {
 }
 
 /* ── Game room (waiting / active) ────────────────────────────────── */
+#view-play {
+  padding: 8px 8px 8px;
+}
+
 .play-loading-text {
   color: #5c168f;
   font-weight: 700;
 }
 
 .stats-bar {
-  background: rgba(250, 246, 255, 0.94);
-  border: 1px solid rgba(123, 44, 191, 0.14);
-  border-radius: 22px;
-  box-shadow: 0 8px 20px rgba(60, 20, 100, 0.12);
-  margin-bottom: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  margin-bottom: 8px;
 }
 
 .stat-item {
+  background: rgba(250, 246, 255, 0.94);
+  border: 1px solid rgba(123, 44, 191, 0.16);
+  border-radius: 5px;
+  box-shadow: 0 1px 3px rgba(60, 20, 100, 0.08);
   color: #3b1560;
 }
 
@@ -899,7 +907,7 @@ label {
 
 .stat-item.highlight {
   background: #f2e8fb;
-  border: 1px solid rgba(123, 44, 191, 0.24);
+  border: 1px solid rgba(123, 44, 191, 0.28);
 }
 
 .stat-item.highlight .stat-label {
@@ -939,13 +947,14 @@ label {
   background: rgba(250, 246, 255, 0.94);
   color: #5c168f;
   border: 1px solid rgba(123, 44, 191, 0.16);
-  box-shadow: 0 4px 12px rgba(60, 20, 100, 0.1);
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(60, 20, 100, 0.1);
 }
 
 .room-bar .sound-toggle {
-  width: 38px;
-  height: 38px;
-  border-radius: 13px;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
 }
 
 .winners-ticker {
@@ -971,7 +980,10 @@ label {
 .waiting-panel {
   background: rgba(250, 246, 255, 0.94);
   border: 1px solid rgba(123, 44, 191, 0.18);
-  box-shadow: 0 10px 24px rgba(60, 20, 100, 0.14);
+  border-radius: 8px;
+  padding: 8px 6px;
+  margin: 0 0 8px;
+  box-shadow: 0 2px 8px rgba(60, 20, 100, 0.1);
   color: #3b1560;
 }
 
@@ -980,6 +992,9 @@ label {
 }
 
 .countdown {
+  margin: 2px 0 6px;
+  font-size: 2.4rem;
+  letter-spacing: 0.5px;
   color: #3b1560;
   filter: none;
   text-shadow: none;
@@ -1005,19 +1020,28 @@ label {
 }
 
 .countdown-track {
+  width: 100%;
+  height: 4px;
+  margin: 0 0 8px;
+  border-radius: 2px;
   background: #e5d7f5;
 }
 
 .countdown-fill {
   background: linear-gradient(90deg, #9b4de0, #5c168f);
+  border-radius: 2px;
+  box-shadow: none;
 }
 
 .shelf-head {
-  color: #d8c7ee;
+  margin-bottom: 5px;
+  font-size: 0.62rem;
+  letter-spacing: 0.8px;
+  color: #7a5c9c;
 }
 
 .shelf-count {
-  color: #c084fc;
+  color: #5c168f;
 }
 
 .card-selection-grid {
@@ -1035,30 +1059,30 @@ label {
 .buy-grid-wrap {
   background: linear-gradient(180deg, #1c0f2e, #140a22);
   border: 1px solid rgba(155, 77, 224, 0.35);
-  border-radius: 16px;
-  padding: 8px;
-  box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.45);
+  border-radius: 8px;
+  padding: 4px 5px 5px;
+  box-shadow: none;
 }
 
 .select-card-cell {
-  background: linear-gradient(180deg, #2a1745, #1e1033);
+  background: #2a1745;
   color: #e4d4f7;
-  border: 1px solid rgba(155, 77, 224, 0.3);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 4px rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(155, 77, 224, 0.32);
+  box-shadow: none;
 }
 
 .select-card-cell.available:hover {
-  background: linear-gradient(180deg, #3a2060, #2a1745);
+  background: #3a2060;
   color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 8px rgba(0, 0, 0, 0.4);
+  box-shadow: none;
 }
 
 .select-card-cell.selected,
 .select-card-cell.selected:hover {
-  background: linear-gradient(180deg, #a855f7, #7b2cbf) !important;
+  background: #8b3fd6 !important;
   color: #ffffff !important;
   border: 1px solid #c084fc !important;
-  box-shadow: 0 2px 6px rgba(20, 8, 40, 0.35) !important;
+  box-shadow: none !important;
 }
 
 .select-card-cell.taken {
@@ -1069,12 +1093,15 @@ label {
 }
 
 .select-card-cell.taken.pending {
-  background: rgba(168, 85, 247, 0.35);
+  background: #8b3fd6;
   color: #ffffff;
-  border-color: rgba(192, 132, 252, 0.8);
+  border-color: #c084fc;
 }
 
 .grid-legend {
+  margin-top: 4px;
+  gap: 8px;
+  font-size: 9.5px;
   color: #b9a3d6;
 }
 
@@ -1087,20 +1114,19 @@ label {
 }
 
 .grid-legend .legend-dot.taken {
-  background: #2a1a3d;
-}
-
-.grid-legend .legend-dot.pending {
-  background: #c084fc;
+  background: #241238;
 }
 
 .bingo-card {
   background: #140a22;
-  border: 3px solid #7b2cbf;
-  box-shadow: 0 8px 20px rgba(20, 8, 40, 0.45);
+  border: 2px solid #7b2cbf;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(20, 8, 40, 0.3);
 }
 
 .bingo-header {
+  font-size: 1rem;
+  letter-spacing: 0.5px;
   text-shadow: none;
 }
 
@@ -1109,44 +1135,52 @@ label {
 .bingo-header span:nth-child(3),
 .bingo-header span:nth-child(4),
 .bingo-header span:nth-child(5) {
-  background: linear-gradient(180deg, #8a3bd0, #6b21a8);
+  background: #6b21a8;
 }
 
 .bingo-grid {
-  background: rgba(155, 77, 224, 0.22);
+  gap: 3px;
+  padding: 3px;
+  background: #140a22;
 }
 
 .bingo-cell {
-  background: linear-gradient(180deg, #2a1745, #1e1033);
+  background: #241238;
   color: #e9dcf9;
+  border: 1px solid rgba(155, 77, 224, 0.35);
+  box-shadow: none;
 }
 
 .bingo-cell.free {
   background: #3a2060;
   color: #c084fc;
+  font-size: 1.3rem;
   text-shadow: none;
   box-shadow: none;
+  border-color: rgba(192, 132, 252, 0.5);
 }
 
 .bingo-cell.marked {
-  background: linear-gradient(135deg, #a855f7, #6b21a8);
+  background: #8b3fd6;
   color: #ffffff;
   text-shadow: none;
-  border-radius: 8px;
+  border-radius: 4px;
   transform: none;
-  box-shadow: 0 3px 8px rgba(107, 33, 168, 0.5);
-  border: 2px solid #e9dcf9;
+  box-shadow: none;
+  border: 1px solid #d8b4fe;
 }
 
 .full-message {
   background: #f2e8fb;
   color: #3b1560;
   border: 1px solid rgba(123, 44, 191, 0.2);
+  border-radius: 6px;
 }
 
 .streak-card {
   background: #f2e8fb;
   border: 1px solid rgba(123, 44, 191, 0.18);
+  border-radius: 6px;
   color: #3b1560;
 }
 

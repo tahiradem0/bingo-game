@@ -403,8 +403,8 @@ const updatePlayUI = (container, game) => {
     `;
 
     // All 400 numbers stay on the shelf so a taken card never disappears.
-    // Each cell shows its real state: selected by you, pending a server
-    // answer, taken by someone else, or free to pick.
+    // Each cell shows its real state: selected by you, taken by someone
+    // else, or free to pick.
     const myCardNumbers = new Set(myCards.map((card) => card.cardNumber));
     const atLimit = myCards.length >= maxCards;
 
@@ -425,7 +425,6 @@ const updatePlayUI = (container, game) => {
             .map((num) => {
               const mine = myCardNumbers.has(num);
               const taken = takenCardsList.has(num) && !mine;
-              const pending = pendingBuys.has(num) || pendingCancels.has(num);
               const state = mine
                 ? 'selected'
                 : taken
@@ -433,14 +432,13 @@ const updatePlayUI = (container, game) => {
                   : atLimit
                     ? 'available locked'
                     : 'available';
-              return `<div class="select-card-cell ${state}${pending ? ' pending' : ''}" data-num="${num}">${num}</div>`;
+              return `<div class="select-card-cell ${state}" data-num="${num}">${num}</div>`;
             })
             .join('')}
         </div>
         <div class="grid-legend">
           <span><i class="legend-dot selected"></i>Yours</span>
           <span><i class="legend-dot available"></i>Free</span>
-          <span><i class="legend-dot pending"></i>Checking</span>
           <span><i class="legend-dot taken"></i>Taken</span>
         </div>
       </div>
