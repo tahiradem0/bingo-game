@@ -37,7 +37,7 @@ export function userAppUrl(telegramId?: string | number | null): string {
   const base = appUrl();
   if (!base) return '';
   const id = String(telegramId ?? '').trim();
-  const token = id ? signSession(id) : null;
+  const token = id ? signSession(id, config.playLinkTtlSeconds) : null;
   if (!token) return base;
   try {
     const url = new URL(base);

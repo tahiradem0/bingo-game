@@ -16,10 +16,8 @@ try {
   if (urlToken) {
     sessionStorage.setItem('AUTH_TOKEN', urlToken);
     usedUrlAuth = true;
-    params.delete('auth');
-    const rest = params.toString();
-    const nextUrl = `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`;
-    window.history.replaceState({}, document.title, nextUrl);
+    // Keep auth in the URL. Telegram keeps the bot's Play button URL for a
+    // long time; if a retry is needed, a reload can still read the token.
   }
 } catch {
   // Private browsing can block storage; initData auth still works.

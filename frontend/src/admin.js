@@ -439,7 +439,7 @@ const renderVerifications = (deposits) => {
         ? `<a href="${escapeHtml(deposit.proofUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7ab8ff;">Open receipt link</a>`
         : '<span style="color:#666;">No receipt link</span>';
       const proofLink = deposit.proofImageName
-        ? `<a href="${getApiBaseUrl()}/admin/verifications/${encodeURIComponent(deposit.id)}/proof" target="_blank" rel="noopener noreferrer" style="color:#7ee68c;">Open screenshot</a>`
+        ? `<button type="button" class="verify-link" data-action="proof">Open screenshot</button>`
         : '';
       const autoCheck = metadata.autoCheck
         ? `<div class="verify-meta"><span>Automatic check: <b>${escapeHtml(metadata.autoCheck)}${
@@ -522,6 +522,19 @@ const fetchVerifications = async () => {
 };
 
 const handleVerificationAction = async (action, id, autoCheck) => {
+  if (action === 'proof') {
+    try {
+      const response = await api.get(`/admin/verifications/${encodeURIComponent(id)}/proof`, {
+        responseType: 'blob'
+      });
+      const url = URL.createObjectURL(response.data);
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      showToast(errorMessage(error, 'Could not open the screenshot.'), 'error');
+    }
+    return;
+  }
   try {
     if (action === 'recheck') {
       const button = document.querySelector(`.verify-card[data-id="${CSS.escape(id)}"] .btn-recheck`);

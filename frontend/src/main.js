@@ -107,12 +107,16 @@ const init = async () => {
   } catch (error) {
     console.error('Initialization error:', error);
     const detail = errorMessage(error, 'The game server did not respond.');
+    const needsBotLogin = /missing Telegram init data|invalid or expired Telegram session/i.test(detail);
+    const botUrl = import.meta.env.VITE_TELEGRAM_BOT_URL || 'https://t.me/relaxbingo0_bot';
     app.innerHTML = `
       <div style="text-align:center; margin-top:40px; padding: 0 20px;">
         <h2>Failed to connect to server.</h2>
         <p style="margin-top: 12px; color: #ffb3ad; font-weight: 600;">${escapeHtml(detail)}</p>
         <p style="margin-top: 12px; font-size: 0.9rem; color: var(--text-muted);">
-          If the server is starting up, wait a few seconds and tap retry.
+          ${needsBotLogin
+            ? `Open the bot, send /start, then tap the Play button in the bot. <a href="${escapeHtml(botUrl)}" target="_blank" rel="noopener" style="color: inherit; text-decoration: underline;">Open bot</a>`
+            : 'If the server is starting up, wait a few seconds and tap retry.'}
         </p>
         <p style="margin-top: 12px; font-size: 0.7rem; color: var(--text-muted); opacity: 0.7; word-break: break-all;">
           ${escapeHtml(getApiBaseUrl())}

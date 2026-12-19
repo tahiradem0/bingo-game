@@ -6,12 +6,15 @@ interface SessionPayload {
   exp: number;
 }
 
-export function signSession(telegramId: string): string | null {
+export function signSession(
+  telegramId: string,
+  ttlSeconds: number = config.sessionTtlSeconds
+): string | null {
   if (!config.sessionSecret) return null;
   const payload = Buffer.from(
     JSON.stringify({
       sub: telegramId,
-      exp: Math.floor(Date.now() / 1000) + config.sessionTtlSeconds
+      exp: Math.floor(Date.now() / 1000) + ttlSeconds
     })
   ).toString('base64url');
   const signature = crypto

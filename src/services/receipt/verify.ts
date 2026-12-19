@@ -255,7 +255,7 @@ async function checkScreenshot(
         expected,
         amount,
         ocrReceipt,
-        ocrReceipt.reference || reference,
+        reference || ocrReceipt.reference || '',
         options
       );
       return {

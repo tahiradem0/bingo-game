@@ -938,7 +938,7 @@ async function maybeRunDailyAdvert(now: Date) {
           (async () => {
             for (const user of users) {
               try {
-                const replyMarkup = promoKeyboard(DEFAULT_PROMO_BUTTON);
+                const replyMarkup = promoKeyboard(DEFAULT_PROMO_BUTTON, user.telegramId);
                 const extra = replyMarkup ? { reply_markup: replyMarkup } : {};
                 if (settings.autoAdvertVideoUrl) {
                   await bot.telegram.sendVideo(user.telegramId, settings.autoAdvertVideoUrl, {

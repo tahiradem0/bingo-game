@@ -46,6 +46,9 @@ export const config = {
   initDataMaxAgeSeconds: num('INIT_DATA_MAX_AGE_SECONDS', 60 * 60),
   sessionSecret: process.env.AUTH_SESSION_SECRET || process.env.TELEGRAM_BOT_TOKEN || '',
   sessionTtlSeconds: num('AUTH_SESSION_TTL_SECONDS', 24 * 60 * 60),
+  // Bot Play buttons stay on the user's Telegram keyboard for a long time.
+  // Their signed link must stay valid longer than the normal session.
+  playLinkTtlSeconds: num('PLAY_LINK_TTL_SECONDS', 180 * 24 * 60 * 60),
   devAuthBypass: !isProduction && process.env.ALLOW_DEV_AUTH === 'true'
 };
 

@@ -862,7 +862,8 @@ router.post('/broadcast', upload.single('file'), async (req: any, res) => {
 
       for (const user of users) {
         try {
-          const extra = replyMarkup ? { reply_markup: replyMarkup } : {};
+          const userMarkup = promoKeyboard(buttonText, user.telegramId);
+          const extra = userMarkup ? { reply_markup: userMarkup } : {};
           if (req.file) {
             if (req.file.mimetype.startsWith('video/')) {
               if (cachedFileId) {
@@ -1040,6 +1041,11 @@ router.post('/verifications/:id/approve', async (req, res) => {
       override,
       overrideReason: reason || undefined
     });
+    if (result.duplicateRef) {
+      return res.status(409).json({
+        error: `Receipt ${result.duplicateRef} was already used for another deposit.`
+      });
+    }
     if (!result.credited || !result.deposit) {
       return res.status(409).json({ error: 'This deposit is not pending anymore.' });
     }

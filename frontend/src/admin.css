@@ -412,6 +412,18 @@ input:focus, textarea:focus {
   font-weight: 600;
 }
 
+.verify-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7ee68c;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .verify-reason {
   margin-top: 8px;
   padding: 8px 10px;

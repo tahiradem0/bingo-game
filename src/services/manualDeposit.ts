@@ -127,8 +127,15 @@ async function loadDeposit(depositId: string): Promise<DepositRow | null> {
 // transaction. The status guard makes a concurrent admin approval harmless.
 export async function creditManualDeposit(
   depositId: string,
-  options: { processedBy: string; metadata?: Record<string, any>; override?: boolean; overrideReason?: string }
-): Promise<{ credited: boolean; deposit: DepositRow | null }> {
+  options: {
+    processedBy: string;
+    metadata?: Record<string, any>;
+    override?: boolean;
+    overrideReason?: string;
+    // Reference read from a screenshot. Only stored when the row has none yet.
+    proofRef?: string | null;
+  }
+): Promise<{ credited: boolean; deposit: DepositRow | null; duplicateRef?: string }> {
   const deposit = await loadDeposit(depositId);
   if (!deposit) return { credited: false, deposit: null };
   if (deposit.status !== 'PENDING' || deposit.type !== 'DEPOSIT' || deposit.paymentMethod !== 'MANUAL') {
@@ -147,6 +154,26 @@ export async function creditManualDeposit(
     overrideReason: options.overrideReason || null
   };
 
+  // A screenshot-only deposit has no reference until OCR reads one. It still has
+  // to be unique, otherwise the same screenshot could be credited twice.
+  const candidateRef = String(
+    options.proofRef || deposit.proofRef || metadata.parsedReceipt?.reference || ''
+  ).trim();
+  let proofRefToSet: string | null = null;
+  if (!deposit.proofRef && candidateRef) {
+    const used = await prisma.transaction.findFirst({
+      where: {
+        proofRef: candidateRef,
+        status: { in: ['PENDING', 'COMPLETED'] },
+        id: { not: deposit.id }
+      },
+      select: { id: true }
+    });
+    if (used) return { credited: false, deposit, duplicateRef: candidateRef };
+    proofRefToSet = candidateRef;
+    metadata.proofRef = candidateRef;
+  }
+
   // The player may send more than the amount they typed. Credit the amount on
   // the receipt when it is higher, and keep the typed amount in metadata.
   const declaredAmount = Math.round(Number(deposit.amount) * 100) / 100;
@@ -161,7 +188,13 @@ export async function creditManualDeposit(
   await prisma.$transaction(async (tx) => {
     const completed = await tx.transaction.updateMany({
       where: { id: deposit.id, status: 'PENDING' },
-      data: { status: 'COMPLETED', amount: creditedAmount, processedBy: options.processedBy, metadata }
+      data: {
+        status: 'COMPLETED',
+        amount: creditedAmount,
+        processedBy: options.processedBy,
+        ...(proofRefToSet ? { proofRef: proofRefToSet } : {}),
+        metadata
+      }
     });
     if (completed.count === 0) return;
 
@@ -320,7 +353,22 @@ export async function runManualVerification(depositId: string): Promise<VerifyRe
     };
 
     if (check.outcome === 'VERIFIED') {
-      await creditManualDeposit(deposit.id, { processedBy: 'auto-verifier', metadata: baseMetadata });
+      const credit = await creditManualDeposit(deposit.id, {
+        processedBy: 'auto-verifier',
+        metadata: baseMetadata,
+        proofRef: check.reference || null
+      });
+      if (credit.duplicateRef) {
+        // The same receipt (often the same screenshot) was already credited.
+        const reason = 'This transaction number was already used';
+        await rejectManualDeposit(deposit.id, {
+          processedBy: 'auto-verifier',
+          reason,
+          metadata: { ...baseMetadata, autoCheck: 'FAILED', autoReason: reason },
+          notify: true
+        });
+        return { outcome: 'FAILED', reason, check };
+      }
       return { outcome: 'VERIFIED', reason: check.reason, check };
     }
 
